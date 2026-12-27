@@ -42,6 +42,7 @@ jr_001_4021:
     add hl, bc                                    ; $402d: $09
     ld h, $27                                     ; $402e: $26 $27
     inc h                                         ; $4030: $24
+Bank1_4031_CheckNorthSouthNeighborWalls::
     xor a                                         ; $4031: $af
     ld [$c261], a                                 ; $4032: $ea $61 $c2
     ld a, [$c262]                                 ; $4035: $fa $62 $c2
@@ -880,6 +881,7 @@ jr_001_44f7:
     jp Jump_000_348c_SetMode2                              ; $451c: $c3 $8c $34
 
 
+Bank1_451F_UpdateMonsterSlotsAndHits::
     call Call_000_32a3                            ; $451f: $cd $a3 $32
     call Call_001_4539_SearchMonsterSlotHit                            ; $4522: $cd $39 $45
     call Call_001_4946_ProcessArrayEvery16Ticks                            ; $4525: $cd $46 $49
@@ -1654,6 +1656,7 @@ Call_001_4960_XorOffset4WithOffset5IfFirstNonzero:
     ret                                           ; $496a: $c9
 
 
+Bank1_496B_InitFloorMonsterSpawns::
     call Call_001_497e_ClearRamAreas                            ; $496b: $cd $7e $49
     call Call_001_4997_ResolveActiveMonsterSpawnStats                            ; $496e: $cd $97 $49
     call Call_001_4d72_LookupFloorReplacementClasses                            ; $4971: $cd $72 $4d
@@ -2354,6 +2357,7 @@ jr_001_4cc0:
     nop                                           ; $4d0f: $00
     ld c, b                                       ; $4d10: $48
     db $10                                        ; $4d11: $10
+Bank1_4D12_StartMonsterTurnLoop::
     call Call_001_4d63_ClearEveryFourthByte                            ; $4d12: $cd $63 $4d
     ld a, $02                                     ; $4d15: $3e $02
     ld [$c524], a                                 ; $4d17: $ea $24 $c5
@@ -2489,6 +2493,7 @@ jr_001_4db9:
     ret                                           ; $4dbe: $c9
 
 
+Bank1_4DBF_ResetMenuCursorVars::
     xor a                                         ; $4dbf: $af
     ld [$c02b], a                                 ; $4dc0: $ea $2b $c0
     ld [$c027], a                                 ; $4dc3: $ea $27 $c0
@@ -2717,6 +2722,7 @@ Call_001_4ebc_ConsumeInventoryItem:
     ret                                           ; $4ec7: $c9
 
 
+Bank1_4EC8_SelectInventorySlot::
     ld a, [$c031]                                 ; $4ec8: $fa $31 $c0
     ld bc, $c140                                  ; $4ecb: $01 $40 $c1
     rst RST_38                                    ; $4ece: $ff
@@ -2784,6 +2790,7 @@ Jump_001_4f1c_SetC18fBit7:
 
 Jump_001_4f24_CheckRoomTileOverlayForZero:
     ld a, [$c201]                                 ; $4f24: $fa $01 $c2
+Bank1_4F27_TryPickupItemFromTile::
     call Call_000_2ef1_ReadRoomTileAndOverlay                            ; $4f27: $cd $f1 $2e
     push bc                                       ; $4f2a: $c5
     call Call_001_4f0e_FindFirstZeroByte                            ; $4f2b: $cd $0e $4f
@@ -2999,6 +3006,7 @@ Jump_001_5003_ShowGoldPickup:
     jp Jump_000_348c_SetMode2                              ; $503c: $c3 $8c $34
 
 
+Bank1_503F_EnterItemPickupView::
     call Call_000_0e2d_SetBit0AndWaitClear                            ; $503f: $cd $2d $0e
     call Call_000_0260_SetC001C002ToTwo                            ; $5042: $cd $60 $02
     ld b, $e4                                     ; $5045: $06 $e4
@@ -3522,6 +3530,7 @@ Call_001_527b_GetAnySwordBonus:
     ret                                           ; $5289: $c9
 
 
+Bank1_528A_ApplySwordAttackBonus::
     call Call_001_527b_GetAnySwordBonus                            ; $528a: $cd $7b $52
     ld [$c12d], a                                 ; $528d: $ea $2d $c1
     call Call_001_5cf3_AddTwoStatBonusesToC121                            ; $5290: $cd $f3 $5c
@@ -3560,6 +3569,7 @@ Call_001_52be_GetShieldDefenseBonus:
     ret                                           ; $52cc: $c9
 
 
+Bank1_52CD_ApplyShieldDefenseBonus::
     call Call_001_52be_GetShieldDefenseBonus                            ; $52cd: $cd $be $52
     ld [$c12f], a                                 ; $52d0: $ea $2f $c1
     call Call_001_5d0e_CalculateAttackStat                            ; $52d3: $cd $0e $5d
@@ -3619,6 +3629,7 @@ Jump_001_5307_ConsumeItem12AndSetState0E:
     ret                                           ; $5342: $c9
 
 
+Bank1_5343_ItemConfirmActionA::
     ld a, [$c521]                                 ; $5343: $fa $21 $c5
     ld e, a                                       ; $5346: $5f
     ld a, [$c522]                                 ; $5347: $fa $22 $c5
@@ -3753,6 +3764,7 @@ jr_001_543f:
     jp Jump_000_30c5_InitializeRoom                              ; $5446: $c3 $c5 $30
 
 
+Bank1_5449_ItemConfirmActionB::
     ld a, [$c521]                                 ; $5449: $fa $21 $c5
     ld e, a                                       ; $544c: $5f
     ld a, [$c522]                                 ; $544d: $fa $22 $c5
@@ -3910,6 +3922,7 @@ jr_001_5543:
     ret                                           ; $5562: $c9
 
 
+Bank1_5563_ItemConfirmActionC::
     ld a, [$c521]                                 ; $5563: $fa $21 $c5
     ld e, a                                       ; $5566: $5f
     ld a, [$c522]                                 ; $5567: $fa $22 $c5
@@ -4241,6 +4254,7 @@ jr_001_573c:
     ret                                           ; $5757: $c9
 
 
+Bank1_5758_ConfirmFairyCageKey::
     ld a, [$c521]                                 ; $5758: $fa $21 $c5
     ld e, a                                       ; $575b: $5f
     ld a, [$c522]                                 ; $575c: $fa $22 $c5
@@ -4307,6 +4321,7 @@ Call_001_57aa_CheckRespawnMonster:
     jp Jump_001_4b08_SetRespawnTimer                              ; $57b8: $c3 $08 $4b
 
 
+Bank1_57BB_CheckMonsterAtTarget::
     call Call_001_57db_FindMonsterAtPosition                            ; $57bb: $cd $db $57
     ret c                                         ; $57be: $d8
 
@@ -4373,10 +4388,12 @@ Call_001_57f1_TrySetMonsterSlotHit:
     ret                                           ; $580e: $c9
 
 
+Bank1_580F_LoadObjectSpriteMode0C::
     call Call_001_5889_GetSpriteCoordinates                            ; $580f: $cd $89 $58
     ld b, $0c                                     ; $5812: $06 $0c
     jr jr_001_5850                                ; $5814: $18 $3a
 
+Bank1_5816_LoadObjectSpriteMode01::
     call Call_001_5889_GetSpriteCoordinates                            ; $5816: $cd $89 $58
     ld b, $01                                     ; $5819: $06 $01
     jr jr_001_5850                                ; $581b: $18 $33
@@ -4558,6 +4575,7 @@ jr_001_58dc:
 jr_001_58ec:
     jr nc, jr_001_58ff                            ; $58ec: $30 $11
 
+Bank1_58EE_ShowCombatDamageAnimation::
     ld hl, $da02                                  ; $58ee: $21 $02 $da
     ld b, $10                                     ; $58f1: $06 $10
     ld de, $c532                                  ; $58f3: $11 $32 $c5
@@ -5300,6 +5318,7 @@ Call_001_5d0e_CalculateAttackStat:
     ret                                           ; $5d21: $c9
 
 
+Bank1_5D22_CheckLowPlayerHP::
     ld a, [$c120]                                 ; $5d22: $fa $20 $c1
     cp $03                                        ; $5d25: $fe $03
     ld a, $01                                     ; $5d27: $3e $01
@@ -5312,6 +5331,7 @@ jr_001_5d2c:
     ret                                           ; $5d2f: $c9
 
 
+Bank1_5D30_CheckQuestSpecialFlag::
     ld a, [$c103]                                 ; $5d30: $fa $03 $c1
     cp $02                                        ; $5d33: $fe $02
     ret nc                                        ; $5d35: $d0
@@ -5349,6 +5369,7 @@ Call_001_5d40_CompareIndexedBytes:
     pop bc                                        ; $5d59: $c1
     ld [hl], b                                    ; $5d5a: $70
     pop bc                                        ; $5d5b: $c1
+Bank1_5D5C_CheckQuestProgressTable::
     ld a, [$c101]                                 ; $5d5c: $fa $01 $c1
     ld hl, $c164                                  ; $5d5f: $21 $64 $c1
     rst RST_28                                    ; $5d62: $ef
@@ -5541,6 +5562,7 @@ jr_001_5e76:
     ld a, b                                       ; $5e85: $78
     ld [hl], h                                    ; $5e86: $74
     ld a, h                                       ; $5e87: $7c
+Bank1_5E88_InitStatusScreenView::
     call Call_000_0260_SetC001C002ToTwo                            ; $5e88: $cd $60 $02
     ld b, $e4                                     ; $5e8b: $06 $e4
     ld c, $64                                     ; $5e8d: $0e $64
@@ -5615,6 +5637,7 @@ jr_001_5ee8:
     ret                                           ; $5ef1: $c9
 
 
+Bank1_5EF2_UpdateStatusScreenState::
     ld a, [$c14d]                                 ; $5ef2: $fa $4d $c1
     rst RST_00                                    ; $5ef5: $c7
     ld [bc], a                                    ; $5ef6: $02
@@ -5698,6 +5721,7 @@ jr_001_5f51:
     ret                                           ; $5f57: $c9
 
 
+Bank1_5F58_LoadQuestLevelProgress::
     call Call_000_0f68_LoadClampedNibblesAndSetIndexed                            ; $5f58: $cd $68 $0f
     ld a, [$c02b]                                 ; $5f5b: $fa $2b $c0
     ld hl, $5f75                                  ; $5f5e: $21 $75 $5f
@@ -5716,6 +5740,7 @@ jr_001_5f51:
     ld bc, $0101                                  ; $5f76: $01 $01 $01
     ld bc, $0202                                  ; $5f79: $01 $02 $02
     ld [bc], a                                    ; $5f7c: $02
+Bank1_5F7D_InitQuestSelectScreen::
     call Call_000_0260_SetC001C002ToTwo                            ; $5f7d: $cd $60 $02
     xor a                                         ; $5f80: $af
     ld [$c14f], a                                 ; $5f81: $ea $4f $c1
@@ -5725,6 +5750,7 @@ jr_001_5f51:
     call Call_000_1bc5_ExecuteCommandStreamAndLoadWord                            ; $5f8d: $cd $c5 $1b
     call Call_000_38c5_ClearRoomOccupancyData                            ; $5f90: $cd $c5 $38
     call Call_001_5fa3_SetUpOamSprites                            ; $5f93: $cd $a3 $5f
+Bank1_5F96_InitQuestCursorSprites::
     ld hl, $6030                                  ; $5f96: $21 $30 $60
     ld de, $da18                                  ; $5f99: $11 $18 $da
     ld bc, $0008                                  ; $5f9c: $01 $08 $00
@@ -5851,6 +5877,7 @@ jr_001_6026:
     sub b                                         ; $603c: $90
     ld h, b                                       ; $603d: $60
     ld e, $00                                     ; $603e: $1e $00
+Bank1_6040_HandleQuestTypeInput::
     call Call_000_3392_GetLowestNewPressedBitIndex                            ; $6040: $cd $92 $33
     ld a, [$c512]                                 ; $6043: $fa $12 $c5
     rst RST_00                                    ; $6046: $c7
@@ -5922,6 +5949,7 @@ jr_001_606c:
     ld b, d                                       ; $609b: $42
     ld b, d                                       ; $609c: $42
     ld b, d                                       ; $609d: $42
+Bank1_609E_HandleQuestLevelInput::
     call Call_000_3392_GetLowestNewPressedBitIndex                            ; $609e: $cd $92 $33
     ld a, [$c512]                                 ; $60a1: $fa $12 $c5
     rst RST_00                                    ; $60a4: $c7
@@ -5989,6 +6017,7 @@ jr_001_60c8:
     ret                                           ; $60fa: $c9
 
 
+Bank1_60FB_InitQuestConfirmScreen::
     call Call_000_0260_SetC001C002ToTwo                            ; $60fb: $cd $60 $02
     call Call_000_0e6d_SetPaletteRegistersE4D0                            ; $60fe: $cd $6d $0e
     xor a                                         ; $6101: $af
@@ -6005,6 +6034,7 @@ jr_001_60c8:
     ret                                           ; $611e: $c9
 
 
+Bank1_611F_HandleQuestConfirmInput::
     xor a                                         ; $611f: $af
     ld [$c14f], a                                 ; $6120: $ea $4f $c1
     call Call_000_3392_GetLowestNewPressedBitIndex                            ; $6123: $cd $92 $33
@@ -6153,6 +6183,7 @@ jr_001_6195:
 ; HUD OAM sprite templates ($6201-$6230)
 HudSpriteTemplates::
     INCBIN "assets/{ASSET_LANG}/bank1_hud_oam.bin"
+Bank1_6231_InitGuildMenuScreen::
     call Call_000_0260_SetC001C002ToTwo                            ; $6231: $cd $60 $02
     ld b, $e4                                     ; $6234: $06 $e4
     ld c, $40                                     ; $6236: $0e $40
@@ -6175,6 +6206,7 @@ jr_001_6253:
     ret                                           ; $625e: $c9
 
 
+Bank1_625F_UpdateGuildMenuInput::
     call Call_001_6266_HandleNewPressedInput                            ; $625f: $cd $66 $62
     call $62a4                                    ; $6262: $cd $a4 $62
     ret                                           ; $6265: $c9
@@ -6271,6 +6303,7 @@ jr_001_62bc:
 
     ld a, [hl]                                    ; $62da: $7e
     db $10                                        ; $62db: $10
+Bank1_62DC_InitNameEntryCursor::
     xor a                                         ; $62dc: $af
     ld [$c02b], a                                 ; $62dd: $ea $2b $c0
     ld [$c027], a                                 ; $62e0: $ea $27 $c0
@@ -6286,6 +6319,7 @@ jr_001_62bc:
     jp Jump_001_63af_InitHudDigitSprites                              ; $62fd: $c3 $af $63
 
 
+Bank1_6300_UpdateNameEntryInput::
     call Call_001_630a_HandleGridCursorInput                            ; $6300: $cd $0a $63
     call $62a4                                    ; $6303: $cd $a4 $62
     call Call_001_63af                            ; $6306: $cd $af $63
@@ -6461,6 +6495,7 @@ Jump_001_63f3_WriteHudDigitTilesC138:
 
 Call_001_63f6_WriteHudDigitTiles:
     ld c, $f4                                     ; $63f6: $0e $f4
+Bank1_63F8_DrawPlayerNameTiles::
     ld b, $08                                     ; $63f8: $06 $08
 
 jr_001_63fa:
@@ -6558,6 +6593,7 @@ jr_001_6407:
 
 jr_001_6455:
     sbc b                                         ; $6455: $98
+Bank1_6456_SetDefaultPlayerNameIfBlank::
     ld b, $08                                     ; $6456: $06 $08
     ld hl, $c138                                  ; $6458: $21 $38 $c1
 
@@ -6591,6 +6627,7 @@ jr_001_6471:
 ; Default player names ($6477-$6486): 'Pentaro ' / 'Hinako  ' in EN
 DefaultPlayerNames::
     INCBIN "assets/{ASSET_LANG}/bank1_default_names.bin"
+Bank1_6487_InitTitleOrOptionsScreen::
     call Call_000_0260_SetC001C002ToTwo                            ; $6487: $cd $60 $02
     ld b, $e4                                     ; $648a: $06 $e4
     ld c, $64                                     ; $648c: $0e $64
@@ -6647,6 +6684,7 @@ jr_001_64d0:
     jr z, @+$04                                   ; $64d2: $28 $02
 
     nop                                           ; $64d4: $00
+Bank1_64D5_UpdateTitleOrOptionsInput::
     call Call_001_64dc_HandleMenuInput                            ; $64d5: $cd $dc $64
     call Call_001_64af_CopySelectedDataToDA00                            ; $64d8: $cd $af $64
     ret                                           ; $64db: $c9
@@ -7200,6 +7238,7 @@ jr_001_67e3:
     jp Jump_000_0442_CopyBytes                              ; $67fc: $c3 $42 $04
 
 
+Bank1_67FF_UpdateCampMenuInput::
     call Call_001_6804_DispatchNewPressedInput                            ; $67ff: $cd $04 $68
     jr jr_001_67e3                                ; $6802: $18 $df
 
@@ -7360,6 +7399,7 @@ jr_001_68fb:
     ld h, b                                       ; $68ff: $60
     ld [bc], a                                    ; $6900: $02
     nop                                           ; $6901: $00
+Bank1_6902_CheckFloorExitCondition::
     xor a                                         ; $6902: $af
     ld [$c10e], a                                 ; $6903: $ea $0e $c1
     ld a, [$c503]                                 ; $6906: $fa $03 $c5
@@ -7419,6 +7459,7 @@ jr_001_6931:
     ret                                           ; $695e: $c9
 
 
+Bank1_695F_DispatchFloorExitState::
     ld a, [$c10e]                                 ; $695f: $fa $0e $c1
     dec a                                         ; $6962: $3d
     rst RST_00                                    ; $6963: $c7
@@ -7456,6 +7497,7 @@ jr_001_6931:
     ret                                           ; $6991: $c9
 
 
+Bank1_6992_HandleRoomTransitionA::
     ld a, [$c420]                                 ; $6992: $fa $20 $c4
     ld hl, $2047                                  ; $6995: $21 $47 $20
     call Call_000_041a                            ; $6998: $cd $1a $04
@@ -7490,6 +7532,7 @@ jr_001_69a9:
     ret                                           ; $69bb: $c9
 
 
+Bank1_69BC_HandleRoomTransitionB::
     ld a, [$c420]                                 ; $69bc: $fa $20 $c4
     ld hl, $2047                                  ; $69bf: $21 $47 $20
     call Call_000_041a                            ; $69c2: $cd $1a $04
@@ -7614,6 +7657,7 @@ jr_001_6a4b:
     jp Jump_000_2ca5                              ; $6a4f: $c3 $a5 $2c
 
 
+Bank1_6A52_InitEndingOrIntroScreen::
     call Call_000_0260_SetC001C002ToTwo                            ; $6a52: $cd $60 $02
     call Call_000_1c9d_ExecuteCommandStreamsByFlag                            ; $6a55: $cd $9d $1c
     call Call_001_6aad_RepeatBgMapBlock                            ; $6a58: $cd $ad $6a
@@ -7695,6 +7739,7 @@ jr_001_6ac0:
     ret                                           ; $6ac2: $c9
 
 
+Bank1_6AC3_UpdateScreenStateC152::
     ld a, [$c152]                                 ; $6ac3: $fa $52 $c1
     rst RST_00                                    ; $6ac6: $c7
     rst RST_08                                    ; $6ac7: $cf
@@ -7839,6 +7884,7 @@ Jump_001_6b90_DecrementC152:
     ret                                           ; $6b94: $c9
 
 
+Bank1_6B95_DispatchQuestIntroByType::
     ld a, [$c101]                                 ; $6b95: $fa $01 $c1
     dec a                                         ; $6b98: $3d
     rst RST_00                                    ; $6b99: $c7
@@ -8513,6 +8559,7 @@ jr_001_6f72:
     ret                                           ; $6f8a: $c9
 
 
+Bank1_6F8B_DispatchQuestEndingByType::
     ld a, [$c101]                                 ; $6f8b: $fa $01 $c1
     dec a                                         ; $6f8e: $3d
     rst RST_00                                    ; $6f8f: $c7
@@ -8728,6 +8775,7 @@ Call_001_708b:
     ld h, d                                       ; $70ab: $62
     ld h, c                                       ; $70ac: $61
     ld h, e                                       ; $70ad: $63
+Bank1_70AE_InitResultScreen::
     call Call_000_0260_SetC001C002ToTwo                            ; $70ae: $cd $60 $02
     ld b, $e4                                     ; $70b1: $06 $e4
     ld c, $64                                     ; $70b3: $0e $64
@@ -8737,6 +8785,7 @@ Call_001_708b:
     ret                                           ; $70be: $c9
 
 
+Bank1_70BF_UpdateResultScreenState::
     ld a, [$c152]                                 ; $70bf: $fa $52 $c1
     rst RST_00                                    ; $70c2: $c7
     rst RST_00                                    ; $70c3: $c7
@@ -8799,6 +8848,7 @@ jr_001_7112:
     jp Jump_000_0647_IncrementC009                              ; $7126: $c3 $47 $06
 
 
+Bank1_7129_UpdateResultMilestone::
     call Call_001_7139_UpdateCounterAndTableValue                            ; $7129: $cd $39 $71
     call Call_000_1dd5_CheckC102IsSixOrTen                            ; $712c: $cd $d5 $1d
     ret z                                         ; $712f: $c8
@@ -8827,6 +8877,7 @@ Call_001_7139_UpdateCounterAndTableValue:
     ret                                           ; $7150: $c9
 
 
+Bank1_7151_ClearResultOamEntries::
     ld hl, $da04                                  ; $7151: $21 $04 $da
     ld b, $1a                                     ; $7154: $06 $1a
 
@@ -8852,6 +8903,7 @@ jr_001_7156:
     ret                                           ; $7176: $c9
 
 
+Bank1_7177_UpdateEndingSequence::
     ld a, [$c152]                                 ; $7177: $fa $52 $c1
     rst RST_00                                    ; $717a: $c7
     add e                                         ; $717b: $83
@@ -9032,6 +9084,7 @@ jr_001_728d:
     jp Jump_000_2cef_CheckSelectedWordIsFFFF                              ; $728d: $c3 $ef $2c
 
 
+Bank1_7290_InitFloorTransitionScreen::
     call Call_000_38c5_ClearRoomOccupancyData                            ; $7290: $cd $c5 $38
     call Call_000_1e25_ExecuteCommandStreamAndLoadWordByC102                            ; $7293: $cd $25 $1e
     call Call_000_15bb_CopyConditionalDataBlock                            ; $7296: $cd $bb $15
@@ -9046,6 +9099,7 @@ jr_001_728d:
     jp Jump_000_2082_InitDataStream                              ; $72ac: $c3 $82 $20
 
 
+Bank1_72AF_UpdateFloorTransitionState::
     ld a, [$c152]                                 ; $72af: $fa $52 $c1
     rst RST_00                                    ; $72b2: $c7
     cp c                                          ; $72b3: $b9
@@ -9153,6 +9207,7 @@ jr_001_7325:
     jp Jump_000_0647_IncrementC009                              ; $7355: $c3 $47 $06
 
 
+Bank1_7358_TickWaitCounterC039::
     ld hl, $c039                                  ; $7358: $21 $39 $c0
     inc [hl]                                      ; $735b: $34
     ld a, [hl]                                    ; $735c: $7e
@@ -9214,6 +9269,7 @@ jr_001_739f:
     jp Jump_000_0647_IncrementC009                              ; $73a3: $c3 $47 $06
 
 
+Bank1_73A6_AnimateLoadoutTimer::
     call Call_001_6b77_IncrementC039Word                            ; $73a6: $cd $77 $6b
     ld a, [$c039]                                 ; $73a9: $fa $39 $c0
     ld b, a                                       ; $73ac: $47
@@ -9236,6 +9292,7 @@ jr_001_739f:
     jp Jump_000_0647_IncrementC009                              ; $73c6: $c3 $47 $06
 
 
+Bank1_73C9_InitFloorBannerScreen::
     call Call_000_0260_SetC001C002ToTwo                            ; $73c9: $cd $60 $02
     xor a                                         ; $73cc: $af
     ld [$c036], a                                 ; $73cd: $ea $36 $c0
@@ -9247,6 +9304,7 @@ jr_001_739f:
     ret                                           ; $73df: $c9
 
 
+Bank1_73E0_TickFloorBannerDelay::
     call Call_001_6b62                            ; $73e0: $cd $62 $6b
     jp z, Jump_001_7418_ResetC036AndIncrementC009                           ; $73e3: $ca $18 $74
 
@@ -9339,6 +9397,7 @@ jr_001_7438:
     inc hl                                        ; $743c: $23
     jr jr_001_7438                                ; $743d: $18 $f9
 
+Bank1_743F_GenerateFloorItems::
     call Call_001_7446_ProcessNineEntries                            ; $743f: $cd $46 $74
     call Call_001_747b_PlaceGuaranteedItem                            ; $7442: $cd $7b $74
     ret                                           ; $7445: $c9
@@ -9427,6 +9486,7 @@ Call_001_747b_PlaceGuaranteedItem:
     ld a, d                                       ; $74b7: $7a
     jp nz, $c27b                                  ; $74b8: $c2 $7b $c2
 
+Bank1_74BB_ProcessFloorRoomSlots::
     ld hl, $c300                                  ; $74bb: $21 $00 $c3
     ld b, $09                                     ; $74be: $06 $09
 
@@ -9678,6 +9738,7 @@ jr_001_75de:
     ret                                           ; $75e7: $c9
 
 
+Bank1_75E8_CountFloorRoomSlots::
     ld b, $09                                     ; $75e8: $06 $09
 
 jr_001_75ea:
@@ -9887,6 +9948,7 @@ Call_001_770e_ResetRoomDisplay:
     jp Jump_000_0e37_EnableLcdIfDisabled                              ; $771a: $c3 $37 $0e
 
 
+Bank1_771D_DispatchSpecialEventC03C::
     ld a, [$c03c]                                 ; $771d: $fa $3c $c0
     rst RST_00                                    ; $7720: $c7
     jr nc, jr_001_779a                            ; $7721: $30 $77
@@ -10073,12 +10135,14 @@ jr_001_77fd:
     and h                                         ; $780f: $a4
     ld d, b                                       ; $7810: $50
     nop                                           ; $7811: $00
+Bank1_7812_InitStatsOverlayScreen::
     call Call_001_7827_InitializeRoomData                            ; $7812: $cd $27 $78
     call Call_000_1a9a_ExecuteCommandStreamSequence                            ; $7815: $cd $9a $1a
     call Call_001_7836_DrawNumberTable                            ; $7818: $cd $36 $78
     jp Jump_000_0e37_EnableLcdIfDisabled                              ; $781b: $c3 $37 $0e
 
 
+Bank1_781E_InitDungeonViewScreen::
     call Call_001_7827_InitializeRoomData                            ; $781e: $cd $27 $78
     call Call_001_7895_SetC3AndJump                            ; $7821: $cd $95 $78
     jp Jump_000_0e37_EnableLcdIfDisabled                              ; $7824: $c3 $37 $0e

@@ -18,12 +18,15 @@ CopyScreenOamToDa00::
     ld c, $40                                     ; $6c47: $0e $40
     ld hl, $6c69                                  ; $6c49: $21 $69 $6c
     jr jr_003_6c61                                ; $6c4c: $18 $13
+CopyScreenOamToDa00_Variant1::
     ld c, $3c                                     ; $6c4e: $0e $3c
     ld hl, $6ca9                                  ; $6c50: $21 $a9 $6c
     jr jr_003_6c61                                ; $6c53: $18 $0c
+CopyScreenOamToDa00_Variant2::
     ld c, $34                                     ; $6c55: $0e $34
     ld hl, $6ce5                                  ; $6c57: $21 $e5 $6c
     jr jr_003_6c61                                ; $6c5a: $18 $05
+CopyScreenOamToDa00_Variant3::
     ld c, $34                                     ; $6c5c: $0e $34
     ld hl, $6d19                                  ; $6c5e: $21 $19 $6d
 jr_003_6c61:
@@ -85,6 +88,7 @@ jr_003_6e00:
 jr_003_6e09:
     srl b                                         ; $6e09: $cb $38
     ret                                           ; $6e0b: $c9
+Bank3_6E0C_ToggleC02bAndRedraw::
     ld hl, $c02b                                  ; $6e0c: $21 $2b $c0
     ld a, [hl]                                    ; $6e0f: $7e
     xor $01                                       ; $6e10: $ee $01
@@ -103,6 +107,7 @@ jr_003_6e1d:
     add $08                                       ; $6e22: $c6 $08
     ld [hl], a                                    ; $6e24: $77
     ret                                           ; $6e25: $c9
+Bank3_6E26_DrawFloorBannerByLevel::
     ld de, $6f38                                  ; $6e26: $11 $38 $6f
     ld a, [$c102]                                 ; $6e29: $fa $02 $c1
     cp $06                                        ; $6e2c: $fe $06
@@ -124,6 +129,7 @@ jr_003_6e43:
     dec c                                         ; $6e43: $0d
     jr nz, jr_003_6e38                            ; $6e44: $20 $f2
     ret                                           ; $6e46: $c9
+Bank3_6E47_WriteSpriteRow::
     add a                                         ; $6e47: $87
     add a                                         ; $6e48: $87
     add a                                         ; $6e49: $87
@@ -139,6 +145,7 @@ jr_003_6e50:
     dec c                                         ; $6e56: $0d
     jr nz, jr_003_6e50                            ; $6e57: $20 $f7
     ret                                           ; $6e59: $c9
+Bank3_6E5A_AnimateCursorOam::
     ld a, [$c039]                                 ; $6e5a: $fa $39 $c0
     and $3f                                       ; $6e5d: $e6 $3f
     jr z, jr_003_6e73                             ; $6e5f: $28 $12
@@ -163,6 +170,7 @@ jr_003_6e73:
     sub $04                                       ; $6e7e: $d6 $04
     ld [hl], a                                    ; $6e80: $77
     ret                                           ; $6e81: $c9
+Bank3_6E82_LoadQuestObjectiveHudOam::
     ld a, [$c101]                                 ; $6e82: $fa $01 $c1
     dec a                                         ; $6e85: $3d
     rst RST_00                                    ; $6e86: $c7

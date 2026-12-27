@@ -33,6 +33,7 @@ Call_007_400f:
     jp hl                                         ; $4013: $e9
 
 
+Bank7_4014_InitSoundDriver::
     ld hl, $d080                                  ; $4014: $21 $80 $d0
     ld de, $d081                                  ; $4017: $11 $81 $d0
     ld bc, $0080                                  ; $401a: $01 $80 $00
@@ -148,6 +149,7 @@ jr_007_40d8:
     ret                                           ; $40db: $c9
 
 
+Bank7_40DC_UpdateSoundDriver::
     call Call_007_4083                            ; $40dc: $cd $83 $40
     call Call_007_40c8                            ; $40df: $cd $c8 $40
     xor a                                         ; $40e2: $af
