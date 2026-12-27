@@ -2,6 +2,14 @@ src/*.o
 src/*.gb
 src/*.sym
 src/*.map
+c_src/build/
+c_src/gen/
+c_src/*.gb
+c_src/*.ihx
+c_src/*.map
+c_src/*.noi
+c_src/*.sym
+c_src/*.cdb
 __pycache__/
 *.pyc
 
