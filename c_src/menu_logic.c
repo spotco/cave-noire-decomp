@@ -1,0 +1,379 @@
+/*
+ * Cave Noire — Platform-Independent Menu & Game Flow Logic (c_src/menu_logic.c)
+ *
+ * Implements the complete pre-dungeon flow (Title -> Guild -> Config/Name ->
+ * Quest & Level Select -> Quest Confirm -> Character Sheet -> Item Loadout ->
+ * Dungeon Ready) in humanized, GBDK-free C99.
+ *
+ * Behavioral provenance:
+ *   - Guild menu input:          Bank 1 $64D5-$6505 (Quest=0, Config=1)
+ *   - Name default fallback:     Bank 1 $6456-$6486 ("Pentaro " / "Hinako  ")
+ *   - Quest 2x2 map grid:        Bank 1 $6040-$609D (0=Monster,1=Gold,2=Orb,3=Fairy)
+ *   - Level select clamp:        Bank 1 $609E-$60FA (1..min(unlocked, 10))
+ *   - Quest target table:        Bank 2 $6E10-$6E37
+ *   - Quest confirm OK/NO:       Bank 1 $611F-$6168
+ *   - Base stats by level:       Bank 0 $31AD-$31F3
+ *   - Starting inventory roll:   Bank 1 $5F2C-$5F57
+ *   - Loadout reveal pacing:     Bank 1 $5EF2-$5F2B (48 ticks/slot)
+ */
+
+#include "menu_logic.h"
+
+/* Exact per-level quest targets from Bank 2 $6E10-$6E37 (decimal values). */
+static const uint8_t QUEST_TARGETS[MODEL_QUEST_COUNT][MODEL_MAX_LEVEL] = {
+    /* QUEST_MONSTER (1) */ {  3u,  4u,  5u,  7u, 10u, 12u, 15u, 18u, 20u, 25u },
+    /* QUEST_GOLD    (2) */ {  2u,  4u,  6u,  9u, 15u, 25u, 38u, 55u, 79u, 99u },
+    /* QUEST_ORB     (3) */ {  1u,  2u,  3u,  4u,  5u,  6u,  6u,  6u,  7u,  8u },
+    /* QUEST_FAIRY   (4) */ {  1u,  2u,  3u,  4u,  5u,  6u,  7u,  8u,  9u,  9u }
+};
+
+/* Default player names in Cave Noire's custom charmap (Bank 1 $6477-$6486):
+ *   0x00..0x19 = 'A'..'Z', 0x1A..0x33 = 'a'..'z', 0x34='.', 0x35='!', 0x3A=' '
+ */
+static const uint8_t DEFAULT_NAME_PENTARO[MODEL_NAME_LEN] = {
+    0x0Fu, 0x1Eu, 0x27u, 0x2Du, 0x1Au, 0x2Bu, 0x28u, 0x3Au /* "Pentaro " */
+};
+
+static const uint8_t DEFAULT_NAME_HINAKO[MODEL_NAME_LEN] = {
+    0x07u, 0x22u, 0x27u, 0x1Au, 0x24u, 0x28u, 0x3Au, 0x3Au /* "Hinako  " */
+};
+
+/* Starting pool of common utility items for slots 1..3 (when not Fairy Key). */
+static const uint8_t STARTING_ITEM_POOL[8] = {
+    ITEM_ANTIDOTE, ITEM_FIRE, ITEM_BOULDER, ITEM_LUCK,
+    ITEM_ATTACK,   ITEM_DEFENSE, ITEM_CLOAK, ITEM_LAMPLIT
+};
+
+/* 4x15 Name Entry character grid matching 03_name_entry.png layout:
+ *   Row 0: A B C D E  F G H I J  K L M N O
+ *   Row 1: P Q R S T  U V W X Y  Z a b c d
+ *   Row 2: e f g h i  j k l m n  o p q r s
+ *   Row 3: t u v w x  y z . ' ' ! ... (col 14 = 0xFF sentinel for END)
+ */
+#define NAME_GRID_ROWS     4u
+#define NAME_GRID_COLS     15u
+#define NAME_GRID_END_CODE 0xFFu
+
+static uint8_t next_rng_byte(GameModel *m) {
+    /* Deterministic 16-bit LCG step (same spirit as Konami's $C011-$C012). */
+    m->rng_state = (uint16_t)(m->rng_state * 25173u + 13849u);
+    return (uint8_t)(m->rng_state >> 8);
+}
+
+uint8_t quest_target_for(uint8_t quest_type, uint8_t level) {
+    if (quest_type < QUEST_MONSTER || quest_type > QUEST_FAIRY) {
+        return 0u;
+    }
+    if (level < 1u) {
+        level = 1u;
+    } else if (level > MODEL_MAX_LEVEL) {
+        level = MODEL_MAX_LEVEL;
+    }
+    return QUEST_TARGETS[quest_type - 1u][level - 1u];
+}
+
+/* Exact BaseStatsByLevel from Bank 0 $31CC:
+ *   Levels 1-3: HP 10, ATK 4, DEF 4, LCK 4
+ *   Levels 4-6: HP 11, ATK 4, DEF 4, LCK 5
+ *   Levels 7-9: HP 12, ATK 4, DEF 4, LCK 6
+ *   Level 10 M: HP 13, ATK 5, DEF 6, LCK 7
+ */
+PlayerStats base_stats_for_level(uint8_t level) {
+    PlayerStats s;
+    if (level >= 10u) {
+        s.hp = 13u; s.max_hp = 13u; s.attack = 5u; s.defense = 6u; s.lucky = 7u;
+    } else if (level >= 7u) {
+        s.hp = 12u; s.max_hp = 12u; s.attack = 4u; s.defense = 4u; s.lucky = 6u;
+    } else if (level >= 4u) {
+        s.hp = 11u; s.max_hp = 11u; s.attack = 4u; s.defense = 4u; s.lucky = 5u;
+    } else {
+        s.hp = 10u; s.max_hp = 10u; s.attack = 4u; s.defense = 4u; s.lucky = 4u;
+    }
+    return s;
+}
+
+/* 2x2 quest map layout matching Bank 1 $608E:
+ *   row 0: [QUEST_GOLD (2),    QUEST_ORB   (3)]
+ *   row 1: [QUEST_MONSTER (1), QUEST_FAIRY (4)]
+ */
+uint8_t quest_kind_from_map_pos(uint8_t row, uint8_t col) {
+    if (row == 0u) {
+        return (col == 0u) ? QUEST_GOLD : QUEST_ORB;
+    }
+    return (col == 0u) ? QUEST_MONSTER : QUEST_FAIRY;
+}
+
+uint8_t menu_name_grid_char(uint8_t row, uint8_t col) {
+    uint8_t idx = (uint8_t)(row * NAME_GRID_COLS + col);
+    if (row == 3u && col == 14u) {
+        return NAME_GRID_END_CODE;
+    }
+    if (idx < 52u) {
+        return idx; /* 0..25 = A..Z, 26..51 = a..z */
+    }
+    if (idx == 52u) return 0x34u; /* '.' */
+    if (idx == 53u) return 0x3Au; /* ' ' */
+    if (idx == 54u) return 0x35u; /* '!' */
+    return MODEL_NAME_CHAR_SPACE;
+}
+
+void menu_ensure_default_name(PlayerProfile *profile) {
+    uint8_t i;
+    bool all_spaces = true;
+    for (i = 0; i < MODEL_NAME_LEN; i++) {
+        if (profile->name[i] != MODEL_NAME_CHAR_SPACE) {
+            all_spaces = false;
+            break;
+        }
+    }
+    if (all_spaces) {
+        const uint8_t *src = (profile->avatar == AVATAR_PENTARO)
+            ? DEFAULT_NAME_PENTARO
+            : DEFAULT_NAME_HINAKO;
+        for (i = 0; i < MODEL_NAME_LEN; i++) {
+            profile->name[i] = src[i];
+        }
+        profile->name_len = (profile->avatar == AVATAR_PENTARO) ? 7u : 6u;
+    }
+}
+
+void menu_roll_starting_inventory(GameModel *m) {
+    uint8_t i;
+    for (i = 0; i < MODEL_INVENTORY_SIZE; i++) {
+        m->inventory[i] = ITEM_NONE;
+    }
+    /* Slot 0: always Heal (Bank 1 $5F2C) */
+    m->inventory[0] = ITEM_HEAL;
+
+    /* Slot 1: guaranteed Key on Fairy Quest levels 1-2 (Bank 1 $5F3D-$5F50) */
+    if (m->quest.quest_type == QUEST_FAIRY && m->quest.quest_level < 3u) {
+        m->inventory[1] = ITEM_KEY;
+    } else {
+        m->inventory[1] = STARTING_ITEM_POOL[next_rng_byte(m) & 7u];
+    }
+
+    /* Slots 2-3: rolled from item pool */
+    m->inventory[2] = STARTING_ITEM_POOL[next_rng_byte(m) & 7u];
+    m->inventory[3] = STARTING_ITEM_POOL[next_rng_byte(m) & 7u];
+}
+
+void game_model_init(GameModel *m) {
+    uint8_t i;
+    m->scene = SCENE_TITLE;
+    m->current_floor = 1u;
+    m->rng_state = 0x1991u;
+
+    m->profile.avatar = AVATAR_PENTARO;
+    for (i = 0; i < MODEL_NAME_LEN; i++) {
+        m->profile.name[i] = MODEL_NAME_CHAR_SPACE;
+    }
+    m->profile.name_len = 0u;
+
+    m->quest.quest_type = QUEST_NONE;
+    m->quest.quest_level = 0u;
+    m->quest.quest_target = 0u;
+    for (i = 0; i < MODEL_QUEST_COUNT; i++) {
+        m->quest.unlocked_level[i] = 1u;
+        m->quest.selected_level[i] = 1u;
+    }
+
+    m->stats.hp = 0u;
+    m->stats.max_hp = 0u;
+    m->stats.attack = 0u;
+    m->stats.defense = 0u;
+    m->stats.lucky = 0u;
+
+    for (i = 0; i < MODEL_INVENTORY_SIZE; i++) {
+        m->inventory[i] = ITEM_NONE;
+    }
+
+    m->ui.guild_cursor = GUILD_OPTION_QUEST;
+    m->ui.map_row = 1u; /* Bottom-left = Quest 1 (Monster) */
+    m->ui.map_col = 0u;
+    m->ui.confirm_cursor = CONFIRM_OPTION_OK;
+    m->ui.name_grid_row = 0u;
+    m->ui.name_grid_col = 0u;
+    m->ui.loadout_revealed = 0u;
+    m->ui.loadout_timer = 0u;
+    m->ui.frame_ticks = 0u;
+}
+
+static void step_title(GameModel *m, uint8_t pressed) {
+    if (pressed & (INPUT_START | INPUT_A)) {
+        m->ui.guild_cursor = GUILD_OPTION_QUEST;
+        m->scene = SCENE_GUILD;
+    }
+}
+
+static void step_guild(GameModel *m, uint8_t pressed) {
+    if (pressed & INPUT_UP) {
+        m->ui.guild_cursor = GUILD_OPTION_QUEST;
+    } else if (pressed & INPUT_DOWN) {
+        m->ui.guild_cursor = GUILD_OPTION_CONFIG;
+    } else if (pressed & INPUT_A) {
+        if (m->ui.guild_cursor == GUILD_OPTION_QUEST) {
+            menu_ensure_default_name(&m->profile);
+            m->ui.map_row = 1u;
+            m->ui.map_col = 0u;
+            m->scene = SCENE_QUEST_SELECT;
+        } else {
+            m->scene = SCENE_CONFIG_AVATAR;
+        }
+    }
+}
+
+static void step_config_avatar(GameModel *m, uint8_t pressed) {
+    if (pressed & INPUT_LEFT) {
+        m->profile.avatar = AVATAR_PENTARO;
+    } else if (pressed & INPUT_RIGHT) {
+        m->profile.avatar = AVATAR_HINAKO;
+    } else if (pressed & INPUT_A) {
+        m->ui.name_grid_row = 0u;
+        m->ui.name_grid_col = 0u;
+        m->scene = SCENE_CONFIG_NAME;
+    } else if (pressed & INPUT_B) {
+        m->scene = SCENE_GUILD;
+    }
+}
+
+static void step_config_name(GameModel *m, uint8_t pressed) {
+    if (pressed & INPUT_UP) {
+        if (m->ui.name_grid_row > 0u) m->ui.name_grid_row--;
+    } else if (pressed & INPUT_DOWN) {
+        if (m->ui.name_grid_row + 1u < NAME_GRID_ROWS) m->ui.name_grid_row++;
+    } else if (pressed & INPUT_LEFT) {
+        if (m->ui.name_grid_col > 0u) m->ui.name_grid_col--;
+    } else if (pressed & INPUT_RIGHT) {
+        if (m->ui.name_grid_col + 1u < NAME_GRID_COLS) m->ui.name_grid_col++;
+    } else if (pressed & INPUT_B) {
+        if (m->profile.name_len > 0u) {
+            m->profile.name_len--;
+            m->profile.name[m->profile.name_len] = MODEL_NAME_CHAR_SPACE;
+        } else {
+            menu_ensure_default_name(&m->profile);
+            m->scene = SCENE_GUILD;
+        }
+    } else if (pressed & INPUT_A) {
+        uint8_t ch = menu_name_grid_char(m->ui.name_grid_row, m->ui.name_grid_col);
+        if (ch == NAME_GRID_END_CODE) {
+            menu_ensure_default_name(&m->profile);
+            m->scene = SCENE_GUILD;
+        } else if (m->profile.name_len < MODEL_NAME_LEN) {
+            m->profile.name[m->profile.name_len++] = ch;
+        }
+    } else if (pressed & INPUT_START) {
+        menu_ensure_default_name(&m->profile);
+        m->scene = SCENE_GUILD;
+    }
+}
+
+static void step_quest_select(GameModel *m, uint8_t pressed) {
+    if (pressed & INPUT_UP) {
+        m->ui.map_row = 0u;
+    } else if (pressed & INPUT_DOWN) {
+        m->ui.map_row = 1u;
+    } else if (pressed & INPUT_LEFT) {
+        m->ui.map_col = 0u;
+    } else if (pressed & INPUT_RIGHT) {
+        m->ui.map_col = 1u;
+    } else if (pressed & INPUT_A) {
+        m->quest.quest_type = quest_kind_from_map_pos(m->ui.map_row, m->ui.map_col);
+        m->scene = SCENE_LEVEL_SELECT;
+    } else if (pressed & INPUT_B) {
+        m->scene = SCENE_GUILD;
+    }
+}
+
+static void step_level_select(GameModel *m, uint8_t pressed) {
+    uint8_t qidx = (uint8_t)(m->quest.quest_type - 1u);
+    uint8_t max_lvl = m->quest.unlocked_level[qidx];
+    if (max_lvl > MODEL_MAX_LEVEL) {
+        max_lvl = MODEL_MAX_LEVEL;
+    }
+    if (pressed & INPUT_UP) {
+        if (m->quest.selected_level[qidx] < max_lvl) {
+            m->quest.selected_level[qidx]++;
+        }
+    } else if (pressed & INPUT_DOWN) {
+        if (m->quest.selected_level[qidx] > 1u) {
+            m->quest.selected_level[qidx]--;
+        }
+    } else if (pressed & INPUT_A) {
+        m->quest.quest_level = m->quest.selected_level[qidx];
+        m->quest.quest_target = quest_target_for(m->quest.quest_type, m->quest.quest_level);
+        m->ui.confirm_cursor = CONFIRM_OPTION_OK;
+        m->scene = SCENE_QUEST_CONFIRM;
+    } else if (pressed & INPUT_B) {
+        m->scene = SCENE_QUEST_SELECT;
+    }
+}
+
+static void step_quest_confirm(GameModel *m, uint8_t pressed) {
+    if (pressed & INPUT_LEFT) {
+        m->ui.confirm_cursor = CONFIRM_OPTION_OK;
+    } else if (pressed & INPUT_RIGHT) {
+        m->ui.confirm_cursor = CONFIRM_OPTION_NO;
+    } else if (pressed & INPUT_B) {
+        m->scene = SCENE_QUEST_SELECT;
+    } else if (pressed & INPUT_A) {
+        if (m->ui.confirm_cursor == CONFIRM_OPTION_OK) {
+            m->stats = base_stats_for_level(m->quest.quest_level);
+            m->current_floor = 1u;
+            m->scene = SCENE_CHARACTER_SHEET;
+        } else {
+            m->scene = SCENE_QUEST_SELECT;
+        }
+    }
+}
+
+static void step_character_sheet(GameModel *m, uint8_t pressed) {
+    if (pressed & INPUT_A) {
+        menu_roll_starting_inventory(m);
+        m->ui.loadout_revealed = 0u;
+        m->ui.loadout_timer = MODEL_LOADOUT_STEP_TICKS;
+        m->scene = SCENE_ITEM_LOADOUT;
+    }
+}
+
+static void step_item_loadout(GameModel *m, uint8_t pressed) {
+    if (m->ui.loadout_revealed < MODEL_STARTING_ITEMS) {
+        if (m->ui.loadout_timer > 0u) {
+            m->ui.loadout_timer--;
+        }
+        if (m->ui.loadout_timer == 0u) {
+            m->ui.loadout_revealed++;
+            m->ui.loadout_timer = MODEL_LOADOUT_STEP_TICKS;
+        }
+    } else if (pressed & INPUT_A) {
+        m->scene = SCENE_DUNGEON_READY;
+    }
+}
+
+static void step_dungeon_ready(GameModel *m, uint8_t pressed) {
+    /* Step 3.2 will hand off into dungeon gameplay here; Start returns to Guild. */
+    if (pressed & INPUT_START) {
+        m->ui.guild_cursor = GUILD_OPTION_QUEST;
+        m->scene = SCENE_GUILD;
+    }
+}
+
+bool menu_step(GameModel *m, uint8_t pressed) {
+    uint8_t prev_scene = m->scene;
+    m->ui.frame_ticks++;
+
+    switch (m->scene) {
+        case SCENE_TITLE:           step_title(m, pressed);           break;
+        case SCENE_GUILD:           step_guild(m, pressed);           break;
+        case SCENE_CONFIG_AVATAR:   step_config_avatar(m, pressed);   break;
+        case SCENE_CONFIG_NAME:     step_config_name(m, pressed);     break;
+        case SCENE_QUEST_SELECT:    step_quest_select(m, pressed);    break;
+        case SCENE_LEVEL_SELECT:    step_level_select(m, pressed);    break;
+        case SCENE_QUEST_CONFIRM:   step_quest_confirm(m, pressed);   break;
+        case SCENE_CHARACTER_SHEET: step_character_sheet(m, pressed); break;
+        case SCENE_ITEM_LOADOUT:    step_item_loadout(m, pressed);    break;
+        case SCENE_DUNGEON_READY:   step_dungeon_ready(m, pressed);   break;
+        default:                    m->scene = SCENE_TITLE;           break;
+    }
+
+    return m->scene != prev_scene;
+}

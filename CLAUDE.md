@@ -113,5 +113,14 @@ doubt (confirms Gearboy is actually running and has a ROM loaded).
 ## Standing rules
 
 - Only push to any remote (this repo or the wiki repo) when explicitly asked.
-- Always verify a bit-identical rebuild (`cd src && make`, MD5
-  `10d92861e262069ce31559e12b927aa0`) after any `.asm` source change, before committing.
+- Always verify a bit-identical rebuild (`cd src && make verify`, EN MD5
+  `9cf7725b41ee950f58c33e060718c2cf`, JP MD5 `10d92861e262069ce31559e12b927aa0`) after any
+  `.asm` source change, before committing.
+- **Platform-independent logic:** Keep game state, menu navigation and gameplay rules free
+  of GBDK dependencies wherever practical. Keep hardware operations behind the existing
+  runtime helpers.
+- **Humanized C:** Treat original WRAM addresses and assembly labels as provenance, not
+  architectural requirements. Prefer meaningful structs, functions and enums over
+  mechanically translated assembly.
+- **Oracle verification:** Compare behavior and state transitions against the original ROM,
+  not merely screenshots. Preserve deterministic input sequences for regression testing.

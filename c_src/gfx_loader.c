@@ -279,6 +279,63 @@ void gfx_copy_raw_banked(uint8_t bank, uint16_t dst_vram, uint16_t src_gb_addr, 
     SWITCH_ROM(saved_bank);
 }
 
+/* Port of Call_000_1912_PrintSpaces ($1912) for Bank 6 $7C43 Quest Confirm text.
+ * Bank 6 $7C43 + quest_type * 2 -> pointer to [vram_dst (2B), rows (1B), rows * 13B].
+ */
+void gfx_print_quest_confirm_text(uint8_t quest_type) {
+    uint8_t saved_bank = CURRENT_BANK;
+    const uint8_t *base = asset_bank6_data;
+    uint16_t ptr_off;
+    uint16_t entry_addr;
+    const uint8_t *p;
+    uint16_t vram_dst;
+    uint8_t rows;
+
+    if (quest_type < 1u || quest_type > 4u) {
+        return;
+    }
+    SWITCH_ROM(ASSET_BANK_6);
+    ptr_off = (uint16_t)((0x7C43u - 0x4000u) + ((uint16_t)quest_type << 1));
+    entry_addr = read_u16_le(base + ptr_off);
+    p = base + (entry_addr - 0x4000u);
+    vram_dst = read_u16_le(p);
+    rows = p[2];
+    p += 3;
+    while (rows--) {
+        uint8_t *dst = (uint8_t *)vram_dst;
+        uint8_t col;
+        for (col = 0; col < 13u; col++) {
+            *dst++ = *p++;
+        }
+        vram_dst += 0x0020u;
+    }
+    SWITCH_ROM(saved_bank);
+}
+
+/* Port of Call_001_5eaa_LoopCall1BB1 + Call_000_1bb1_DecodeTileDataBlock:
+ * loads all 31 item 2x2 sprite icons from Bank 6 $5011 into VRAM $8000+.
+ */
+void gfx_load_all_item_sprite_tiles(void) {
+    uint8_t saved_bank = CURRENT_BANK;
+    const uint8_t *base = asset_bank6_data;
+    uint8_t *dst = (uint8_t *)0x8000u;
+    uint8_t item_id;
+
+    SWITCH_ROM(ASSET_BANK_6);
+    for (item_id = 1u; item_id < 0x20u; item_id++) {
+        uint16_t ptr_off = (uint16_t)((0x5011u - 0x4000u) + ((uint16_t)item_id << 1));
+        uint16_t rec_addr = read_u16_le(base + ptr_off);
+        const uint8_t *rec = base + (rec_addr - 0x4000u);
+        uint8_t tile_count = rec[0];
+        uint16_t byte_count = (uint16_t)tile_count << 4;
+        const uint8_t *src = rec + 1;
+        while (byte_count--) {
+            *dst++ = *src++;
+        }
+    }
+    SWITCH_ROM(saved_bank);
+}
+
 /* -------------------------------------------------------------------------
  * High-Level English Screen Loaders (ported directly from Bank 0 / Bank 1)
  * ------------------------------------------------------------------------- */
@@ -308,8 +365,8 @@ void gfx_load_quest_select_screen(void) {
     core_lcd_on();
 }
 
-/* Quest Confirmation Scroll (Bank1_60FB -> Call_000_1bd7) */
-void gfx_load_quest_confirm_screen(void) {
+/* Quest Confirmation Scroll + Mission Text (Bank1_60FB -> Call_000_1bd7) */
+void gfx_load_quest_confirm_screen_for(uint8_t quest_type) {
     core_lcd_off();
     core_clear_vram();
     core_clear_oam();
@@ -317,6 +374,7 @@ void gfx_load_quest_confirm_screen(void) {
     core_set_palettes(0xE4u, 0xD0u, 0xE4u);
     gfx_execute_command_stream(ASSET_BANK_6, 0x7005u);
     gfx_decompress_rle_with_dest_banked(ASSET_BANK_6, 0x7B4Cu);
+    gfx_print_quest_confirm_text(quest_type);
     core_lcd_on();
 }
 
@@ -331,6 +389,39 @@ void gfx_load_name_entry_screen(void) {
     gfx_copy_raw_banked(ASSET_BANK_5, 0x8700u, 0x5F70u, 0x0100u);
     gfx_execute_command_stream(ASSET_BANK_2, 0x4491u);
     gfx_decompress_rle_with_dest_banked(ASSET_BANK_2, 0x4933u);
+    core_lcd_on();
+}
+
+/* Character Sheet (Call_001_5d75 -> Call_000_1b5d_LoadVariantGraphics) */
+void gfx_load_character_sheet_screen(uint8_t avatar) {
+    core_lcd_off();
+    core_clear_vram();
+    core_clear_oam();
+    core_set_scroll(0u, 0u, 7u, 0x90u);
+    core_set_palettes(0xE4u, 0xD0u, 0xE4u);
+    gfx_copy_raw_banked(
+        ASSET_BANK_5,
+        0x8700u,
+        (avatar == 0u) ? 0x5CF0u : 0x5F70u,
+        0x0100u
+    );
+    gfx_execute_command_stream(ASSET_BANK_2, 0x44A0u);
+    gfx_execute_command_stream(ASSET_BANK_6, 0x5D91u);
+    gfx_execute_command_stream(ASSET_BANK_6, (avatar == 0u) ? 0x5DA6u : 0x5DACu);
+    gfx_decompress_rle_with_dest_banked(ASSET_BANK_6, 0x668Cu);
+    core_lcd_on();
+}
+
+/* Item Loadout Screen (Bank1_5E88 -> Call_000_1b9f + item sprite tiles) */
+void gfx_load_item_loadout_screen(void) {
+    core_lcd_off();
+    core_clear_vram();
+    core_clear_oam();
+    core_set_scroll(0u, 0u, 7u, 0x90u);
+    core_set_palettes(0xE4u, 0x64u, 0xE4u);
+    gfx_execute_command_stream(ASSET_BANK_5, 0x6673u);
+    gfx_decompress_rle_with_dest_banked(ASSET_BANK_5, 0x6A38u);
+    gfx_load_all_item_sprite_tiles();
     core_lcd_on();
 }
 
