@@ -80,9 +80,8 @@ To keep verification claims strictly truthful, the following gaps are explicitly
 
 1. **Starting inventory slots 1–3 (`INVARIANT`, not `EXACT` vs. ASM):** `c_src/menu_logic.c` currently rolls slots 1–3 using a simplified 16-bit LCG (`* 25173 + 13849`) over an 8-item pool (`STARTING_ITEM_POOL`), whereas the original ASM ROM uses `$C011–$C012` with Bank 2 weighted tables. Slot 0 (`ITEM_HEAL` = `0x01`) and Fairy L1–2 slot 1 (`ITEM_KEY` = `0x14`) are exact; full weighted-pool parity is deferred to **Step 3.4**.
 2. **Config / Avatar / Name Entry flow:** Verified via compiled native C unit tests (`c_src/tests/test_menu_logic.c`) and C screen smoke capture (`02_name_entry.png`), not yet differentially oracle-tested against `src/game.gb` in PyBoy.
-3. **Quest Confirm cancel (`B` / `NO`) cursor position:** On returning to Quest Select, the ASM ROM resets the map cursor to Monster (bottom-left), whereas C preserves the last map coordinates. Scenario 2 in `tools/verify_c_step3_1.py` navigates explicitly rather than assuming reset behavior.
-4. **Framebuffer / VRAM visual parity:** `tools/verify_c_step2.py` verifies distinct, non-blank rendering (`SMOKE`), not pixel-for-pixel equality with `src/game.gb`.
-5. **Unported subsystems:** Dungeon generation/rendering, player movement, monsters/combat/items, SRAM saves, and Bank 7 sound are not yet implemented (Steps 3.2–3.5).
+3. **Framebuffer / VRAM visual parity:** `tools/verify_c_step2.py` verifies distinct, non-blank rendering (`SMOKE`), not pixel-for-pixel equality with `src/game.gb`.
+4. **Unported subsystems:** Dungeon generation/rendering, player movement, monsters/combat/items, SRAM saves, and Bank 7 sound are not yet implemented (Steps 3.2–3.5).
 
 ---
 
