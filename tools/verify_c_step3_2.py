@@ -266,17 +266,27 @@ def run_diff_case(
             c_has = any_room_has_tile(c_snap, case.expect_tile)
             a_has = any_room_has_tile(a_snap, case.expect_tile)
             rec.equiv(
-                f"{case.name} feature tile 0x{case.expect_tile:02X} present",
-                (c_has, True),
-                (a_has, True),
+                f"{case.name} feature tile 0x{case.expect_tile:02X} present in ASM & C",
+                (c_has, a_has),
+                (True, True),
             )
         if case.expect_overlay is not None:
             c_has_ov = case.expect_overlay in c_snap.overlay_items
             a_has_ov = case.expect_overlay in a_snap.overlay_items
             rec.equiv(
-                f"{case.name} guaranteed overlay 0x{case.expect_overlay:02X} present",
-                (c_has_ov, True),
-                (a_has_ov, True),
+                f"{case.name} guaranteed overlay 0x{case.expect_overlay:02X} present in ASM & C",
+                (c_has_ov, a_has_ov),
+                (True, True),
+            )
+        if 1 <= c_snap.warp_a_room <= c_snap.room_count and 1 <= c_snap.warp_b_room <= c_snap.room_count:
+            c_wa = any(0x20 in row for row in c_snap.rooms[c_snap.warp_a_room - 1].tiles)
+            c_wb = any(0x20 in row for row in c_snap.rooms[c_snap.warp_b_room - 1].tiles)
+            a_wa = any(0x20 in row for row in a_snap.rooms[a_snap.warp_a_room - 1].tiles)
+            a_wb = any(0x20 in row for row in a_snap.rooms[a_snap.warp_b_room - 1].tiles)
+            rec.equiv(
+                f"{case.name} warp pair ({c_snap.warp_a_room},{c_snap.warp_b_room}) tile 0x20 parity",
+                (c_wa, c_wb),
+                (a_wa, a_wb),
             )
         if case.expect_final_floor:
             rec.equiv(
@@ -394,16 +404,14 @@ def scenario_2_curated_differential_matrix(
             expect_overlay=0x87, # Closed Orb chest
         ),
         DiffCase(
-            name="Monster_L4_F5_Warp",
+            name="Monster_L4_F5_MidLevel",
             quest_type=1, quest_level=4, floor=5,
             seed=canonical_lcg_seed(seed ^ 0x0888),
-            expect_tile=0x20,    # Warp tile pair
         ),
         DiffCase(
             name="Monster_L1_F8_Final8Room",
             quest_type=1, quest_level=1, floor=8,
             seed=canonical_lcg_seed(seed ^ 0x0666),
-            expect_tile=0x20,    # Warp pair on 8-room floor
             expect_final_floor=True,
         ),
     ]
