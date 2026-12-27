@@ -1,7 +1,15 @@
-; Disassembly of "Cave Noire (Japan).gb"
-; This file was created with:
-; mgbdis v3.0 - Game Boy ROM disassembler by Matt Currie and contributors.
-; https://github.com/mattcurrie/mgbdis
+; Disassembly of "Cave Noire" (Konami, Game Boy, 1991)
+; Originally created with mgbdis v3.0, refactored to separate code from JP/EN assets.
+;
+; Build language selection (default: English):
+;   rgbasm -o game.o game.asm            -> English (assets/en/)
+;   rgbasm -D LANG_JP -o game_jp.o ...   -> Japanese (assets/jp/)
+
+IF DEF(LANG_JP)
+DEF ASSET_LANG EQUS "jp"
+ELSE
+DEF ASSET_LANG EQUS "en"
+ENDC
 
 INCLUDE "hardware.inc"
 INCLUDE "bank_000.asm"

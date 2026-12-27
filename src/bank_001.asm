@@ -6150,61 +6150,9 @@ jr_001_6195:
     ret                                           ; $6200: $c9
 
 
-    jr c, jr_001_6253                             ; $6201: $38 $50
-
-    nop                                           ; $6203: $00
-    db $10                                        ; $6204: $10
-    jr c, @-$76                                   ; $6205: $38 $88
-
-    nop                                           ; $6207: $00
-    db $10                                        ; $6208: $10
-    ld a, b                                       ; $6209: $78
-    jr c, jr_001_6224                             ; $620a: $38 $18
-
-    nop                                           ; $620c: $00
-    ld a, b                                       ; $620d: $78
-    jr c, jr_001_622a                             ; $620e: $38 $1a
-
-    nop                                           ; $6210: $00
-    ld d, b                                       ; $6211: $50
-    jr c, jr_001_6214                             ; $6212: $38 $00
-
-jr_001_6214:
-    db $10                                        ; $6214: $10
-    ld d, b                                       ; $6215: $50
-    ld b, b                                       ; $6216: $40
-    nop                                           ; $6217: $00
-    db $10                                        ; $6218: $10
-    ld e, b                                       ; $6219: $58
-    jr nc, jr_001_621c                            ; $621a: $30 $00
-
-jr_001_621c:
-    db $10                                        ; $621c: $10
-    ld e, b                                       ; $621d: $58
-    jr c, jr_001_6220                             ; $621e: $38 $00
-
-jr_001_6220:
-    db $10                                        ; $6220: $10
-    ld h, b                                       ; $6221: $60
-    ld c, b                                       ; $6222: $48
-    nop                                           ; $6223: $00
-
-jr_001_6224:
-    db $10                                        ; $6224: $10
-    ld h, b                                       ; $6225: $60
-    ld d, b                                       ; $6226: $50
-    nop                                           ; $6227: $00
-    db $10                                        ; $6228: $10
-    ld h, b                                       ; $6229: $60
-
-jr_001_622a:
-    ld c, b                                       ; $622a: $48
-    nop                                           ; $622b: $00
-    db $10                                        ; $622c: $10
-    ld h, b                                       ; $622d: $60
-    ld d, b                                       ; $622e: $50
-    nop                                           ; $622f: $00
-    db $10                                        ; $6230: $10
+; HUD OAM sprite templates ($6201-$6230)
+HudSpriteTemplates::
+    INCBIN "assets/{ASSET_LANG}/bank1_hud_oam.bin"
     call Call_000_0260_SetC001C002ToTwo                            ; $6231: $cd $60 $02
     ld b, $e4                                     ; $6234: $06 $e4
     ld c, $40                                     ; $6236: $0e $40
@@ -6564,11 +6512,11 @@ jr_001_6407:
 
     nop                                           ; $6425: $00
     nop                                           ; $6426: $00
-    jr c, jr_001_6479                             ; $6427: $38 $50
+    db $38, $50                                   ; $6427: data bytes (was mis-decoded jr)
 
     nop                                           ; $6429: $00
     nop                                           ; $642a: $00
-    jr c, jr_001_6485                             ; $642b: $38 $58
+    db $38, $58                                   ; $642b: data bytes (was mis-decoded jr)
 
     nop                                           ; $642d: $00
     nop                                           ; $642e: $00
@@ -6595,7 +6543,7 @@ jr_001_6407:
     adc b                                         ; $6446: $88
     jr jr_001_6469                                ; $6447: $18 $20
 
-    jr z, jr_001_647b                             ; $6449: $28 $30
+    db $28, $30                                   ; $6449: data bytes (was mis-decoded jr)
 
     jr c, jr_001_6495                             ; $644b: $38 $48
 
@@ -6640,28 +6588,9 @@ jr_001_6471:
     jp Jump_000_0442_CopyBytes                              ; $6474: $c3 $42 $04
 
 
-    add hl, bc                                    ; $6477: $09
-    inc d                                         ; $6478: $14
-
-jr_001_6479:
-    rra                                           ; $6479: $1f
-    ld a, [hl-]                                   ; $647a: $3a
-
-jr_001_647b:
-    rrca                                          ; $647b: $0f
-    inc l                                         ; $647c: $2c
-    ld [bc], a                                    ; $647d: $02
-    ld a, [hl-]                                   ; $647e: $3a
-    add hl, bc                                    ; $647f: $09
-    inc d                                         ; $6480: $14
-    rra                                           ; $6481: $1f
-    ld a, [hl-]                                   ; $6482: $3a
-    add hl, de                                    ; $6483: $19
-    inc d                                         ; $6484: $14
-
-jr_001_6485:
-    add hl, bc                                    ; $6485: $09
-    ld a, [hl-]                                   ; $6486: $3a
+; Default player names ($6477-$6486): 'Pentaro ' / 'Hinako  ' in EN
+DefaultPlayerNames::
+    INCBIN "assets/{ASSET_LANG}/bank1_default_names.bin"
     call Call_000_0260_SetC001C002ToTwo                            ; $6487: $cd $60 $02
     ld b, $e4                                     ; $648a: $06 $e4
     ld c, $64                                     ; $648c: $0e $64
@@ -7375,69 +7304,9 @@ jr_001_6883:
     ret                                           ; $6895: $c9
 
 
-    jr nc, jr_001_68d0                            ; $6896: $30 $38
-
-    call nz, $3000                                ; $6898: $c4 $00 $30
-    ld b, c                                       ; $689b: $41
-    and [hl]                                      ; $689c: $a6
-    nop                                           ; $689d: $00
-    jr nc, jr_001_68ea                            ; $689e: $30 $4a
-
-    xor $00                                       ; $68a0: $ee $00
-    jr nc, jr_001_68f7                            ; $68a2: $30 $53
-
-    call nc, Call_001_4800_TryAddBoundedCoords                        ; $68a4: $d4 $00 $48
-    jr c, @-$56                                   ; $68a7: $38 $a8
-
-    nop                                           ; $68a9: $00
-    ld c, b                                       ; $68aa: $48
-    ld b, c                                       ; $68ab: $41
-    cp h                                          ; $68ac: $bc
-    nop                                           ; $68ad: $00
-    ld c, b                                       ; $68ae: $48
-    ld c, d                                       ; $68af: $4a
-    add [hl]                                      ; $68b0: $86
-    nop                                           ; $68b1: $00
-    ld c, b                                       ; $68b2: $48
-    ld d, e                                       ; $68b3: $53
-    adc $00                                       ; $68b4: $ce $00
-    ld c, b                                       ; $68b6: $48
-    ld e, h                                       ; $68b7: $5c
-    adc d                                         ; $68b8: $8a
-    nop                                           ; $68b9: $00
-    ld c, b                                       ; $68ba: $48
-    ld h, l                                       ; $68bb: $65
-    add [hl]                                      ; $68bc: $86
-    nop                                           ; $68bd: $00
-    ld c, b                                       ; $68be: $48
-    ld l, [hl]                                    ; $68bf: $6e
-    cp h                                          ; $68c0: $bc
-    nop                                           ; $68c1: $00
-    ld c, b                                       ; $68c2: $48
-    ld [hl], a                                    ; $68c3: $77
-    sbc b                                         ; $68c4: $98
-    nop                                           ; $68c5: $00
-    ld h, b                                       ; $68c6: $60
-    ld e, b                                       ; $68c7: $58
-    adc $00                                       ; $68c8: $ce $00
-    ld h, b                                       ; $68ca: $60
-    ld h, c                                       ; $68cb: $61
-    sub b                                         ; $68cc: $90
-    nop                                           ; $68cd: $00
-    ld h, b                                       ; $68ce: $60
-    ld l, d                                       ; $68cf: $6a
-
-jr_001_68d0:
-    sub [hl]                                      ; $68d0: $96
-    nop                                           ; $68d1: $00
-    ld h, b                                       ; $68d2: $60
-    ld [hl], e                                    ; $68d3: $73
-    cp h                                          ; $68d4: $bc
-    nop                                           ; $68d5: $00
-    ld h, b                                       ; $68d6: $60
-    ld a, h                                       ; $68d7: $7c
-    sbc b                                         ; $68d8: $98
-    nop                                           ; $68d9: $00
+; Sprite-text OAM layout table ($6896-$68D9)
+SpriteTextOam::
+    INCBIN "assets/{ASSET_LANG}/bank1_sprite_text_oam.bin"
     jr nc, @+$2a                                  ; $68da: $30 $28
 
     nop                                           ; $68dc: $00
