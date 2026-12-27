@@ -1,9 +1,9 @@
 /*
- * Cave Noire — Step 3.2 C Port Entrypoint (GBDK-2020)
+ * Cave Noire — Step 3.3 C Port Entrypoint (GBDK-2020)
  *
  * Thin hardware main loop bridging GBDK joypad/VBlank into the platform-
- * independent GameModel / menu_logic / dungeon_engine modules and isolated
- * menu_view / dungeon_view renderers.
+ * independent GameModel / menu_logic / dungeon_engine / player_world modules
+ * and isolated menu_view / dungeon_view renderers.
  */
 
 #include <gb/gb.h>
@@ -13,6 +13,7 @@
 #include "menu_logic.h"
 #include "menu_view.h"
 #include "dungeon_engine.h"
+#include "player_world.h"
 #include "dungeon_view.h"
 
 /* Global game state (exported symbol `_g_game` for deterministic oracle checks). */
@@ -45,11 +46,24 @@ void main(void) {
         wait_vbl_done();
         core_poll_joypad();
         input = map_gbdk_joypad(g_joy_pressed);
+
+        if (g_game.scene == SCENE_DUNGEON) {
+            (void)dungeon_view_step_world(&g_game, input);
+            if (g_game.scene != SCENE_DUNGEON) {
+                menu_view_enter_scene(&g_game);
+                last_bg_scene = g_game.scene;
+            } else {
+                dungeon_view_sync(&g_game);
+            }
+            continue;
+        }
+
         changed = menu_step(&g_game, input);
 
         if (g_game.scene == SCENE_DUNGEON_READY) {
             if (dungeon_view_try_enter_floor(&g_game)) {
                 dungeon_view_enter(&g_game);
+                g_game.dungeon.view_dirty = VIEW_DIRTY_NONE;
             } else {
                 menu_view_enter_scene(&g_game);
             }
@@ -67,6 +81,7 @@ void main(void) {
             if (!same_bg) {
                 if (g_game.scene == SCENE_DUNGEON) {
                     dungeon_view_enter(&g_game);
+                    g_game.dungeon.view_dirty = VIEW_DIRTY_NONE;
                 } else {
                     menu_view_enter_scene(&g_game);
                 }

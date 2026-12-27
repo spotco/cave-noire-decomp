@@ -24,6 +24,7 @@ BUILD           := build
 GEN             := gen
 NATIVE_MENU     := $(BUILD)/test_menu_logic$(EXE)
 NATIVE_DUNGEON  := $(BUILD)/test_dungeon_engine$(EXE)
+NATIVE_WORLD    := $(BUILD)/test_player_world$(EXE)
 
 # MBC5 + RAM + BATTERY (0x1B), 16 ROM banks (256 KB), 1 RAM bank (8 KB)
 # -Wl-j -Wl-m emit .noi and .map symbol tables for oracle/debugger inspection.
@@ -35,7 +36,7 @@ GEN_SRCS   := $(GEN)/assets_bank1.c $(GEN)/assets_bank2.c $(GEN)/assets_bank3.c 
 GEN_HDR    := $(GEN)/assets_en.h
 
 CORE_SRCS  := main.c core.c gfx_loader.c menu_logic.c menu_view.c \
-              dungeon_engine.c dungeon_view.c model_layout.c
+              dungeon_engine.c player_world.c dungeon_view.c model_layout.c
 CORE_OBJS  := $(patsubst %.c,$(BUILD)/%.o,$(CORE_SRCS))
 GEN_OBJS   := $(patsubst $(GEN)/%.c,$(BUILD)/%.o,$(GEN_SRCS))
 
@@ -54,7 +55,10 @@ $(BUILD):
 $(BUILD)/dungeon_engine.o: dungeon_engine.c dungeon_engine.h game_model.h | $(BUILD)
 	$(LCC) -Wf-bo8 -c -o $@ $<
 
-$(BUILD)/%.o: %.c $(GEN_HDR) core.h gfx_loader.h game_model.h menu_logic.h menu_view.h dungeon_engine.h dungeon_view.h wram.h | $(BUILD)
+$(BUILD)/player_world.o: player_world.c player_world.h dungeon_engine.h game_model.h | $(BUILD)
+	$(LCC) -Wf-bo8 -c -o $@ $<
+
+$(BUILD)/%.o: %.c $(GEN_HDR) core.h gfx_loader.h game_model.h menu_logic.h menu_view.h dungeon_engine.h player_world.h dungeon_view.h wram.h | $(BUILD)
 	$(LCC) -c -o $@ $<
 
 $(BUILD)/%.o: $(GEN)/%.c $(GEN_HDR) | $(BUILD)
@@ -69,9 +73,13 @@ $(NATIVE_MENU): tests/test_menu_logic.c menu_logic.c menu_logic.h game_model.h |
 $(NATIVE_DUNGEON): tests/test_dungeon_engine.c dungeon_engine.c menu_logic.c dungeon_engine.h menu_logic.h game_model.h | $(BUILD)
 	PATH="$(dir $(HOST_CC)):$$PATH" "$(HOST_CC)" $(HOST_CFLAGS) -o $@ tests/test_dungeon_engine.c dungeon_engine.c menu_logic.c
 
-test-native: $(NATIVE_MENU) $(NATIVE_DUNGEON)
+$(NATIVE_WORLD): tests/test_player_world.c player_world.c dungeon_engine.c menu_logic.c player_world.h dungeon_engine.h menu_logic.h game_model.h | $(BUILD)
+	PATH="$(dir $(HOST_CC)):$$PATH" "$(HOST_CC)" $(HOST_CFLAGS) -o $@ tests/test_player_world.c player_world.c dungeon_engine.c menu_logic.c
+
+test-native: $(NATIVE_MENU) $(NATIVE_DUNGEON) $(NATIVE_WORLD)
 	PATH="$(dir $(HOST_CC)):$$PATH" ./$(NATIVE_MENU) ../src/game.gb
 	PATH="$(dir $(HOST_CC)):$$PATH" ./$(NATIVE_DUNGEON) ../src/game.gb
+	PATH="$(dir $(HOST_CC)):$$PATH" ./$(NATIVE_WORLD) ../src/game.gb
 
 clean:
 	rm -rf $(BUILD) $(GEN) $(TARGET) *.ihx *.map *.noi *.sym *.cdb

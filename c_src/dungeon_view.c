@@ -74,8 +74,20 @@ bool dungeon_view_try_enter_floor(GameModel *m) {
     bool ok;
     SWITCH_ROM(CODE_BANK_DUNGEON);
     ok = dungeon_try_enter_floor(m, &GB_ROM_SOURCE);
+    if (ok) {
+        world_on_floor_entered(m);
+    }
     SWITCH_ROM(saved);
     return ok;
+}
+
+WorldEvent dungeon_view_step_world(GameModel *m, uint8_t pressed_input) {
+    uint8_t saved = CURRENT_BANK;
+    WorldEvent ev;
+    SWITCH_ROM(CODE_BANK_DUNGEON);
+    ev = world_step(m, pressed_input, &GB_ROM_SOURCE);
+    SWITCH_ROM(saved);
+    return ev;
 }
 
 static void read_bank2_quad(uint16_t gb_addr, uint8_t out[4]) {
@@ -244,20 +256,39 @@ void dungeon_view_update_sprites(const GameModel *m) {
     const DungeonState *d = &m->dungeon;
     uint8_t py = (uint8_t)(d->player_row * 16u + 16u);
     uint8_t px = (uint8_t)(d->player_col * 16u + 8u);
+    uint8_t p_tile = (uint8_t)((d->player_facing & 3u) << 2);
     uint8_t fl_tens = (uint8_t)(m->current_floor / 10u);
     uint8_t fl_ones = (uint8_t)(m->current_floor % 10u);
 
-    /* Player 8x16 sprite pair (facing down, Provenance: Call_000_32b9) */
-    set_oam(0u, py, px, 0x00u, 0x00u);
-    set_oam(1u, py, (uint8_t)(px + 8u), 0x02u, 0x00u);
+    /* Player 8x16 sprite pair (Provenance: Call_000_32b9: facing * 4, +2). */
+    set_oam(0u, py, px, p_tile, 0x00u);
+    set_oam(1u, py, (uint8_t)(px + 8u), (uint8_t)(p_tile + 2u), 0x00u);
 
-    /* Floor number digits on right side of bottom HUD (Provenance: Call_000_2c52) */
+    /* Floor number digits on right side of bottom HUD (Provenance: Call_000_2c52). */
     if (fl_tens > 0u) {
         set_oam(2u, 0x90u, 0x90u, (uint8_t)(0x10u + (fl_tens << 1)), 0x10u);
     } else {
         move_sprite(2u, 0u, 0u);
     }
     set_oam(3u, 0x90u, 0x98u, (uint8_t)(0x10u + (fl_ones << 1)), 0x10u);
+
+    /* Overhead proximity warning icon ('?' = $42, '!!' = $5A, trap = $56). */
+    if ((d->warning_flags != WORLD_WARN_NONE) && py >= 16u) {
+        uint8_t wy = (uint8_t)(py - 16u);
+        uint8_t wtile = 0x42u;
+        if (d->warning_flags & WORLD_WARN_CRACK_AHEAD) {
+            wtile = 0x5Au;
+        } else if (d->warning_flags & WORLD_WARN_SECRET_NEAR) {
+            wtile = 0x42u;
+        } else if (d->warning_flags & WORLD_WARN_TRAP_FLOOR) {
+            wtile = 0x56u;
+        }
+        set_oam(4u, wy, px, wtile, 0x00u);
+        set_oam(5u, wy, (uint8_t)(px + 8u), (uint8_t)(wtile + 2u), 0x00u);
+    } else {
+        move_sprite(4u, 0u, 0u);
+        move_sprite(5u, 0u, 0u);
+    }
 }
 
 void dungeon_view_enter(const GameModel *m) {
@@ -274,4 +305,24 @@ void dungeon_view_enter(const GameModel *m) {
     dungeon_view_update_sprites(m);
 
     core_lcd_on();
+}
+
+void dungeon_view_sync(GameModel *m) {
+    uint8_t dirty = m->dungeon.view_dirty;
+    if ((dirty & VIEW_DIRTY_FLOOR) != 0u) {
+        dungeon_view_enter(m);
+    } else if ((dirty & (VIEW_DIRTY_ROOM | VIEW_DIRTY_HUD)) != 0u) {
+        core_lcd_off();
+        if ((dirty & VIEW_DIRTY_ROOM) != 0u) {
+            draw_active_room_bg(m);
+        }
+        if ((dirty & VIEW_DIRTY_HUD) != 0u) {
+            draw_dungeon_hud(m);
+        }
+        dungeon_view_update_sprites(m);
+        core_lcd_on();
+    } else {
+        dungeon_view_update_sprites(m);
+    }
+    m->dungeon.view_dirty = VIEW_DIRTY_NONE;
 }

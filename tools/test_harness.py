@@ -79,7 +79,7 @@ LAYOUT_FIELDS = (
     "ui.loadout_revealed",
     "ui.loadout_timer",
     "ui.frame_ticks",
-    # Dungeon state fields (30)
+    # Dungeon & Player/World state fields (40)
     "dungeon.active_room",
     "dungeon.room_count",
     "dungeon.theme_id",
@@ -97,7 +97,13 @@ LAYOUT_FIELDS = (
     "dungeon.warp_b_room",
     "dungeon.player_row",
     "dungeon.player_col",
+    "dungeon.player_facing",
+    "dungeon.last_world_event",
+    "dungeon.warning_flags",
+    "dungeon.run_outcome",
+    "dungeon.turn_count",
     "dungeon.overlay_count",
+    "dungeon.quest_complete",
     "dungeon.floor_grid",
     "dungeon.item_pool",
     "dungeon.overlay_item",
@@ -107,6 +113,10 @@ LAYOUT_FIELDS = (
     "dungeon.rooms[0].flip_flags",
     "dungeon.rooms[0].open_exits",
     "dungeon.rooms[0].secret_exits",
+    "dungeon.rooms[0].grid_row",
+    "dungeon.rooms[0].grid_col",
+    "dungeon.rooms[0].secret_cursor_row",
+    "dungeon.rooms[0].secret_cursor_col",
     "dungeon.rooms[0].tiles",
     "dungeon.rooms[0].dark_rows",
     "dungeon.rooms[1].active",
@@ -521,6 +531,10 @@ class DungeonRoomSnapshot:
     secret_exits: int
     tiles: tuple[tuple[int, ...], ...]       # 8 x 10 raw bytes
     dark_rows: tuple[int, ...]               # 8 x 10-bit masks (bit col = 1 if dark)
+    grid_row: int = 0
+    grid_col: int = 0
+    secret_cursor_row: tuple[int, ...] = (0x80, 0x80, 0x80, 0x80)
+    secret_cursor_col: tuple[int, ...] = (0x80, 0x80, 0x80, 0x80)
 
 
 @dataclass(frozen=True)
@@ -548,6 +562,13 @@ class DungeonSnapshot:
     overlay_items: tuple[int, ...]           # 64 bytes (slot 1..63)
     rooms: tuple[DungeonRoomSnapshot, ...]   # `room_count` active rooms
     rng_state: int
+    hp: int = 0
+    player_facing: int = 3
+    quest_complete: int = 0
+    turn_count: int | None = None
+    last_world_event: int | None = None
+    warning_flags: int | None = None
+    run_outcome: int | None = None
 
 
 def extract_asm_menu_state(session: RomSession) -> MenuSnapshot:
@@ -614,6 +635,8 @@ def extract_c_dungeon_state(session: RomSession, layout: GameModelLayout) -> Dun
             for r in range(8)
         )
         dark = tuple(session.read_u16_le(dark_base + r * 2) for r in range(8))
+        scr_base = layout.room_field_addr(idx, "secret_cursor_row")
+        scc_base = layout.room_field_addr(idx, "secret_cursor_col")
         rooms.append(
             DungeonRoomSnapshot(
                 room_id=session.read_u8(layout.room_field_addr(idx, "active")),
@@ -623,6 +646,10 @@ def extract_c_dungeon_state(session: RomSession, layout: GameModelLayout) -> Dun
                 secret_exits=session.read_u8(layout.room_field_addr(idx, "secret_exits")),
                 tiles=grid,
                 dark_rows=dark,
+                grid_row=session.read_u8(layout.room_field_addr(idx, "grid_row")),
+                grid_col=session.read_u8(layout.room_field_addr(idx, "grid_col")),
+                secret_cursor_row=tuple(session.read_u8(scr_base + d) for d in range(4)),
+                secret_cursor_col=tuple(session.read_u8(scc_base + d) for d in range(4)),
             )
         )
     return DungeonSnapshot(
@@ -649,6 +676,13 @@ def extract_c_dungeon_state(session: RomSession, layout: GameModelLayout) -> Dun
         overlay_items=tuple(session.read_u8(layout.addr("dungeon.overlay_item") + i) for i in range(64)),
         rooms=tuple(rooms),
         rng_state=read_c_rng(session, layout),
+        hp=session.read_u8(layout.addr("stats.hp")),
+        player_facing=session.read_u8(layout.addr("dungeon.player_facing")),
+        quest_complete=session.read_u8(layout.addr("dungeon.quest_complete")),
+        turn_count=session.read_u16_le(layout.addr("dungeon.turn_count")),
+        last_world_event=session.read_u8(layout.addr("dungeon.last_world_event")),
+        warning_flags=session.read_u8(layout.addr("dungeon.warning_flags")),
+        run_outcome=session.read_u8(layout.addr("dungeon.run_outcome")),
     )
 
 
@@ -684,6 +718,9 @@ def extract_asm_dungeon_state(session: RomSession) -> DungeonSnapshot:
                     dmask |= (1 << c)
             grid_rows.append(tuple(row_vals))
             dark_rows.append(dmask)
+        gpos = session.read_u8(hdr + 0x0E)
+        sc_rows = tuple(session.read_u8(hdr + 0x18 + 2 * d) for d in range(4))
+        sc_cols = tuple(session.read_u8(hdr + 0x19 + 2 * d) for d in range(4))
         rooms.append(
             DungeonRoomSnapshot(
                 room_id=rid,
@@ -693,6 +730,10 @@ def extract_asm_dungeon_state(session: RomSession) -> DungeonSnapshot:
                 secret_exits=all_ex & (~open_ex) & 0x0F,
                 tiles=tuple(grid_rows),
                 dark_rows=tuple(dark_rows),
+                grid_row=(gpos >> 3) & 0x07,
+                grid_col=gpos & 0x07,
+                secret_cursor_row=sc_rows,
+                secret_cursor_col=sc_cols,
             )
         )
     return DungeonSnapshot(
@@ -719,6 +760,9 @@ def extract_asm_dungeon_state(session: RomSession) -> DungeonSnapshot:
         overlay_items=tuple(session.read_u8(0xD500 + i) for i in range(64)),
         rooms=tuple(rooms),
         rng_state=read_asm_rng(session),
+        hp=bcd_to_int(session.read_u8(0xC120)),
+        player_facing=session.read_u8(0xC510),
+        quest_complete=1 if session.read_u8(0xC103) >= 2 else 0,
     )
 
 

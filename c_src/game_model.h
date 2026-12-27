@@ -100,21 +100,73 @@ typedef enum {
     DIR_WEST  = 3u
 } DungeonDir;
 
+/* Player facing direction (provenance: WRAM $C510 & Bank 0 $368E / $32B9 OAM tiles). */
+typedef enum {
+    FACING_RIGHT = 0u, /* dr= 0, dc=+1, OAM tiles $00/$02 */
+    FACING_LEFT  = 1u, /* dr= 0, dc=-1, OAM tiles $04/$06 */
+    FACING_UP    = 2u, /* dr=-1, dc= 0, OAM tiles $08/$0A */
+    FACING_DOWN  = 3u  /* dr=+1, dc= 0, OAM tiles $0C/$0E */
+} PlayerFacing;
+
+/* Outcome of the most recent world interaction step (Step 3.3). */
+typedef enum {
+    WORLD_EVENT_NONE              = 0u,
+    WORLD_EVENT_MOVED             = 1u,
+    WORLD_EVENT_ROOM_CHANGED      = 2u,
+    WORLD_EVENT_BLOCKED           = 3u,
+    WORLD_EVENT_SECRET_OPENED     = 4u,
+    WORLD_EVENT_WARPED            = 5u,
+    WORLD_EVENT_STAIRS_DESCENDED  = 6u,
+    WORLD_EVENT_HOLE_FELL         = 7u,
+    WORLD_EVENT_LAVA_DEATH        = 8u,
+    WORLD_EVENT_CRACK_JUMPED      = 9u,
+    WORLD_EVENT_QUEST_CLEARED     = 10u,
+    WORLD_EVENT_FLOOR_GEN_FAILED  = 11u,
+    WORLD_EVENT_RETURNED_TO_GUILD = 12u
+} WorldEvent;
+
+/* Proximity / terrain warning flags (provenance: Bank 0 $3743/$3772/$3787). */
+typedef enum {
+    WORLD_WARN_NONE        = 0x00u,
+    WORLD_WARN_SECRET_NEAR = 0x01u, /* '?'  secret passage within Chebyshev distance 1 */
+    WORLD_WARN_CRACK_AHEAD = 0x02u, /* '!!' crack ($1D/$23) directly ahead in player_facing */
+    WORLD_WARN_TRAP_FLOOR  = 0x04u  /* Standing on $0F crumbled floor */
+} WorldWarningBits;
+
+/* High-level outcome of an active dungeon run. */
+typedef enum {
+    RUN_ACTIVE    = 0u,
+    RUN_GAME_OVER = 1u,
+    RUN_CLEARED   = 2u
+} DungeonRunOutcome;
+
+/* Dirty flags signalling the hardware view layer what needs redrawing. */
+typedef enum {
+    VIEW_DIRTY_NONE  = 0x00u,
+    VIEW_DIRTY_ROOM  = 0x01u,
+    VIEW_DIRTY_HUD   = 0x02u,
+    VIEW_DIRTY_FLOOR = 0x04u,
+    VIEW_DIRTY_ALL   = 0x07u
+} DungeonViewDirtyBits;
+
 /* Key dungeon terrain tile IDs (provenance: Bank 0 $2D8B / sprite_index.yaml). */
 typedef enum {
     TILE_VOID        = 0x00u,
     TILE_FLOOR       = 0x09u, /* Standard walkable dungeon floor */
     TILE_HOLE        = 0x0Eu,
+    TILE_CRUMBLED    = 0x0Fu, /* Crumbled trap floor ($1F -> $0F on step) */
     TILE_STAIRS_DOWN = 0x10u,
     TILE_EXIT_DOOR   = 0x11u,
     TILE_BRIDGE_A    = 0x15u,
     TILE_BRIDGE_B    = 0x16u,
     TILE_BRIDGE_C    = 0x17u,
+    TILE_PILLAR_CAP  = 0x18u,
     TILE_LAVA_A      = 0x19u,
     TILE_LAVA_B      = 0x1Au,
     TILE_LAVA_PIER   = 0x1Bu,
     TILE_CRACK       = 0x1Du,
     TILE_PILLAR_BODY = 0x1Eu,
+    TILE_CRUMBLE     = 0x1Fu, /* Crumbles into $0F when stepped on (Bank 1 $6932) */
     TILE_WARP        = 0x20u,
     TILE_DARK_FOG    = 0x21u, /* Rendered metatile for hidden fog-of-war cells */
     TILE_FAIRY_CAGE  = 0x22u,
@@ -140,6 +192,9 @@ typedef enum {
 #define DUNGEON_CURSOR_NONE      0x80u
 #define DUNGEON_OVERLAY_FLAG     0x80u /* Bit 7 of tile = index into overlay_item[] */
 #define DUNGEON_CHEST_CLOSED_BIT 0x80u /* Bit 7 of overlay_item[] = unopened chest */
+#define WORLD_HOLE_FALL_DAMAGE   4u    /* HP lost when falling into a hole ($3554) */
+#define WORLD_CRACK_JUMP_WINDOW  16u   /* Frame window for double-tap crack jump */
+#define WORLD_FACING_NONE        0xFFu
 
 typedef struct {
     uint8_t avatar;                           /* AvatarKind (0=Pentaro, 1=Hinako) */
@@ -210,6 +265,14 @@ typedef struct {
     uint8_t     warp_b_room;                  /* 1..room_count or DUNGEON_ROOM_NONE ($C428) */
     uint8_t     player_row;                   /* 0..7 spawn/current row ($C503) */
     uint8_t     player_col;                   /* 0..9 spawn/current col ($C504) */
+    uint8_t     player_facing;                /* PlayerFacing ($C510: 0=R,1=L,2=U,3=D) */
+    uint8_t     last_world_event;             /* WorldEvent of most recent action */
+    uint8_t     warning_flags;                /* WorldWarningBits ('?', '!!', trap) */
+    uint8_t     run_outcome;                  /* DungeonRunOutcome (active/over/cleared) */
+    uint8_t     crack_tap_dir;                /* Pending double-tap jump facing (0xFF=none) */
+    uint8_t     crack_tap_timer;              /* Frames remaining in crack-jump window */
+    uint8_t     view_dirty;                   /* DungeonViewDirtyBits for hardware renderer */
+    uint16_t    turn_count;                   /* Monotonic committed turn counter */
     uint8_t     overlay_count;                /* Number of populated overlay slots (0..63) */
     uint8_t     quest_complete;               /* 0=in progress, 1=exit door open ($C103>=2) */
     uint8_t     quest_progress;               /* Binary quest objective progress */

@@ -322,6 +322,10 @@ static void step_quest_confirm(GameModel *m, uint8_t pressed) {
         if (m->ui.confirm_cursor == CONFIRM_OPTION_OK) {
             m->stats = base_stats_for_level(m->quest.quest_level);
             m->current_floor = 1u;
+            m->dungeon.turn_count = 0u;
+            m->dungeon.quest_complete = 0u;
+            m->dungeon.quest_progress = 0u;
+            m->dungeon.run_outcome = RUN_ACTIVE;
             m->scene = SCENE_CHARACTER_SHEET;
         } else {
             m->scene = SCENE_QUEST_SELECT;

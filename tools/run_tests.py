@@ -139,11 +139,13 @@ def main() -> int:
         results.append(SuiteResult("c_screen_smoke", "SMOKE+EXACT", "SKIP", 0.0, "--fast"))
         results.append(SuiteResult("step3_1_oracle_diff", "EQUIV+REPRO+INV", "SKIP", 0.0, "--fast"))
         results.append(SuiteResult("step3_2_dungeon", "EQUIV+REPRO+INV", "SKIP", 0.0, "--fast"))
+        results.append(SuiteResult("step3_3_player_world", "EQUIV+REPRO+EXACT", "SKIP", 0.0, "--fast"))
     elif c_build.status != "PASS":
         results.append(SuiteResult("repro_infra_check", "REPRO+EXACT", "SKIP", 0.0, "gbdk_c_build failed"))
         results.append(SuiteResult("c_screen_smoke", "SMOKE+EXACT", "SKIP", 0.0, "gbdk_c_build failed"))
         results.append(SuiteResult("step3_1_oracle_diff", "EQUIV+REPRO+INV", "SKIP", 0.0, "gbdk_c_build failed"))
         results.append(SuiteResult("step3_2_dungeon", "EQUIV+REPRO+INV", "SKIP", 0.0, "gbdk_c_build failed"))
+        results.append(SuiteResult("step3_3_player_world", "EQUIV+REPRO+EXACT", "SKIP", 0.0, "gbdk_c_build failed"))
     else:
         results.append(
             run_suite(
@@ -174,6 +176,13 @@ def main() -> int:
                 "step3_2_dungeon",
                 "EQUIV+REPRO+INV",
                 sub(step32_cmd, REPO_ROOT),
+            )
+        )
+        results.append(
+            run_suite(
+                "step3_3_player_world",
+                "EQUIV+REPRO+EXACT",
+                sub([sys.executable, str(TOOLS_DIR / "verify_c_step3_3.py"), "--seed", str(args.seed)], REPO_ROOT),
             )
         )
 

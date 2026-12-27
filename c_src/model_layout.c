@@ -23,7 +23,7 @@
 
 #define MODEL_LAYOUT_VERSION  2u
 #define MODEL_LAYOUT_TRAILER  0xA5u
-#define MODEL_LAYOUT_FIELDS   56u
+#define MODEL_LAYOUT_FIELDS   66u
 #define MODEL_WRAM_BUDGET_MAX 4096u /* Conservative SM83 WRAM ceiling (out of 8 KB) */
 
 #define U16_LO(v) ((uint8_t)((uint16_t)(v) & 0xFFu))
@@ -69,7 +69,7 @@ const uint8_t g_model_layout[] = {
     U16_LE(offsetof(GameModel, ui.loadout_timer)),                /* 24 */
     U16_LE(offsetof(GameModel, ui.frame_ticks)),                  /* 25 */
 
-    /* Dungeon state fields (30) */
+    /* Dungeon & Player/World state fields (40) */
     U16_LE(offsetof(GameModel, dungeon.active_room)),             /* 26 */
     U16_LE(offsetof(GameModel, dungeon.room_count)),              /* 27 */
     U16_LE(offsetof(GameModel, dungeon.theme_id)),                /* 28 */
@@ -87,19 +87,29 @@ const uint8_t g_model_layout[] = {
     U16_LE(offsetof(GameModel, dungeon.warp_b_room)),             /* 40 */
     U16_LE(offsetof(GameModel, dungeon.player_row)),              /* 41 */
     U16_LE(offsetof(GameModel, dungeon.player_col)),              /* 42 */
-    U16_LE(offsetof(GameModel, dungeon.overlay_count)),           /* 43 */
-    U16_LE(offsetof(GameModel, dungeon.floor_grid)),              /* 44 */
-    U16_LE(offsetof(GameModel, dungeon.item_pool)),               /* 45 */
-    U16_LE(offsetof(GameModel, dungeon.overlay_item)),            /* 46 */
-    U16_LE(offsetof(GameModel, dungeon.overlay_under_tile)),      /* 47 */
-    U16_LE(offsetof(GameModel, dungeon.rooms[0].active)),         /* 48 */
-    U16_LE(offsetof(GameModel, dungeon.rooms[0].template_id)),    /* 49 */
-    U16_LE(offsetof(GameModel, dungeon.rooms[0].flip_flags)),     /* 50 */
-    U16_LE(offsetof(GameModel, dungeon.rooms[0].open_exits)),     /* 51 */
-    U16_LE(offsetof(GameModel, dungeon.rooms[0].secret_exits)),   /* 52 */
-    U16_LE(offsetof(GameModel, dungeon.rooms[0].tiles)),          /* 53 */
-    U16_LE(offsetof(GameModel, dungeon.rooms[0].dark_rows)),      /* 54 */
-    U16_LE(offsetof(GameModel, dungeon.rooms[1].active)),         /* 55: stride anchor */
+    U16_LE(offsetof(GameModel, dungeon.player_facing)),           /* 43 */
+    U16_LE(offsetof(GameModel, dungeon.last_world_event)),        /* 44 */
+    U16_LE(offsetof(GameModel, dungeon.warning_flags)),           /* 45 */
+    U16_LE(offsetof(GameModel, dungeon.run_outcome)),             /* 46 */
+    U16_LE(offsetof(GameModel, dungeon.turn_count)),              /* 47 */
+    U16_LE(offsetof(GameModel, dungeon.overlay_count)),           /* 48 */
+    U16_LE(offsetof(GameModel, dungeon.quest_complete)),          /* 49 */
+    U16_LE(offsetof(GameModel, dungeon.floor_grid)),              /* 50 */
+    U16_LE(offsetof(GameModel, dungeon.item_pool)),               /* 51 */
+    U16_LE(offsetof(GameModel, dungeon.overlay_item)),            /* 52 */
+    U16_LE(offsetof(GameModel, dungeon.overlay_under_tile)),      /* 53 */
+    U16_LE(offsetof(GameModel, dungeon.rooms[0].active)),         /* 54 */
+    U16_LE(offsetof(GameModel, dungeon.rooms[0].template_id)),    /* 55 */
+    U16_LE(offsetof(GameModel, dungeon.rooms[0].flip_flags)),     /* 56 */
+    U16_LE(offsetof(GameModel, dungeon.rooms[0].open_exits)),     /* 57 */
+    U16_LE(offsetof(GameModel, dungeon.rooms[0].secret_exits)),   /* 58 */
+    U16_LE(offsetof(GameModel, dungeon.rooms[0].grid_row)),       /* 59 */
+    U16_LE(offsetof(GameModel, dungeon.rooms[0].grid_col)),       /* 60 */
+    U16_LE(offsetof(GameModel, dungeon.rooms[0].secret_cursor_row)), /* 61 */
+    U16_LE(offsetof(GameModel, dungeon.rooms[0].secret_cursor_col)), /* 62 */
+    U16_LE(offsetof(GameModel, dungeon.rooms[0].tiles)),          /* 63 */
+    U16_LE(offsetof(GameModel, dungeon.rooms[0].dark_rows)),      /* 64 */
+    U16_LE(offsetof(GameModel, dungeon.rooms[1].active)),         /* 65: stride anchor */
 
     MODEL_LAYOUT_TRAILER                                          /* sentinel */
 };

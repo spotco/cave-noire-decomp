@@ -152,12 +152,19 @@ def enter_c_dungeon(
     session.write_u8(layout.addr("current_floor"), floor)
     th.seed_c_rng(session, layout, seed)
     session.tap("a", 6, 2)
-    # Wait for dungeon_generate_floor() + dungeon_view_enter() (LCD off -> on) to settle
-    for _ in range(200):
+    # Wait for dungeon_generate_floor() + dungeon_view_enter() (LCD off -> on) to settle:
+    # confirm scene == 10 AND ui.frame_ticks advances by >= 2 with LCD on.
+    seen_scene10_tick: int | None = None
+    ft_addr = layout.addr("ui.frame_ticks")
+    for _ in range(240):
         session.tick(1)
         if session.read_u8(layout.addr("scene")) == 10 and (session.read_u8(0xFF40) & 0x80):
-            session.tick(4)
-            break
+            ft = session.read_u8(ft_addr)
+            if seen_scene10_tick is None:
+                seen_scene10_tick = ft
+            elif ((ft - seen_scene10_tick) & 0xFF) >= 2:
+                session.tick(2)
+                break
     return th.extract_c_dungeon_state(session, layout)
 
 

@@ -111,8 +111,10 @@ uint8_t dungeon_rng_next(uint16_t *rng_state, uint8_t bound) {
 void dungeon_state_clear(DungeonState *d) {
     uint8_t r, dir;
     memset(d, 0, sizeof(*d));
-    d->warp_a_room = DUNGEON_ROOM_NONE;
-    d->warp_b_room = DUNGEON_ROOM_NONE;
+    d->warp_a_room   = DUNGEON_ROOM_NONE;
+    d->warp_b_room   = DUNGEON_ROOM_NONE;
+    d->player_facing = FACING_DOWN;
+    d->crack_tap_dir = WORLD_FACING_NONE;
     for (r = 0; r < DUNGEON_MAX_ROOMS; r++) {
         for (dir = 0; dir < 4u; dir++) {
             d->rooms[r].secret_cursor_row[dir] = DUNGEON_CURSOR_NONE;
@@ -649,12 +651,14 @@ static bool fail_floor_generation(
     DungeonState *d,
     const uint8_t saved_pool[DUNGEON_ITEM_POOL_SIZE],
     uint8_t saved_quest_complete,
-    uint8_t saved_quest_progress
+    uint8_t saved_quest_progress,
+    uint16_t saved_turn_count
 ) {
     dungeon_state_clear(d);
     memcpy(d->item_pool, saved_pool, DUNGEON_ITEM_POOL_SIZE);
     d->quest_complete = saved_quest_complete;
     d->quest_progress = saved_quest_progress;
+    d->turn_count     = saved_turn_count;
     return false;
 }
 
@@ -680,6 +684,7 @@ bool dungeon_generate_floor(GameModel *m, const DungeonRomSource *rom) {
     uint8_t saved_pool[DUNGEON_ITEM_POOL_SIZE];
     uint8_t saved_quest_complete;
     uint8_t saved_quest_progress;
+    uint16_t saved_turn_count;
     uint8_t i, r, c;
 
     if (m == NULL || rom == NULL || rom->read_u8 == NULL) {
@@ -702,15 +707,17 @@ bool dungeon_generate_floor(GameModel *m, const DungeonRomSource *rom) {
         floor = 1u;
     }
 
-    /* Preserve depleting item pool & quest completion across floors. */
+    /* Preserve depleting item pool, quest completion, and turn counter across floors. */
     memcpy(saved_pool, d->item_pool, DUNGEON_ITEM_POOL_SIZE);
     saved_quest_complete = d->quest_complete;
     saved_quest_progress = d->quest_progress;
+    saved_turn_count     = d->turn_count;
 
     dungeon_state_clear(d);
     memcpy(d->item_pool, saved_pool, DUNGEON_ITEM_POOL_SIZE);
     d->quest_complete = saved_quest_complete;
     d->quest_progress = saved_quest_progress;
+    d->turn_count     = saved_turn_count;
 
     /* 1. Theme, max floor, darkness flag, spawn tier & layout tier (Bank 0 $1178-$123D). */
     d->theme_id      = (uint8_t)((quest_type - 1u) & 3u);
@@ -749,7 +756,7 @@ bool dungeon_generate_floor(GameModel *m, const DungeonRomSource *rom) {
     /* 2. Pick floor layout template from Bank 3 $4000/$4014 (Call_000_1320). */
     layout_count = rom_u8(rom, ROM_BANK_3, (uint16_t)(0x4014u + d->layout_tier));
     if (layout_count == 0u) {
-        return fail_floor_generation(d, saved_pool, saved_quest_complete, saved_quest_progress);
+        return fail_floor_generation(d, saved_pool, saved_quest_complete, saved_quest_progress, saved_turn_count);
     }
     layout_idx   = dungeon_rng_next(&m->rng_state, layout_count);
     layout_tbl   = rom_u16(rom, ROM_BANK_3, (uint16_t)(0x4000u + (uint16_t)d->layout_tier * 2u));
@@ -766,7 +773,7 @@ bool dungeon_generate_floor(GameModel *m, const DungeonRomSource *rom) {
 
     if (d->room_count < 1u || d->room_count > DUNGEON_MAX_ROOMS ||
         d->start_room < 1u || d->start_room > d->room_count) {
-        return fail_floor_generation(d, saved_pool, saved_quest_complete, saved_quest_progress);
+        return fail_floor_generation(d, saved_pool, saved_quest_complete, saved_quest_progress, saved_turn_count);
     }
     for (i = 0; i < d->room_count; i++) {
         exit_bytes[i] = rom_u8(rom, ROM_BANK_3, (uint16_t)(layout_ptr + 16u + i));
@@ -808,7 +815,7 @@ bool dungeon_generate_floor(GameModel *m, const DungeonRomSource *rom) {
             }
         }
         if ((uint8_t)(next_id - 1u) != d->room_count) {
-            return fail_floor_generation(d, saved_pool, saved_quest_complete, saved_quest_progress);
+            return fail_floor_generation(d, saved_pool, saved_quest_complete, saved_quest_progress, saved_turn_count);
         }
     }
 
@@ -1031,11 +1038,14 @@ bool dungeon_generate_floor(GameModel *m, const DungeonRomSource *rom) {
         uint8_t pr, pc;
         unpack_feature_coord(packed, start_rm->flip_flags, &pr, &pc);
         if (pr >= DUNGEON_ROOM_ROWS || pc >= DUNGEON_ROOM_COLS) {
-            return fail_floor_generation(d, saved_pool, saved_quest_complete, saved_quest_progress);
+            return fail_floor_generation(d, saved_pool, saved_quest_complete, saved_quest_progress, saved_turn_count);
         }
-        d->active_room = d->start_room;
-        d->player_row  = pr;
-        d->player_col  = pc;
+        d->active_room   = d->start_room;
+        d->player_row    = pr;
+        d->player_col    = pc;
+        d->player_facing = FACING_DOWN;
+        d->run_outcome   = RUN_ACTIVE;
+        d->view_dirty    = VIEW_DIRTY_ALL;
         dungeon_reveal_around(start_rm, d->player_row, d->player_col);
     }
 
