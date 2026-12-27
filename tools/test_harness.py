@@ -1,24 +1,29 @@
 #!/usr/bin/env python3
-"""Reusable emulator, symbol, layout-introspection, RNG, and assertion utilities
-for Cave Noire differential and integration tests.
+"""Reusable emulator, symbol, layout-introspection, RNG, failure-capture, and
+assertion utilities for Cave Noire differential and integration tests.
 
 Design goals:
   - Small, composable primitives (no heavyweight test framework).
-  - Zero silent hardcoded C struct offsets: reads `_g_model_layout` emitted at
-    compile time by SDCC (`c_src/model_layout.c`) and validates magic/version/
-    bounds before inspecting `_g_game`.
+  - Zero silent hardcoded C struct offsets: reads `_g_model_layout` v2 (16-bit
+    offsets & struct size up to 65535 B) emitted at compile time by SDCC
+    (`c_src/model_layout.c`) and validates magic/version/field_count/bounds
+    before inspecting `_g_game`.
   - Explicit assertion taxonomy:
       EXACT     : exact value or state-transition equivalence vs ASM oracle/ROM
-      INVARIANT : behavioral property (e.g., seeded reproducibility, guaranteed
-                  slot rules) where byte-exact equivalence is not claimed
+      INVARIANT : behavioral property (e.g., connectivity, seeded repeatability,
+                  placement/visibility rules) where byte-exact parity is not claimed
       SMOKE     : basic liveness / non-blank rendering check
   - Deterministic RNG inspection and seeding for both ASM oracle ($C011-$C012,
     leaving src/game.gb unmodified) and C build (`_g_game.rng_state`).
+  - Automatic failure reproduction bundle capture (seed, state diff, replay log,
+    PyBoy savestates, and screenshots) under `scratch/test_failures/`.
 """
 
 from __future__ import annotations
 
 import hashlib
+import io
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,14 +36,18 @@ ASM_ROM_PATH = REPO_ROOT / "src" / "game.gb"
 ASM_SYM_PATH = REPO_ROOT / "src" / "game.sym"
 C_ROM_PATH = REPO_ROOT / "c_src" / "cave_noire_c.gb"
 C_NOI_PATH = REPO_ROOT / "c_src" / "cave_noire_c.noi"
+FAILURE_ROOT = REPO_ROOT / "scratch" / "test_failures"
 
 # Original ASM WRAM RNG address ($C011-$C012, 16-bit LCG state)
 ASM_WRAM_RNG_ADDR = 0xC011
 
 LAYOUT_MAGIC = b"CNLY"
-LAYOUT_VERSION = 1
+LAYOUT_VERSION = 2
 LAYOUT_TRAILER = 0xA5
+LAYOUT_WRAM_BUDGET_MAX = 4096
+
 LAYOUT_FIELDS = (
+    # Core & Menu fields (26)
     "scene",
     "current_floor",
     "rng_state",
@@ -65,6 +74,37 @@ LAYOUT_FIELDS = (
     "ui.loadout_revealed",
     "ui.loadout_timer",
     "ui.frame_ticks",
+    # Dungeon state fields (30)
+    "dungeon.active_room",
+    "dungeon.room_count",
+    "dungeon.theme_id",
+    "dungeon.max_floor",
+    "dungeon.spawn_tier",
+    "dungeon.layout_tier",
+    "dungeon.floor_transform",
+    "dungeon.is_dark_floor",
+    "dungeon.start_room",
+    "dungeon.stairs_room",
+    "dungeon.exit_room",
+    "dungeon.key_room",
+    "dungeon.fairy_room",
+    "dungeon.warp_a_room",
+    "dungeon.warp_b_room",
+    "dungeon.player_row",
+    "dungeon.player_col",
+    "dungeon.overlay_count",
+    "dungeon.floor_grid",
+    "dungeon.item_pool",
+    "dungeon.overlay_item",
+    "dungeon.overlay_under_tile",
+    "dungeon.rooms[0].active",
+    "dungeon.rooms[0].template_id",
+    "dungeon.rooms[0].flip_flags",
+    "dungeon.rooms[0].open_exits",
+    "dungeon.rooms[0].secret_exits",
+    "dungeon.rooms[0].tiles",
+    "dungeon.rooms[0].dark_rows",
+    "dungeon.rooms[1].active",
 )
 
 SCENE_NAMES = {
@@ -78,6 +118,7 @@ SCENE_NAMES = {
     7: "CHARACTER_SHEET",
     8: "ITEM_LOADOUT",
     9: "DUNGEON_READY",
+    10: "DUNGEON",
 }
 
 
@@ -118,7 +159,7 @@ def load_rgbds_symbols(sym_path: Path = ASM_SYM_PATH) -> dict[str, tuple[int, in
 
 
 # ---------------------------------------------------------------------------
-# Compile-Time GameModel Layout Introspection (zero hardcoded offsets)
+# Compile-Time GameModel Layout Introspection v2 (16-bit offsets, zero hardcoding)
 # ---------------------------------------------------------------------------
 
 @dataclass(frozen=True)
@@ -127,11 +168,19 @@ class GameModelLayout:
     version: int
     struct_size: int
     offsets: dict[str, int]
+    room_stride: int
 
     def addr(self, field: str) -> int:
         if field not in self.offsets:
             raise KeyError(f"Unknown GameModel layout field: {field!r}")
         return self.base_addr + self.offsets[field]
+
+    def room_field_addr(self, room_idx_0based: int, sub_field: str) -> int:
+        """Return WRAM address of `dungeon.rooms[room_idx_0based].<sub_field>`."""
+        if not (0 <= room_idx_0based < 9):
+            raise IndexError(f"room_idx_0based out of range 0..8: {room_idx_0based}")
+        key = f"dungeon.rooms[0].{sub_field}"
+        return self.addr(key) + room_idx_0based * self.room_stride
 
     @classmethod
     def parse(
@@ -140,7 +189,8 @@ class GameModelLayout:
         base_addr: int,
         layout_addr: int,
     ) -> "GameModelLayout":
-        expected_len = 6 + len(LAYOUT_FIELDS) + 1
+        expected_fields = len(LAYOUT_FIELDS)
+        expected_len = 8 + expected_fields * 2 + 1
         if layout_addr + expected_len > len(rom) or layout_addr >= 0x4000:
             raise RuntimeError(
                 f"_g_model_layout at 0x{layout_addr:04X} is outside ROM Bank 0"
@@ -159,7 +209,17 @@ class GameModelLayout:
                 f"GameModel layout schema version {version} != harness version {LAYOUT_VERSION}. "
                 f"Update LAYOUT_FIELDS in tools/test_harness.py to match c_src/model_layout.c."
             )
-        struct_size = blob[5]
+        struct_size = blob[5] | (blob[6] << 8)
+        field_count = blob[7]
+        if field_count != expected_fields:
+            raise RuntimeError(
+                f"GameModel layout field_count {field_count} != harness count {expected_fields}. "
+                f"Sync c_src/model_layout.c and tools/test_harness.py."
+            )
+        if struct_size == 0 or struct_size > LAYOUT_WRAM_BUDGET_MAX:
+            raise RuntimeError(
+                f"GameModel sizeof={struct_size} outside valid WRAM budget (1..{LAYOUT_WRAM_BUDGET_MAX})"
+            )
         trailer = blob[-1]
         if trailer != LAYOUT_TRAILER:
             raise RuntimeError(
@@ -170,7 +230,8 @@ class GameModelLayout:
         offsets: dict[str, int] = {}
         prev = -1
         for idx, name in enumerate(LAYOUT_FIELDS):
-            off = blob[6 + idx]
+            pos = 8 + idx * 2
+            off = blob[pos] | (blob[pos + 1] << 8)
             if off >= struct_size or off <= prev:
                 raise RuntimeError(
                     f"Invalid/non-monotonic layout offset for {name}: "
@@ -179,11 +240,18 @@ class GameModelLayout:
             offsets[name] = off
             prev = off
 
+        room_stride = offsets["dungeon.rooms[1].active"] - offsets["dungeon.rooms[0].active"]
+        if room_stride <= 0 or offsets["dungeon.rooms[0].active"] + 9 * room_stride > struct_size:
+            raise RuntimeError(
+                f"Invalid DungeonRoom stride={room_stride} for sizeof(GameModel)={struct_size}"
+            )
+
         return cls(
             base_addr=base_addr,
             version=version,
             struct_size=struct_size,
             offsets=offsets,
+            room_stride=room_stride,
         )
 
     @classmethod
@@ -207,25 +275,31 @@ class GameModelLayout:
 # ---------------------------------------------------------------------------
 
 class RomSession:
-    """Context-managed headless PyBoy session with input replay & memory helpers."""
+    """Context-managed headless PyBoy session with input replay, memory, & savestate helpers."""
 
     def __init__(self, rom_path: Path, name: str = "rom") -> None:
         self.rom_path = Path(rom_path)
         self.name = name
         self._pb: PyBoy | None = None
         self.frames_elapsed: int = 0
+        self.input_history: list[tuple[Any, ...]] = []
 
     def __enter__(self) -> "RomSession":
         if not self.rom_path.exists():
             raise FileNotFoundError(f"ROM not found: {self.rom_path}")
         self._pb = PyBoy(str(self.rom_path), window="null")
         self.frames_elapsed = 0
+        self.input_history = []
         return self
 
     def __exit__(self, exc_type, exc, tb) -> None:
         if self._pb is not None:
             self._pb.stop(save=False)
             self._pb = None
+
+    @property
+    def is_open(self) -> bool:
+        return self._pb is not None
 
     @property
     def pb(self) -> PyBoy:
@@ -239,20 +313,17 @@ class RomSession:
             self.frames_elapsed += 1
 
     def tap(self, button: str, hold: int = 6, wait: int = 30) -> None:
+        self.input_history.append((button, hold, wait))
         self.pb.button_press(button)
         self.tick(hold)
         self.pb.button_release(button)
         self.tick(wait)
 
     def replay(self, steps: Iterable[tuple[Any, ...]]) -> None:
-        """Replay a deterministic input sequence.
-        Each item is either:
-          ("wait", frames)
-          (button_name,)
-          (button_name, hold, wait)
-        """
+        """Replay a deterministic input sequence."""
         for step in steps:
             if step[0] == "wait":
+                self.input_history.append(("wait", int(step[1])))
                 self.tick(int(step[1]))
             elif len(step) == 1:
                 self.tap(str(step[0]))
@@ -276,6 +347,14 @@ class RomSession:
 
     def read_bytes(self, addr: int, count: int) -> bytes:
         return bytes(self.read_u8(addr + i) for i in range(count))
+
+    def save_state_file(self, path: Path) -> Path:
+        """Save a PyBoy emulator savestate for post-failure reproduction."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        buf = io.BytesIO()
+        self.pb.save_state(buf)
+        path.write_bytes(buf.getvalue())
+        return path
 
     def capture_screen(self, save_path: Path | None = None, scale: int = 3) -> tuple[str, int]:
         """Return (sha256_12, distinct_shades) and optionally save an upscaled PNG."""
@@ -311,7 +390,7 @@ def seed_c_rng(session: RomSession, layout: GameModelLayout, seed: int) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Normalized State Extraction (ASM Oracle vs C Build)
+# Normalized State Extraction (Menus & Dungeon — ASM Oracle vs C Build)
 # ---------------------------------------------------------------------------
 
 @dataclass(frozen=True)
@@ -332,6 +411,44 @@ class MenuSnapshot:
     inventory: tuple[int, ...]
     rng_state: int
     extra: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class DungeonRoomSnapshot:
+    room_id: int
+    template_id: int
+    flip_flags: int
+    open_exits: int
+    secret_exits: int
+    tiles: tuple[tuple[int, ...], ...]       # 8 x 10 raw bytes
+    dark_rows: tuple[int, ...]               # 8 x 10-bit masks (bit col = 1 if dark)
+
+
+@dataclass(frozen=True)
+class DungeonSnapshot:
+    source: str
+    floor: int
+    theme_id: int
+    max_floor: int
+    spawn_tier: int
+    layout_tier: int
+    floor_transform: int
+    is_dark_floor: int
+    room_count: int
+    active_room: int
+    start_room: int
+    stairs_room: int
+    exit_room: int
+    key_room: int
+    fairy_room: int
+    warp_a_room: int
+    warp_b_room: int
+    player_row: int
+    player_col: int
+    floor_grid: tuple[int, ...]              # 64 bytes (8x8)
+    overlay_items: tuple[int, ...]           # 64 bytes (slot 1..63)
+    rooms: tuple[DungeonRoomSnapshot, ...]   # `room_count` active rooms
+    rng_state: int
 
 
 def extract_asm_menu_state(session: RomSession) -> MenuSnapshot:
@@ -387,6 +504,125 @@ def extract_c_menu_state(session: RomSession, layout: GameModelLayout) -> MenuSn
     )
 
 
+def extract_c_dungeon_state(session: RomSession, layout: GameModelLayout) -> DungeonSnapshot:
+    room_count = session.read_u8(layout.addr("dungeon.room_count"))
+    rooms: list[DungeonRoomSnapshot] = []
+    for idx in range(min(room_count, 9)):
+        tiles_base = layout.room_field_addr(idx, "tiles")
+        dark_base = layout.room_field_addr(idx, "dark_rows")
+        grid = tuple(
+            tuple(session.read_u8(tiles_base + r * 10 + c) for c in range(10))
+            for r in range(8)
+        )
+        dark = tuple(session.read_u16_le(dark_base + r * 2) for r in range(8))
+        rooms.append(
+            DungeonRoomSnapshot(
+                room_id=session.read_u8(layout.room_field_addr(idx, "active")),
+                template_id=session.read_u8(layout.room_field_addr(idx, "template_id")),
+                flip_flags=session.read_u8(layout.room_field_addr(idx, "flip_flags")),
+                open_exits=session.read_u8(layout.room_field_addr(idx, "open_exits")),
+                secret_exits=session.read_u8(layout.room_field_addr(idx, "secret_exits")),
+                tiles=grid,
+                dark_rows=dark,
+            )
+        )
+    return DungeonSnapshot(
+        source="C",
+        floor=session.read_u8(layout.addr("current_floor")),
+        theme_id=session.read_u8(layout.addr("dungeon.theme_id")),
+        max_floor=session.read_u8(layout.addr("dungeon.max_floor")),
+        spawn_tier=session.read_u8(layout.addr("dungeon.spawn_tier")),
+        layout_tier=session.read_u8(layout.addr("dungeon.layout_tier")),
+        floor_transform=session.read_u8(layout.addr("dungeon.floor_transform")),
+        is_dark_floor=session.read_u8(layout.addr("dungeon.is_dark_floor")),
+        room_count=room_count,
+        active_room=session.read_u8(layout.addr("dungeon.active_room")),
+        start_room=session.read_u8(layout.addr("dungeon.start_room")),
+        stairs_room=session.read_u8(layout.addr("dungeon.stairs_room")),
+        exit_room=session.read_u8(layout.addr("dungeon.exit_room")),
+        key_room=session.read_u8(layout.addr("dungeon.key_room")),
+        fairy_room=session.read_u8(layout.addr("dungeon.fairy_room")),
+        warp_a_room=session.read_u8(layout.addr("dungeon.warp_a_room")),
+        warp_b_room=session.read_u8(layout.addr("dungeon.warp_b_room")),
+        player_row=session.read_u8(layout.addr("dungeon.player_row")),
+        player_col=session.read_u8(layout.addr("dungeon.player_col")),
+        floor_grid=tuple(session.read_u8(layout.addr("dungeon.floor_grid") + i) for i in range(64)),
+        overlay_items=tuple(session.read_u8(layout.addr("dungeon.overlay_item") + i) for i in range(64)),
+        rooms=tuple(rooms),
+        rng_state=read_c_rng(session, layout),
+    )
+
+
+def _asm_dark_bit(session: RomSession, tile_wram_addr: int) -> int:
+    """Decode ASM $C460 darkness bit for a room tile WRAM address ($C800..$CAFF)."""
+    bit_pos = tile_wram_addr & 7
+    if bit_pos == 0:
+        bit_pos = 8
+    byte_idx = (tile_wram_addr >> 3) & 0xFF
+    val = session.read_u8(0xC460 + byte_idx)
+    for _ in range(bit_pos):
+        val = ((val >> 1) | ((val & 1) << 7)) & 0xFF
+    return val & 1
+
+
+def extract_asm_dungeon_state(session: RomSession) -> DungeonSnapshot:
+    room_count = session.read_u8(0xC421)
+    rooms: list[DungeonRoomSnapshot] = []
+    for rid in range(1, min(room_count, 9) + 1):
+        hdr = session.read_u16_le(0x206B + 2 * rid)
+        base = session.read_u16_le(0x2047 + 2 * rid)
+        all_ex = session.read_u8(hdr + 0x03) & 0x0F
+        open_ex = session.read_u8(hdr + 0x0D) & 0x0F
+        grid_rows: list[tuple[int, ...]] = []
+        dark_rows: list[int] = []
+        for r in range(8):
+            row_vals = []
+            dmask = 0
+            for c in range(10):
+                addr = base + r * 32 + c
+                row_vals.append(session.read_u8(addr))
+                if _asm_dark_bit(session, addr):
+                    dmask |= (1 << c)
+            grid_rows.append(tuple(row_vals))
+            dark_rows.append(dmask)
+        rooms.append(
+            DungeonRoomSnapshot(
+                room_id=rid,
+                template_id=session.read_u8(hdr + 0x01),
+                flip_flags=session.read_u8(hdr + 0x02),
+                open_exits=open_ex,
+                secret_exits=all_ex & (~open_ex) & 0x0F,
+                tiles=tuple(grid_rows),
+                dark_rows=tuple(dark_rows),
+            )
+        )
+    return DungeonSnapshot(
+        source="ASM",
+        floor=bcd_to_int(session.read_u8(0xC104)),
+        theme_id=session.read_u8(0xC107),
+        max_floor=bcd_to_int(session.read_u8(0xC114)),
+        spawn_tier=session.read_u8(0xC105),
+        layout_tier=session.read_u8(0xC106),
+        floor_transform=session.read_u8(0xC200),
+        is_dark_floor=session.read_u8(0xC116),
+        room_count=room_count,
+        active_room=session.read_u8(0xC500),
+        start_room=session.read_u8(0xC422),
+        stairs_room=session.read_u8(0xC423),
+        exit_room=session.read_u8(0xC424),
+        key_room=session.read_u8(0xC425),
+        fairy_room=session.read_u8(0xC426),
+        warp_a_room=session.read_u8(0xC427),
+        warp_b_room=session.read_u8(0xC428),
+        player_row=session.read_u8(0xC503),
+        player_col=session.read_u8(0xC504),
+        floor_grid=tuple(session.read_u8(0xC4C0 + i) for i in range(64)),
+        overlay_items=tuple(session.read_u8(0xD500 + i) for i in range(64)),
+        rooms=tuple(rooms),
+        rng_state=read_asm_rng(session),
+    )
+
+
 # ---------------------------------------------------------------------------
 # Common Boot Sequences
 # ---------------------------------------------------------------------------
@@ -414,37 +650,144 @@ def boot_c_to_guild(session: RomSession, layout: GameModelLayout) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Failure Reproduction Bundle Capture
+# ---------------------------------------------------------------------------
+
+def _sanitize_name(text: str) -> str:
+    clean = re.sub(r"[^A-Za-z0-9._-]+", "_", text).strip("_")
+    return clean[:64] or "failure"
+
+
+def capture_failure_bundle(
+    suite_name: str,
+    label: str,
+    detail: str,
+    seed: int | None = None,
+    repro_cmd: str | None = None,
+    state_diff: dict[str, Any] | None = None,
+    sessions: Iterable[RomSession] = (),
+    out_root: Path = FAILURE_ROOT,
+) -> Path:
+    """Persist structured reproduction artifacts (seed, state diff, replay log,
+    PyBoy savestates, and screenshots) for a failing test check.
+    """
+    bundle_dir = out_root / _sanitize_name(suite_name) / _sanitize_name(label)
+    bundle_dir.mkdir(parents=True, exist_ok=True)
+
+    session_meta: list[dict[str, Any]] = []
+    for sess in sessions:
+        if not sess.is_open:
+            continue
+        sname = _sanitize_name(sess.name)
+        st_path = sess.save_state_file(bundle_dir / f"{sname}.state")
+        digest, shades = sess.capture_screen(bundle_dir / f"{sname}_screen.png")
+        session_meta.append({
+            "name": sess.name,
+            "rom": str(sess.rom_path),
+            "frames_elapsed": sess.frames_elapsed,
+            "input_history": [list(step) for step in sess.input_history],
+            "savestate": st_path.name,
+            "screenshot": f"{sname}_screen.png",
+            "screen_hash": digest,
+            "screen_shades": shades,
+        })
+
+    payload = {
+        "suite": suite_name,
+        "label": label,
+        "detail": detail,
+        "seed": f"0x{seed:04X}" if seed is not None else None,
+        "repro_cmd": repro_cmd,
+        "state_diff": state_diff,
+        "sessions": session_meta,
+    }
+    (bundle_dir / "repro.json").write_text(
+        json.dumps(payload, indent=2, default=str) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    return bundle_dir
+
+
+# ---------------------------------------------------------------------------
 # Explicit Assertion Taxonomy & Diagnostics
 # ---------------------------------------------------------------------------
 
 class CheckRecorder:
-    """Records EXACT, INVARIANT, and SMOKE checks with clear failure diagnostics."""
+    """Records EXACT, INVARIANT, and SMOKE checks with optional failure bundle capture."""
 
     def __init__(self, suite_name: str) -> None:
         self.suite_name = suite_name
         self.counts = {"EXACT": 0, "INVARIANT": 0, "SMOKE": 0}
         self.failures: list[str] = []
+        self._repro_seed: int | None = None
+        self._repro_cmd: str | None = None
+        self._repro_sessions: tuple[RomSession, ...] = ()
 
-    def _record(self, tier: str, label: str, ok: bool, detail: str = "") -> None:
+    def set_repro_context(
+        self,
+        sessions: Iterable[RomSession] = (),
+        seed: int | None = None,
+        repro_cmd: str | None = None,
+    ) -> None:
+        self._repro_sessions = tuple(sessions)
+        self._repro_seed = seed
+        self._repro_cmd = repro_cmd
+
+    def clear_repro_context(self) -> None:
+        self._repro_sessions = ()
+        self._repro_seed = None
+        self._repro_cmd = None
+
+    def _record(
+        self,
+        tier: str,
+        label: str,
+        ok: bool,
+        detail: str = "",
+        state_diff: dict[str, Any] | None = None,
+    ) -> None:
         if ok:
             self.counts[tier] += 1
             suffix = f" ({detail})" if detail else ""
             print(f"  PASS [{tier:9s}] {label}{suffix}")
         else:
-            msg = f"  FAIL [{tier:9s}] {label}: {detail}"
+            bundle_note = ""
+            if self._repro_sessions or self._repro_seed is not None or state_diff is not None:
+                bdir = capture_failure_bundle(
+                    suite_name=self.suite_name,
+                    label=label,
+                    detail=detail,
+                    seed=self._repro_seed,
+                    repro_cmd=self._repro_cmd,
+                    state_diff=state_diff,
+                    sessions=self._repro_sessions,
+                )
+                bundle_note = f" [repro: {bdir}]"
+            msg = f"  FAIL [{tier:9s}] {label}: {detail}{bundle_note}"
             print(msg)
             self.failures.append(msg)
 
-    def exact(self, label: str, actual: Any, expected: Any, detail: str = "") -> None:
+    def exact(
+        self,
+        label: str,
+        actual: Any,
+        expected: Any,
+        detail: str = "",
+        state_diff: dict[str, Any] | None = None,
+    ) -> None:
         ok = actual == expected
         info = detail if ok else f"actual={actual!r} != expected={expected!r}" + (f" ({detail})" if detail else "")
-        self._record("EXACT", label, ok, info)
+        diff = state_diff if not ok else None
+        if not ok and diff is None:
+            diff = {"actual": actual, "expected": expected}
+        self._record("EXACT", label, ok, info, state_diff=diff)
 
     def exact_match(
         self,
         label: str,
-        asm_snap: MenuSnapshot,
-        c_snap: MenuSnapshot,
+        asm_snap: Any,
+        c_snap: Any,
         fields: Iterable[str],
         expected: tuple[Any, ...] | None = None,
     ) -> None:
@@ -456,13 +799,25 @@ class CheckRecorder:
             desc = ", ".join(f"{k}={v!r}" for k, v in zip(flist, c_vals))
             self._record("EXACT", label, True, desc)
         else:
-            info = f"ASM={dict(zip(flist, asm_vals))} | C={dict(zip(flist, c_vals))}"
+            diff: dict[str, Any] = {
+                "ASM": dict(zip(flist, asm_vals)),
+                "C": dict(zip(flist, c_vals)),
+            }
             if expected is not None:
-                info += f" | expected={dict(zip(flist, expected))}"
-            self._record("EXACT", label, False, info)
+                diff["expected"] = dict(zip(flist, expected))
+            info = f"ASM={diff['ASM']} | C={diff['C']}"
+            if expected is not None:
+                info += f" | expected={diff['expected']}"
+            self._record("EXACT", label, False, info, state_diff=diff)
 
-    def invariant(self, label: str, cond: bool, detail: str = "") -> None:
-        self._record("INVARIANT", label, cond, detail)
+    def invariant(
+        self,
+        label: str,
+        cond: bool,
+        detail: str = "",
+        state_diff: dict[str, Any] | None = None,
+    ) -> None:
+        self._record("INVARIANT", label, cond, detail, state_diff=state_diff if not cond else None)
 
     def smoke(self, label: str, cond: bool, detail: str = "") -> None:
         self._record("SMOKE", label, cond, detail)

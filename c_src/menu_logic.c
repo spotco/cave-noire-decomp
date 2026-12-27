@@ -17,6 +17,7 @@
  *   - Loadout reveal pacing:     Bank 1 $5EF2-$5F2B (48 ticks/slot)
  */
 
+#include <string.h>
 #include "menu_logic.h"
 
 /* Exact per-level quest targets from Bank 2 $6E10-$6E37 (decimal values). */
@@ -196,6 +197,8 @@ void game_model_init(GameModel *m) {
     m->ui.loadout_revealed = 0u;
     m->ui.loadout_timer = 0u;
     m->ui.frame_ticks = 0u;
+
+    memset(&m->dungeon, 0, sizeof(m->dungeon));
 }
 
 static void step_title(GameModel *m, uint8_t pressed) {
@@ -372,6 +375,7 @@ bool menu_step(GameModel *m, uint8_t pressed) {
         case SCENE_CHARACTER_SHEET: step_character_sheet(m, pressed); break;
         case SCENE_ITEM_LOADOUT:    step_item_loadout(m, pressed);    break;
         case SCENE_DUNGEON_READY:   step_dungeon_ready(m, pressed);   break;
+        case SCENE_DUNGEON:         step_dungeon_ready(m, pressed);   break;
         default:                    m->scene = SCENE_TITLE;           break;
     }
 

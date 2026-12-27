@@ -1,0 +1,37 @@
+/*
+ * Cave Noire — GBDK Hardware View Layer for Dungeons (c_src/dungeon_view.h)
+ *
+ * Isolates all Game Boy VRAM / OAM / bank-switching operations from the
+ * portable C99 dungeon engine (`c_src/dungeon_engine.c`).
+ */
+
+#ifndef CAVE_NOIRE_DUNGEON_VIEW_H
+#define CAVE_NOIRE_DUNGEON_VIEW_H
+
+#include "game_model.h"
+#include "dungeon_engine.h"
+
+/* ROM bank holding compiled dungeon_engine.o (via -Wf-bo8 in Makefile; keeps
+ * dungeon_engine.c 100% pure C99 with zero GBDK pragmas/keywords).
+ */
+#define CODE_BANK_DUNGEON 8u
+
+/* Generate a floor by switching into CODE_BANK_DUNGEON, calling the portable
+ * C99 dungeon_generate_floor(), and restoring CURRENT_BANK cleanly.
+ */
+bool dungeon_view_generate_floor(GameModel *m);
+
+/* Return the GBDK banked-ROM reader feeding asset_bank2_data / asset_bank3_data
+ * into the platform-independent dungeon engine.
+ */
+const DungeonRomSource *dungeon_view_gb_rom_source(void);
+
+/* Load authentic dungeon VRAM tilesets, draw the active room (with fog-of-war),
+ * draw the bottom HUD bar, and position the player spawn OAM sprite.
+ */
+void dungeon_view_enter(const GameModel *m);
+
+/* Refresh dungeon OAM sprites (player + floor HUD digits). */
+void dungeon_view_update_sprites(const GameModel *m);
+
+#endif /* CAVE_NOIRE_DUNGEON_VIEW_H */

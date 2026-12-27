@@ -1,8 +1,9 @@
 /*
- * Cave Noire — Step 3.1 C Port Entrypoint (GBDK-2020)
+ * Cave Noire — Step 3.2 C Port Entrypoint (GBDK-2020)
  *
  * Thin hardware main loop bridging GBDK joypad/VBlank into the platform-
- * independent GameModel / menu_logic state machine and menu_view renderer.
+ * independent GameModel / menu_logic / dungeon_engine modules and isolated
+ * menu_view / dungeon_view renderers.
  */
 
 #include <gb/gb.h>
@@ -11,6 +12,8 @@
 #include "game_model.h"
 #include "menu_logic.h"
 #include "menu_view.h"
+#include "dungeon_engine.h"
+#include "dungeon_view.h"
 
 /* Global game state (exported symbol `_g_game` for deterministic oracle checks). */
 GameModel g_game;
@@ -44,19 +47,35 @@ void main(void) {
         input = map_gbdk_joypad(g_joy_pressed);
         changed = menu_step(&g_game, input);
 
+        if (g_game.scene == SCENE_DUNGEON_READY) {
+            dungeon_view_generate_floor(&g_game);
+            g_game.scene = SCENE_DUNGEON;
+            dungeon_view_enter(&g_game);
+            last_bg_scene = g_game.scene;
+            continue;
+        }
+
         if (changed) {
             /* Avoid redundant VRAM reload between paired sub-scenes on same BG */
             bool same_bg =
                 ((last_bg_scene == SCENE_QUEST_SELECT && g_game.scene == SCENE_LEVEL_SELECT) ||
                  (last_bg_scene == SCENE_LEVEL_SELECT && g_game.scene == SCENE_QUEST_SELECT) ||
                  (last_bg_scene == SCENE_CONFIG_AVATAR && g_game.scene == SCENE_CONFIG_NAME) ||
-                 (last_bg_scene == SCENE_CONFIG_NAME && g_game.scene == SCENE_CONFIG_AVATAR) ||
-                 (last_bg_scene == SCENE_ITEM_LOADOUT && g_game.scene == SCENE_DUNGEON_READY));
+                 (last_bg_scene == SCENE_CONFIG_NAME && g_game.scene == SCENE_CONFIG_AVATAR));
             if (!same_bg) {
-                menu_view_enter_scene(&g_game);
+                if (g_game.scene == SCENE_DUNGEON) {
+                    dungeon_view_enter(&g_game);
+                } else {
+                    menu_view_enter_scene(&g_game);
+                }
             }
             last_bg_scene = g_game.scene;
         }
-        menu_view_update_sprites(&g_game);
+
+        if (g_game.scene == SCENE_DUNGEON) {
+            dungeon_view_update_sprites(&g_game);
+        } else {
+            menu_view_update_sprites(&g_game);
+        }
     }
 }

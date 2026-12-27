@@ -30,11 +30,12 @@ and ASM oracle state comparison).
 | Suite | Command | Tier | What It Verifies |
 | --- | --- | --- | --- |
 | `asm_bit_identical` | `cd src && make verify` | `BIT-IDENTICAL` | Rebuilds `src/game.gb` (EN) and `src/game_jp.gb` (JP) and checks exact MD5 match against archived reference ROMs (`9cf7725b41ee950f58c33e060718c2cf` EN, `10d92861e262069ce31559e12b927aa0` JP). Preserves the unmodified ASM oracle. |
-| `native_c_unit_tests` | `cd c_src && make test-native` | `UNIT` | Compiles pure C modules with host GCC/Clang (`-std=c99 -Wall -Wextra -Werror`) with zero GBDK or PyBoy dependencies. Verifies compiled behavior directly, including cross-checking all 40 quest targets and 10 base-stat tiers against `src/game.gb` bytes. |
-| `gbdk_c_build` | `cd c_src && make` | `BUILD` | Compiles and links `c_src/cave_noire_c.gb` (256 KB MBC5) with GBDK-2020/SDCC, emitting `.noi`/`.map` symbols and embedding `_g_model_layout`. |
-| `layout_manifest_check` | `tools/run_tests.py` (uses `tools/test_harness.py`) | `UNIT` | Validates `_g_model_layout` embedded in `cave_noire_c.gb` and runs negative mutation checks (corrupted magic, version, struct size, offset order, trailer) to confirm layout drift fails loudly. |
-| `c_screen_smoke` | `python tools/verify_c_step2.py` | `SMOKE` | Boots `cave_noire_c.gb` in headless PyBoy, navigates all 7 interactive English screens, asserts exact scene IDs and distinct non-blank (>= 3 shades) framebuffers. **Not an equivalence test.** |
-| `step3_1_oracle_diff` | `python tools/verify_c_step3_1.py` | `EXACT` + `INVARIANT` | Replays deterministic input sequences on both `src/game.gb` and `cave_noire_c.gb`, comparing normalized state transitions via `tools/test_harness.py`, plus seeded RNG reproducibility. |
+| `native_c_unit_tests` | `cd c_src && make test-native` | `UNIT` | Compiles pure C99 modules (`menu_logic.c`, `dungeon_engine.c`) with host GCC/Clang (`-std=c99 -Wall -Wextra -Werror`) with zero GBDK or PyBoy dependencies. Verifies compiled menu logic (212 assertions) and procedural dungeon engine (4,868 assertions: 4,567 LCG states, 320-floor determinism/BFS connectivity/symmetry/placement/visibility matrix, and ROM table checks). |
+| `gbdk_c_build` | `cd c_src && make` | `BUILD` | Compiles and links `c_src/cave_noire_c.gb` (256 KB MBC5, `dungeon_engine.o` in Bank 8) with GBDK-2020/SDCC, emitting `.noi`/`.map` symbols and embedding `_g_model_layout` v2. |
+| `layout_manifest_check` | `tools/run_tests.py` (uses `tools/test_harness.py`) | `UNIT` | Validates 16-bit `_g_model_layout` v2 (`sizeof(GameModel) > 255B`, `<= 4096B` SM83 WRAM budget, 56 fields, `DungeonRoom` stride), runs 6 negative drift checks (corrupted magic, version, WRAM overflow, field count, offset order, trailer), and verifies failure-bundle JSON capture. |
+| `c_screen_smoke` | `python tools/verify_c_step2.py` | `SMOKE` | Boots `cave_noire_c.gb` in headless PyBoy, navigates all 7 interactive menu screens, asserts exact scene IDs and distinct non-blank (>= 3 shades) framebuffers. **Not an equivalence test.** |
+| `step3_1_oracle_diff` | `python tools/verify_c_step3_1.py` | `EXACT` + `INVARIANT` | Replays deterministic menu input sequences on both `src/game.gb` and `cave_noire_c.gb`, comparing normalized state transitions via `tools/test_harness.py`, plus seeded RNG reproducibility. |
+| `step3_2_dungeon` | `python tools/verify_c_step3_2.py` | `EXACT` + `INVARIANT` + `SMOKE` | Drives `cave_noire_c.gb` into `SCENE_DUNGEON` across all 4 themes, checks seeded reproducibility (`EXACT`), compares multi-room dark Floor 4 and Floor 6 generation byte-for-byte against untouched `src/game.gb` (`EXACT` geometry/exits/terrain/visibility, `INVARIANT` BFS connectivity & chest count), and saves failure reproduction bundles (seed, state diff, PyBoy savestate, PNG) on any failure. |
 
 ---
 
@@ -52,16 +53,25 @@ Every automated check must declare its strength honestly:
 
 ---
 
-## Avoiding Silent Struct-Offset Drift (`_g_model_layout`)
+## Avoiding Silent Struct-Offset Drift (`_g_model_layout` v2, 16-Bit Capacity)
 
 Python emulator tests must **never** hardcode C struct offsets.
 
-1. `c_src/model_layout.c` compiles a small ROM Bank 0 manifest (`const uint8_t g_model_layout[]`) using SDCC's own `sizeof(GameModel)` and `offsetof(GameModel, ...)` macros, wrapped with magic bytes (`"CNLY"`), a schema version byte, and a `0xA5` trailer.
-2. `tools/test_harness.py` (`GameModelLayout.load()`) resolves `_g_game` and `_g_model_layout` from `c_src/cave_noire_c.noi`, reads the manifest from `c_src/cave_noire_c.gb`, and validates magic, version, struct size, strictly monotonic field offsets, and trailer before reading any WRAM field.
+1. `c_src/model_layout.c` compiles a ROM Bank 0 manifest (`const uint8_t g_model_layout[]`, **schema v2**) using SDCC's own `sizeof(GameModel)` and `offsetof(GameModel, ...)` macros encoded as **16-bit little-endian** values (supporting `GameModel` up to 65,535 bytes, with compile-time C99 assertions enforcing `sizeof(GameModel) <= 4096` SM83 WRAM ceiling), wrapped with magic bytes (`"CNLY"`), schema version (`2`), field count (`56`), and a `0xA5` trailer.
+2. `tools/test_harness.py` (`GameModelLayout.load()`) resolves `_g_game` and `_g_model_layout` from `c_src/cave_noire_c.noi`, reads the manifest from `c_src/cave_noire_c.gb`, computes `room_stride` directly from `dungeon.rooms[1].active - dungeon.rooms[0].active`, and validates magic, version, field count, WRAM budget, strictly monotonic 16-bit offsets, and trailer before reading any WRAM field.
 3. When adding or reordering fields in `GameModel` (`c_src/game_model.h`):
-   - Update `g_model_layout[]` in `c_src/model_layout.c` and `LAYOUT_FIELDS` in `tools/test_harness.py` together.
-   - Bump `LAYOUT_VERSION` whenever field ordering or semantics change incompatibly.
+   - Update `g_model_layout[]` and `MODEL_LAYOUT_FIELDS` in `c_src/model_layout.c` and `LAYOUT_FIELDS` in `tools/test_harness.py` together.
+   - Bump `LAYOUT_VERSION` whenever field ordering or encoding changes incompatibly.
    - If the two ever drift, `GameModelLayout.load()` raises `RuntimeError` immediately rather than reading wrong WRAM bytes silently.
+
+---
+
+## Failure Reproduction Bundles
+
+When an emulator check fails under `CheckRecorder` with a reproduction context (`set_repro_context()`), `tools/test_harness.py` automatically writes a self-contained reproduction folder under `scratch/test_failures/<suite>/<label>/` containing:
+- `repro.json`: exact RNG seed, failure detail, structured ASM vs. C `state_diff`, input replay log, frame counts, and exact CLI command to reproduce.
+- `<session>.state`: PyBoy binary savestate for each open session.
+- `<session>_screen.png`: 3x upscaled screenshot at the point of failure.
 
 ---
 
@@ -78,10 +88,10 @@ Python emulator tests must **never** hardcode C struct offsets.
 
 To keep verification claims strictly truthful, the following gaps are explicitly tracked:
 
-1. **Starting inventory slots 1–3 (`INVARIANT`, not `EXACT` vs. ASM):** `c_src/menu_logic.c` currently rolls slots 1–3 using a simplified 16-bit LCG (`* 25173 + 13849`) over an 8-item pool (`STARTING_ITEM_POOL`), whereas the original ASM ROM uses `$C011–$C012` with Bank 2 weighted tables. Slot 0 (`ITEM_HEAL` = `0x01`) and Fairy L1–2 slot 1 (`ITEM_KEY` = `0x14`) are exact; full weighted-pool parity is deferred to **Step 3.4**.
+1. **Starting inventory & floor chest item-pool parity (`INVARIANT`, not `EXACT` vs. ASM):** `c_src/menu_logic.c` currently rolls starting slots 1–3 using a simplified 16-bit LCG over an 8-item pool without touching `dungeon.item_pool`, whereas `src/game.gb` draws from Bank 2 `$6750` (tree-blessing pool) and leaves 1 item in `$C190` before refilling `$6D4E` on the first floor chest. Slot 0 (`ITEM_HEAL` = `0x01`), Fairy L1–2 slot 1 (`ITEM_KEY` = `0x14`), floor geometry/corridors/stairs/darkness/chest-locations, and per-build seeded reproducibility are `EXACT`; full depleting item-pool parity across menu→dungeon is deferred to **Step 3.4**.
 2. **Config / Avatar / Name Entry flow:** Verified via compiled native C unit tests (`c_src/tests/test_menu_logic.c`) and C screen smoke capture (`02_name_entry.png`), not yet differentially oracle-tested against `src/game.gb` in PyBoy.
-3. **Framebuffer / VRAM visual parity:** `tools/verify_c_step2.py` verifies distinct, non-blank rendering (`SMOKE`), not pixel-for-pixel equality with `src/game.gb`.
-4. **Unported subsystems:** Dungeon generation/rendering, player movement, monsters/combat/items, SRAM saves, and Bank 7 sound are not yet implemented (Steps 3.2–3.5).
+3. **Framebuffer / VRAM visual parity & tile animations:** `tools/verify_c_step2.py` and `tools/verify_c_step3_2.py` verify distinct, non-blank rendering (`SMOKE`), not pixel-for-pixel VRAM equality with `src/game.gb`; animated Bank 7 dungeon tiles (`$D700`) and monster sprites are deferred to Steps 3.4–3.5.
+4. **Unported subsystems:** Player movement/collision/warps/secret-passage carving, monsters/combat/items, SRAM saves, and Bank 7 sound are out of scope for Step 3.2 (Steps 3.3–3.5).
 
 ---
 

@@ -13,6 +13,8 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
+import shutil
 import subprocess
 import sys
 import time
@@ -47,25 +49,34 @@ def _run_subprocess(cmd: list[str], cwd: Path) -> tuple[int, str]:
 
 
 def _check_layout_manifest() -> tuple[bool, str]:
-    """Validate compile-time _g_model_layout AND verify drift detection fails loudly."""
+    """Validate compile-time _g_model_layout v2 (16-bit capacity) AND drift/repro checks."""
     lines: list[str] = []
     layout = th.GameModelLayout.load()
     syms = th.load_noi_symbols()
     rom = bytearray(th.C_ROM_PATH.read_bytes())
     laddr = syms["_g_model_layout"]
+
+    if layout.struct_size <= 255:
+        return False, f"FAIL [UNIT     ] expected sizeof(GameModel) > 255 to exercise 16-bit manifest, got {layout.struct_size}"
+    if layout.struct_size > th.LAYOUT_WRAM_BUDGET_MAX:
+        return False, f"FAIL [UNIT     ] sizeof(GameModel)={layout.struct_size} exceeds WRAM budget {th.LAYOUT_WRAM_BUDGET_MAX}"
+
     lines.append(
-        f"PASS [UNIT     ] _g_model_layout valid: v{layout.version}, "
-        f"sizeof(GameModel)={layout.struct_size}B, {len(layout.offsets)} fields, "
+        f"PASS [UNIT     ] _g_model_layout v{layout.version} valid: "
+        f"sizeof(GameModel)={layout.struct_size}B (>255B, <=4096B WRAM budget), "
+        f"{len(layout.offsets)} fields, room_stride={layout.room_stride}B, "
         f"_g_game=0x{layout.base_addr:04X}"
     )
 
-    # Negative drift checks: corrupt magic, version, trailer, and offset monotonicity.
+    # Negative drift checks: corrupt magic, version, field_count, struct_size, offset order, trailer.
+    field_count = len(th.LAYOUT_FIELDS)
     cases = [
         ("bad_magic", laddr + 0, 0x00),
         ("bad_version", laddr + 4, (th.LAYOUT_VERSION + 1) & 0xFF),
-        ("bad_struct_size", laddr + 5, 4),
-        ("bad_offset_order", laddr + 7, 0),
-        ("bad_trailer", laddr + 6 + len(th.LAYOUT_FIELDS), 0x00),
+        ("bad_size_wram_overflow", laddr + 6, 0x20),  # > 8192B exceeds WRAM budget
+        ("bad_field_count", laddr + 7, (field_count + 1) & 0xFF),
+        ("bad_offset_order", laddr + 10, 0x00),       # field 1 offset <= field 0
+        ("bad_trailer", laddr + 8 + field_count * 2, 0x00),
     ]
     for label, idx, bad_val in cases:
         mutated = bytearray(rom)
@@ -77,6 +88,28 @@ def _check_layout_manifest() -> tuple[bool, str]:
         else:
             lines.append(f"FAIL [UNIT     ] drift check ({label}) unexpectedly succeeded!")
             return False, "\n".join(lines)
+
+    # Verify failure-reproduction bundle writer produces valid structured JSON & cleans up
+    tmp_root = th.FAILURE_ROOT / "_selftest"
+    if tmp_root.exists():
+        shutil.rmtree(tmp_root)
+    try:
+        bdir = th.capture_failure_bundle(
+            suite_name="selftest",
+            label="synthetic_diff",
+            detail="synthetic failure check",
+            seed=0x0777,
+            repro_cmd="python tools/run_tests.py --seed 0x0777",
+            state_diff={"ASM": {"room_count": 2}, "C": {"room_count": 3}},
+            out_root=tmp_root,
+        )
+        data = json.loads((bdir / "repro.json").read_text(encoding="utf-8"))
+        if data.get("seed") != "0x0777" or data.get("state_diff", {}).get("ASM", {}).get("room_count") != 2:
+            return False, f"FAIL [UNIT     ] failure bundle JSON content invalid: {data}"
+        lines.append("PASS [UNIT     ] failure reproduction bundle capture verified (repro.json schema OK)")
+    finally:
+        if tmp_root.exists():
+            shutil.rmtree(tmp_root)
 
     return True, "\n".join(lines)
 
@@ -127,9 +160,11 @@ def main() -> int:
     if args.fast:
         results.append(SuiteResult("c_screen_smoke", "SMOKE", "SKIP", 0.0, "--fast"))
         results.append(SuiteResult("step3_1_oracle_diff", "EXACT+INVARIANT", "SKIP", 0.0, "--fast"))
+        results.append(SuiteResult("step3_2_dungeon", "EXACT+INV+SMOKE", "SKIP", 0.0, "--fast"))
     elif c_build.status != "PASS":
         results.append(SuiteResult("c_screen_smoke", "SMOKE", "SKIP", 0.0, "gbdk_c_build failed"))
         results.append(SuiteResult("step3_1_oracle_diff", "EXACT+INVARIANT", "SKIP", 0.0, "gbdk_c_build failed"))
+        results.append(SuiteResult("step3_2_dungeon", "EXACT+INV+SMOKE", "SKIP", 0.0, "gbdk_c_build failed"))
     else:
         results.append(
             run_suite(
@@ -143,6 +178,13 @@ def main() -> int:
                 "step3_1_oracle_diff",
                 "EXACT+INVARIANT",
                 sub([sys.executable, str(TOOLS_DIR / "verify_c_step3_1.py"), "--seed", str(args.seed)], REPO_ROOT),
+            )
+        )
+        results.append(
+            run_suite(
+                "step3_2_dungeon",
+                "EXACT+INV+SMOKE",
+                sub([sys.executable, str(TOOLS_DIR / "verify_c_step3_2.py"), "--seed", str(args.seed)], REPO_ROOT),
             )
         )
 
