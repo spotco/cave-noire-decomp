@@ -21,6 +21,11 @@
  */
 bool dungeon_view_generate_floor(GameModel *m);
 
+/* Safe scene transition wrapper calling dungeon_try_enter_floor() in Bank 8.
+ * Enters SCENE_DUNGEON only on success; falls back to SCENE_GUILD on failure.
+ */
+bool dungeon_view_try_enter_floor(GameModel *m);
+
 /* Return the GBDK banked-ROM reader feeding asset_bank2_data / asset_bank3_data
  * into the platform-independent dungeon engine.
  */

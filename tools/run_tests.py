@@ -5,16 +5,15 @@ Runs all verification layers in order, prints per-suite status, assertion tiers,
 timings, and failure diagnostics, and exits nonzero if any suite fails.
 
 Usage:
-    python tools/run_tests.py                 # run complete test suite
-    python tools/run_tests.py --fast          # skip headless PyBoy suites
-    python tools/run_tests.py --seed 0x1991   # specify RNG seed for differential tests
+    python tools/run_tests.py                          # run curated regression suite
+    python tools/run_tests.py --fast                   # skip headless PyBoy suites
+    python tools/run_tests.py --seed 0x1991            # specify RNG seed
+    python tools/run_tests.py --stress 10 --seed 0x777 # add 10 seeded differential stress cases
 """
 
 from __future__ import annotations
 
 import argparse
-import json
-import shutil
 import subprocess
 import sys
 import time
@@ -49,7 +48,7 @@ def _run_subprocess(cmd: list[str], cwd: Path) -> tuple[int, str]:
 
 
 def _check_layout_manifest() -> tuple[bool, str]:
-    """Validate compile-time _g_model_layout v2 (16-bit capacity) AND drift/repro checks."""
+    """Validate compile-time _g_model_layout v2 (16-bit capacity) & drift rejection."""
     lines: list[str] = []
     layout = th.GameModelLayout.load()
     syms = th.load_noi_symbols()
@@ -68,14 +67,13 @@ def _check_layout_manifest() -> tuple[bool, str]:
         f"_g_game=0x{layout.base_addr:04X}"
     )
 
-    # Negative drift checks: corrupt magic, version, field_count, struct_size, offset order, trailer.
     field_count = len(th.LAYOUT_FIELDS)
     cases = [
         ("bad_magic", laddr + 0, 0x00),
         ("bad_version", laddr + 4, (th.LAYOUT_VERSION + 1) & 0xFF),
-        ("bad_size_wram_overflow", laddr + 6, 0x20),  # > 8192B exceeds WRAM budget
+        ("bad_size_wram_overflow", laddr + 6, 0x20),
         ("bad_field_count", laddr + 7, (field_count + 1) & 0xFF),
-        ("bad_offset_order", laddr + 10, 0x00),       # field 1 offset <= field 0
+        ("bad_offset_order", laddr + 10, 0x00),
         ("bad_trailer", laddr + 8 + field_count * 2, 0x00),
     ]
     for label, idx, bad_val in cases:
@@ -88,28 +86,6 @@ def _check_layout_manifest() -> tuple[bool, str]:
         else:
             lines.append(f"FAIL [UNIT     ] drift check ({label}) unexpectedly succeeded!")
             return False, "\n".join(lines)
-
-    # Verify failure-reproduction bundle writer produces valid structured JSON & cleans up
-    tmp_root = th.FAILURE_ROOT / "_selftest"
-    if tmp_root.exists():
-        shutil.rmtree(tmp_root)
-    try:
-        bdir = th.capture_failure_bundle(
-            suite_name="selftest",
-            label="synthetic_diff",
-            detail="synthetic failure check",
-            seed=0x0777,
-            repro_cmd="python tools/run_tests.py --seed 0x0777",
-            state_diff={"ASM": {"room_count": 2}, "C": {"room_count": 3}},
-            out_root=tmp_root,
-        )
-        data = json.loads((bdir / "repro.json").read_text(encoding="utf-8"))
-        if data.get("seed") != "0x0777" or data.get("state_diff", {}).get("ASM", {}).get("room_count") != 2:
-            return False, f"FAIL [UNIT     ] failure bundle JSON content invalid: {data}"
-        lines.append("PASS [UNIT     ] failure reproduction bundle capture verified (repro.json schema OK)")
-    finally:
-        if tmp_root.exists():
-            shutil.rmtree(tmp_root)
 
     return True, "\n".join(lines)
 
@@ -136,6 +112,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Run the Cave Noire verification suite.")
     parser.add_argument("--fast", action="store_true", help="Skip headless PyBoy emulator suites")
     parser.add_argument("--seed", default="0x1991", help="uint16 RNG seed for differential tests (default: 0x1991)")
+    parser.add_argument("--stress", type=int, default=0, help="Add N seeded ASM-vs-C differential stress cases")
     args = parser.parse_args()
 
     results: list[SuiteResult] = []
@@ -158,46 +135,57 @@ def main() -> int:
         results.append(SuiteResult("layout_manifest_check", "UNIT", "SKIP", 0.0, "gbdk_c_build failed"))
 
     if args.fast:
-        results.append(SuiteResult("c_screen_smoke", "SMOKE", "SKIP", 0.0, "--fast"))
-        results.append(SuiteResult("step3_1_oracle_diff", "EXACT+INVARIANT", "SKIP", 0.0, "--fast"))
-        results.append(SuiteResult("step3_2_dungeon", "EXACT+INV+SMOKE", "SKIP", 0.0, "--fast"))
+        results.append(SuiteResult("repro_infra_check", "REPRO+EXACT", "SKIP", 0.0, "--fast"))
+        results.append(SuiteResult("c_screen_smoke", "SMOKE+EXACT", "SKIP", 0.0, "--fast"))
+        results.append(SuiteResult("step3_1_oracle_diff", "EQUIV+REPRO+INV", "SKIP", 0.0, "--fast"))
+        results.append(SuiteResult("step3_2_dungeon", "EQUIV+REPRO+INV", "SKIP", 0.0, "--fast"))
     elif c_build.status != "PASS":
-        results.append(SuiteResult("c_screen_smoke", "SMOKE", "SKIP", 0.0, "gbdk_c_build failed"))
-        results.append(SuiteResult("step3_1_oracle_diff", "EXACT+INVARIANT", "SKIP", 0.0, "gbdk_c_build failed"))
-        results.append(SuiteResult("step3_2_dungeon", "EXACT+INV+SMOKE", "SKIP", 0.0, "gbdk_c_build failed"))
+        results.append(SuiteResult("repro_infra_check", "REPRO+EXACT", "SKIP", 0.0, "gbdk_c_build failed"))
+        results.append(SuiteResult("c_screen_smoke", "SMOKE+EXACT", "SKIP", 0.0, "gbdk_c_build failed"))
+        results.append(SuiteResult("step3_1_oracle_diff", "EQUIV+REPRO+INV", "SKIP", 0.0, "gbdk_c_build failed"))
+        results.append(SuiteResult("step3_2_dungeon", "EQUIV+REPRO+INV", "SKIP", 0.0, "gbdk_c_build failed"))
     else:
         results.append(
             run_suite(
+                "repro_infra_check",
+                "REPRO+EXACT",
+                sub([sys.executable, str(TOOLS_DIR / "verify_repro_infra.py")], REPO_ROOT),
+            )
+        )
+        results.append(
+            run_suite(
                 "c_screen_smoke",
-                "SMOKE",
+                "SMOKE+EXACT",
                 sub([sys.executable, str(TOOLS_DIR / "verify_c_step2.py")], REPO_ROOT),
             )
         )
         results.append(
             run_suite(
                 "step3_1_oracle_diff",
-                "EXACT+INVARIANT",
+                "EQUIV+REPRO+INV",
                 sub([sys.executable, str(TOOLS_DIR / "verify_c_step3_1.py"), "--seed", str(args.seed)], REPO_ROOT),
             )
         )
+        step32_cmd = [sys.executable, str(TOOLS_DIR / "verify_c_step3_2.py"), "--seed", str(args.seed)]
+        if args.stress > 0:
+            step32_cmd.extend(["--stress", str(args.stress)])
         results.append(
             run_suite(
                 "step3_2_dungeon",
-                "EXACT+INV+SMOKE",
-                sub([sys.executable, str(TOOLS_DIR / "verify_c_step3_2.py"), "--seed", str(args.seed)], REPO_ROOT),
+                "EQUIV+REPRO+INV",
+                sub(step32_cmd, REPO_ROOT),
             )
         )
 
-    # Summary table
-    print("\n" + "=" * 78)
-    print(f"{'SUITE':24s} {'TIER':16s} {'STATUS':8s} {'TIME':8s}  NOTE")
-    print("-" * 78)
+    print("\n" + "=" * 82)
+    print(f"{'SUITE':24s} {'TIER':18s} {'STATUS':8s} {'TIME':8s}  NOTE")
+    print("-" * 82)
     failed = 0
     for r in results:
         if r.status == "FAIL":
             failed += 1
-        print(f"{r.name:24s} {r.tier:16s} {r.status:8s} {r.duration_s:6.2f}s  {r.detail}")
-    print("=" * 78)
+        print(f"{r.name:24s} {r.tier:18s} {r.status:8s} {r.duration_s:6.2f}s  {r.detail}")
+    print("=" * 82)
 
     if failed:
         print(f"TEST RUN FAILED: {failed} suite(s) failed.")

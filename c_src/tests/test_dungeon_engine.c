@@ -524,6 +524,129 @@ static void test_special_placement_rules(const DungeonRomSource *rom) {
     }
 }
 
+/* 6. Regression coverage for generation failure paths & safe scene fallback */
+static void test_generation_failure_handling(const uint8_t *rom_bytes, size_t rom_len, const DungeonRomSource *valid_rom) {
+    GameModel m;
+    DungeonRomSource null_fn_rom = { NULL, NULL };
+    uint8_t *bad_bytes = (uint8_t *)malloc(rom_len);
+    HostRom bad_hr;
+    DungeonRomSource bad_rom;
+    uint16_t layout_tbl, layout_ptr;
+
+    check_exact("alloc_bad_rom", bad_bytes != NULL, "malloc corrupted ROM copy");
+    if (!bad_bytes) return;
+    bad_hr.bytes = bad_bytes;
+    bad_hr.len = rom_len;
+    bad_rom.read_u8 = host_rom_read;
+    bad_rom.ctx = &bad_hr;
+
+    /* 6a. NULL model, NULL rom, NULL read_u8 callback */
+    check_exact("fail_null_model", !dungeon_generate_floor(NULL, valid_rom), "NULL model rejected");
+    check_exact("fail_try_enter_null_model", !dungeon_try_enter_floor(NULL, valid_rom), "NULL model rejected");
+
+    game_model_init(&m);
+    m.scene = SCENE_DUNGEON_READY;
+    m.quest.quest_type = QUEST_MONSTER;
+    m.quest.quest_level = 1u;
+    check_exact("fail_null_rom", !dungeon_try_enter_floor(&m, NULL), "NULL rom fails cleanly");
+    check_exact("fail_null_rom_fallback",
+                m.scene == SCENE_GUILD && m.dungeon.active_room == 0u && m.dungeon.room_count == 0u,
+                "NULL rom falls back to SCENE_GUILD with clean dungeon state");
+
+    m.scene = SCENE_DUNGEON_READY;
+    check_exact("fail_null_callback", !dungeon_try_enter_floor(&m, &null_fn_rom), "NULL callback fails cleanly");
+    check_exact("fail_null_callback_fallback",
+                m.scene == SCENE_GUILD && m.dungeon.active_room == 0u,
+                "NULL callback never enters SCENE_DUNGEON");
+
+    /* Helper: locate Bank 3 layout tier 1 entry 0 (used by Q1 L1 F1) */
+    layout_tbl = (uint16_t)(rom_bytes[3u * 0x4000u + 2u] | ((uint16_t)rom_bytes[3u * 0x4000u + 3u] << 8));
+    layout_ptr = (uint16_t)(rom_bytes[3u * 0x4000u + (layout_tbl - 0x4000u)] |
+                            ((uint16_t)rom_bytes[3u * 0x4000u + (layout_tbl - 0x4000u) + 1u] << 8));
+
+    /* 6b. layout_count == 0 */
+    memcpy(bad_bytes, rom_bytes, rom_len);
+    bad_bytes[3u * 0x4000u + (0x4014u - 0x4000u) + 1u] = 0u;
+    game_model_init(&m);
+    m.scene = SCENE_DUNGEON_READY;
+    m.quest.quest_type = QUEST_MONSTER;
+    m.quest.quest_level = 1u;
+    check_exact("fail_zero_layout_count", !dungeon_try_enter_floor(&m, &bad_rom), "layout_count==0 rejected");
+    check_exact("fail_zero_layout_fallback",
+                m.scene == SCENE_GUILD && m.dungeon.active_room == 0u && m.dungeon.room_count == 0u,
+                "zero layout_count falls back safely");
+
+    /* 6c. room_count == 0 and room_count == 10 (> DUNGEON_MAX_ROOMS) */
+    memcpy(bad_bytes, rom_bytes, rom_len);
+    bad_bytes[3u * 0x4000u + (layout_ptr - 0x4000u) + 0u] = 0u;
+    m.scene = SCENE_DUNGEON_READY;
+    check_exact("fail_room_count_0", !dungeon_try_enter_floor(&m, &bad_rom), "room_count==0 rejected");
+    check_exact("fail_room_count_0_fallback",
+                m.scene == SCENE_GUILD && m.dungeon.active_room == 0u && m.dungeon.room_count == 0u,
+                "room_count==0 falls back cleanly");
+
+    bad_bytes[3u * 0x4000u + (layout_ptr - 0x4000u) + 0u] = 10u;
+    m.scene = SCENE_DUNGEON_READY;
+    check_exact("fail_room_count_10", !dungeon_try_enter_floor(&m, &bad_rom), "room_count==10 rejected");
+    check_exact("fail_room_count_10_fallback",
+                m.scene == SCENE_GUILD && m.dungeon.active_room == 0u && m.dungeon.room_count == 0u,
+                "room_count==10 falls back cleanly");
+
+    /* 6d. Invalid start_room (> room_count or 0) */
+    memcpy(bad_bytes, rom_bytes, rom_len);
+    bad_bytes[3u * 0x4000u + (layout_ptr - 0x4000u) + 1u] = 0u;
+    m.scene = SCENE_DUNGEON_READY;
+    check_exact("fail_start_room_0", !dungeon_try_enter_floor(&m, &bad_rom), "start_room==0 rejected");
+    check_exact("fail_start_room_0_fallback",
+                m.scene == SCENE_GUILD && m.dungeon.active_room == 0u,
+                "start_room==0 falls back cleanly");
+
+    bad_bytes[3u * 0x4000u + (layout_ptr - 0x4000u) + 1u] = 5u;
+    m.scene = SCENE_DUNGEON_READY;
+    check_exact("fail_start_room_oob", !dungeon_try_enter_floor(&m, &bad_rom), "start_room>room_count rejected");
+    check_exact("fail_start_room_oob_fallback",
+                m.scene == SCENE_GUILD && m.dungeon.active_room == 0u,
+                "start_room>room_count falls back cleanly");
+
+    /* 6e. Corrupted 8x8 floor_grid bitmask (fewer bits set than room_count) */
+    memcpy(bad_bytes, rom_bytes, rom_len);
+    memset(&bad_bytes[3u * 0x4000u + (layout_ptr - 0x4000u) + 8u], 0, 8u);
+    m.scene = SCENE_DUNGEON_READY;
+    check_exact("fail_corrupt_grid_mask", !dungeon_try_enter_floor(&m, &bad_rom), "empty grid bitmask rejected");
+    check_exact("fail_corrupt_grid_fallback",
+                m.scene == SCENE_GUILD && m.dungeon.active_room == 0u && m.dungeon.room_count == 0u,
+                "corrupt bitmask rolls back dungeon state");
+
+    /* 6f. Out-of-bounds player spawn coordinate (row 15, col 15) */
+    memcpy(bad_bytes, rom_bytes, rom_len);
+    {
+        /* Corrupt every room feature record byte 0 (spawn coord) to 0xFA (col=15, row=10) */
+        uint16_t t;
+        for (t = 0u; t < 64u; t++) {
+            uint16_t rec = (uint16_t)(bad_bytes[3u * 0x4000u + (0x5655u - 0x4000u) + t * 2u] |
+                                      ((uint16_t)bad_bytes[3u * 0x4000u + (0x5655u - 0x4000u) + t * 2u + 1u] << 8));
+            if (rec >= 0x4000u && rec < 0x8000u) {
+                bad_bytes[3u * 0x4000u + (rec - 0x4000u)] = 0xFAu;
+            }
+        }
+    }
+    m.scene = SCENE_DUNGEON_READY;
+    check_exact("fail_oob_spawn", !dungeon_try_enter_floor(&m, &bad_rom), "out-of-bounds spawn rejected");
+    check_exact("fail_oob_spawn_fallback",
+                m.scene == SCENE_GUILD && m.dungeon.active_room == 0u && m.dungeon.room_count == 0u,
+                "out-of-bounds spawn falls back to SCENE_GUILD with clean state");
+
+    /* 6g. Recovery: valid generation succeeds cleanly after failure fallback */
+    m.scene = SCENE_DUNGEON_READY;
+    m.rng_state = 0x0456u;
+    check_exact("recover_after_failure", dungeon_try_enter_floor(&m, valid_rom), "valid generation recovers cleanly");
+    check_exact("recover_enters_dungeon",
+                m.scene == SCENE_DUNGEON && m.dungeon.active_room == m.dungeon.start_room && m.dungeon.room_count >= 1u,
+                "recovery enters SCENE_DUNGEON with valid active room");
+
+    free(bad_bytes);
+}
+
 int main(int argc, char **argv) {
     const char *rom_path = (argc > 1) ? argv[1] : "../src/game.gb";
     size_t rom_len = 0;
@@ -546,6 +669,7 @@ int main(int argc, char **argv) {
     test_floor_tables(&rom);
     test_generation_matrix(&rom);
     test_special_placement_rules(&rom);
+    test_generation_failure_handling(rom_bytes, rom_len, &rom);
 
     free(rom_bytes);
     printf("[native_c_dungeon_tests] passed=%d (EXACT=%d, INVARIANT=%d), failed=%d (sizeof(GameModel)=%uB)\n",

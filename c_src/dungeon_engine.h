@@ -50,8 +50,15 @@ uint8_t dungeon_item_icon_group(uint8_t item_id);
 
 /* Generate a complete procedural floor into `m->dungeon` using `m->quest`,
  * `m->current_floor`, and `m->rng_state`, then place player at start spawn
- * and apply initial 3x3 visibility reveal. Returns true on success.
+ * and apply initial 3x3 visibility reveal. On error, resets `m->dungeon`
+ * cleanly (`active_room = 0`, `room_count = 0`) and returns false.
  */
 bool dungeon_generate_floor(GameModel *m, const DungeonRomSource *rom);
+
+/* Safe scene transition wrapper: calls `dungeon_generate_floor()` and enters
+ * `SCENE_DUNGEON` only on success. On failure, resets dungeon state and falls
+ * back to `SCENE_GUILD` so the game never enters an invalid dungeon state.
+ */
+bool dungeon_try_enter_floor(GameModel *m, const DungeonRomSource *rom);
 
 #endif /* CAVE_NOIRE_DUNGEON_ENGINE_H */

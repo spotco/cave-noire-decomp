@@ -15,6 +15,7 @@ python tools/run_tests.py
 Useful options:
 - `python tools/run_tests.py --fast` — skip headless PyBoy emulator suites (runs ASM bit-identical check, native desktop C unit tests, GBDK build, and layout manifest drift checks).
 - `python tools/run_tests.py --seed 0x1991` — override the uint16 RNG seed used in differential emulator tests.
+- `python tools/run_tests.py --stress 10 --seed 0x1991` — append `N` seeded ASM-vs-C differential stress cases across quests 1–4, levels 1–10, and floors 1–`max_floor`.
 
 The runner prints per-suite status, assertion tiers, timing, and failure diagnostics, and exits with a **nonzero status code** if any suite fails.
 
@@ -32,10 +33,11 @@ and ASM oracle state comparison).
 | `asm_bit_identical` | `cd src && make verify` | `BIT-IDENTICAL` | Rebuilds `src/game.gb` (EN) and `src/game_jp.gb` (JP) and checks exact MD5 match against archived reference ROMs (`9cf7725b41ee950f58c33e060718c2cf` EN, `10d92861e262069ce31559e12b927aa0` JP). Preserves the unmodified ASM oracle. |
 | `native_c_unit_tests` | `cd c_src && make test-native` | `UNIT` | Compiles pure C99 modules (`menu_logic.c`, `dungeon_engine.c`) with host GCC/Clang (`-std=c99 -Wall -Wextra -Werror`) with zero GBDK or PyBoy dependencies. Verifies compiled menu logic (212 assertions) and procedural dungeon engine (4,868 assertions: 4,567 LCG states, 320-floor determinism/BFS connectivity/symmetry/placement/visibility matrix, and ROM table checks). |
 | `gbdk_c_build` | `cd c_src && make` | `BUILD` | Compiles and links `c_src/cave_noire_c.gb` (256 KB MBC5, `dungeon_engine.o` in Bank 8) with GBDK-2020/SDCC, emitting `.noi`/`.map` symbols and embedding `_g_model_layout` v2. |
-| `layout_manifest_check` | `tools/run_tests.py` (uses `tools/test_harness.py`) | `UNIT` | Validates 16-bit `_g_model_layout` v2 (`sizeof(GameModel) > 255B`, `<= 4096B` SM83 WRAM budget, 56 fields, `DungeonRoom` stride), runs 6 negative drift checks (corrupted magic, version, WRAM overflow, field count, offset order, trailer), and verifies failure-bundle JSON capture. |
-| `c_screen_smoke` | `python tools/verify_c_step2.py` | `SMOKE` | Boots `cave_noire_c.gb` in headless PyBoy, navigates all 7 interactive menu screens, asserts exact scene IDs and distinct non-blank (>= 3 shades) framebuffers. **Not an equivalence test.** |
-| `step3_1_oracle_diff` | `python tools/verify_c_step3_1.py` | `EXACT` + `INVARIANT` | Replays deterministic menu input sequences on both `src/game.gb` and `cave_noire_c.gb`, comparing normalized state transitions via `tools/test_harness.py`, plus seeded RNG reproducibility. |
-| `step3_2_dungeon` | `python tools/verify_c_step3_2.py` | `EXACT` + `INVARIANT` + `SMOKE` | Drives `cave_noire_c.gb` into `SCENE_DUNGEON` across all 4 themes, checks seeded reproducibility (`EXACT`), compares multi-room dark Floor 4 and Floor 6 generation byte-for-byte against untouched `src/game.gb` (`EXACT` geometry/exits/terrain/visibility, `INVARIANT` BFS connectivity & chest count), and saves failure reproduction bundles (seed, state diff, PyBoy savestate, PNG) on any failure. |
+| `layout_manifest_check` | `tools/run_tests.py` (uses `tools/test_harness.py`) | `UNIT` | Validates 16-bit `_g_model_layout` v2 (`sizeof(GameModel) > 255B`, `<= 4096B` SM83 WRAM budget, 56 fields, `DungeonRoom` stride) and runs 6 negative drift checks (corrupted magic, version, WRAM overflow, field count, offset order, trailer). |
+| `repro_infra_check` | `python tools/verify_repro_infra.py` | `REPRO` + `EXACT` | Captures a live paired ASM+C failure bundle and verifies schema v2 metadata (git commit ID, ROM SHA-256 hashes, chronological `event_log`), verbatim log replay (`replay_event_log()`), and paired savestate capture/restore (`load_state_file()`). |
+| `c_screen_smoke` | `python tools/verify_c_step2.py` | `SMOKE` + `EXACT` | Boots `cave_noire_c.gb` in headless PyBoy, navigates all 7 interactive menu screens, asserts exact scene IDs and distinct non-blank (>= 3 shades) framebuffers. **Not an equivalence test.** |
+| `step3_1_oracle_diff` | `python tools/verify_c_step3_1.py` | `EQUIV` + `REPRO` + `INVARIANT` | Replays deterministic menu input sequences on both `src/game.gb` and `cave_noire_c.gb`, checking cross-build equivalence (`EQUIV`), same-seed repeatability (`REPRO`), and invariants (`INVARIANT`). |
+| `step3_2_dungeon` | `python tools/verify_c_step3_2.py` | `EQUIV` + `REPRO` + `INVARIANT` + `SMOKE` | Runs a fast curated differential matrix (all 4 quests, levels 1 & 4, lit & dark floors, 2–8 rooms, Gold/Fairy/Orb/Warp/final-floor `$07` rules) against untouched `src/game.gb`, plus optional `--stress N` seeded differential stress mode. |
 
 ---
 
@@ -44,12 +46,14 @@ and ASM oracle state comparison).
 Every automated check must declare its strength honestly:
 
 - **`BIT-IDENTICAL`** — Byte-for-byte cryptographic hash match against archived reference ROMs.
-- **`UNIT`** — Compiled desktop C unit assertion against pure logic or ROM reference tables.
-- **`EXACT`** — Exact value or state-transition equality between the C build and the ASM oracle (or exact repeat-run identity under the same RNG seed).
-- **`INVARIANT`** — Behavioral guarantee (e.g., slot 0 is always Heal, Fairy L1–2 slot 1 is Key, RNG advances and responds to seed changes) where full byte-exact C-vs-ASM equivalence is not claimed.
+- **`UNIT`** — Compiled desktop C unit assertion against pure logic, failure paths, or ROM reference tables.
+- **`EQUIV`** — Cross-implementation equivalence (`C` build vs. untouched `src/game.gb` ASM oracle).
+- **`REPRO`** — Same-seed reproducibility, chronological log replay, or savestate restoration repeatability on the same build.
+- **`EXACT`** — Single-build exact value, scene ID, or metadata assertion.
+- **`INVARIANT`** — Behavioral guarantee (e.g., BFS room connectivity, slot 0 Heal, chest count, RNG sensitivity) where cross-implementation byte equality is not claimed.
 - **`SMOKE`** — Basic liveness or visual sanity check (e.g., screen boots without crashing and renders >= 3 distinct shades).
 
-**Never describe `SMOKE` or `INVARIANT` checks as `EXACT` equivalence tests.**
+**Never describe `SMOKE`, `INVARIANT`, or `REPRO` checks as `EQUIV` cross-implementation equivalence tests.**
 
 ---
 
@@ -68,10 +72,12 @@ Python emulator tests must **never** hardcode C struct offsets.
 
 ## Failure Reproduction Bundles
 
-When an emulator check fails under `CheckRecorder` with a reproduction context (`set_repro_context()`), `tools/test_harness.py` automatically writes a self-contained reproduction folder under `scratch/test_failures/<suite>/<label>/` containing:
-- `repro.json`: exact RNG seed, failure detail, structured ASM vs. C `state_diff`, input replay log, frame counts, and exact CLI command to reproduce.
-- `<session>.state`: PyBoy binary savestate for each open session.
+When an emulator check fails under `CheckRecorder` with a reproduction context (`set_repro_context()`), `tools/test_harness.py` automatically writes a self-contained, replayable reproduction folder under `scratch/test_failures/<suite>/<label>/` containing:
+- `repro.json` (schema v2): `git_commit` + `git_dirty`, per-session `rom_sha256`, exact RNG `seed`, failure detail, structured ASM vs. C `state_diff`, complete chronological `event_log` (recording standalone `tick`, controller `tap`, direct `write_u8`/`write_u16_le`, and `seed_rng` overrides in exact order), `frames_elapsed`, and exact CLI `repro_cmd`.
+- `<session>.state`: PyBoy binary savestate for each open session (restorable via `RomSession.load_state_file()`).
 - `<session>_screen.png`: 3x upscaled screenshot at the point of failure.
+
+Saved `event_log` entries can be replayed verbatim onto a fresh `RomSession` via `RomSession.replay_event_log()`, verified continuously by `tools/verify_repro_infra.py`.
 
 ---
 

@@ -644,6 +644,20 @@ static bool place_overlay_item(
     return false;
 }
 
+/* Clean rollback helper when generation detects malformed/invalid data. */
+static bool fail_floor_generation(
+    DungeonState *d,
+    const uint8_t saved_pool[DUNGEON_ITEM_POOL_SIZE],
+    uint8_t saved_quest_complete,
+    uint8_t saved_quest_progress
+) {
+    dungeon_state_clear(d);
+    memcpy(d->item_pool, saved_pool, DUNGEON_ITEM_POOL_SIZE);
+    d->quest_complete = saved_quest_complete;
+    d->quest_progress = saved_quest_progress;
+    return false;
+}
+
 /* -------------------------------------------------------------------------
  * Public Entrypoint: Full Procedural Floor Generation
  * ------------------------------------------------------------------------- */
@@ -734,6 +748,9 @@ bool dungeon_generate_floor(GameModel *m, const DungeonRomSource *rom) {
 
     /* 2. Pick floor layout template from Bank 3 $4000/$4014 (Call_000_1320). */
     layout_count = rom_u8(rom, ROM_BANK_3, (uint16_t)(0x4014u + d->layout_tier));
+    if (layout_count == 0u) {
+        return fail_floor_generation(d, saved_pool, saved_quest_complete, saved_quest_progress);
+    }
     layout_idx   = dungeon_rng_next(&m->rng_state, layout_count);
     layout_tbl   = rom_u16(rom, ROM_BANK_3, (uint16_t)(0x4000u + (uint16_t)d->layout_tier * 2u));
     layout_ptr   = rom_u16(rom, ROM_BANK_3, (uint16_t)(layout_tbl + (uint16_t)layout_idx * 2u));
@@ -747,11 +764,19 @@ bool dungeon_generate_floor(GameModel *m, const DungeonRomSource *rom) {
     d->warp_a_room = rom_u8(rom, ROM_BANK_3, (uint16_t)(layout_ptr + 6u));
     d->warp_b_room = rom_u8(rom, ROM_BANK_3, (uint16_t)(layout_ptr + 7u));
 
-    if (d->room_count < 1u || d->room_count > DUNGEON_MAX_ROOMS) {
-        return false;
+    if (d->room_count < 1u || d->room_count > DUNGEON_MAX_ROOMS ||
+        d->start_room < 1u || d->start_room > d->room_count) {
+        return fail_floor_generation(d, saved_pool, saved_quest_complete, saved_quest_progress);
     }
     for (i = 0; i < d->room_count; i++) {
         exit_bytes[i] = rom_u8(rom, ROM_BANK_3, (uint16_t)(layout_ptr + 16u + i));
+    }
+
+    /* Port of Call_000_2308_InitMonsterStatSubRecord ($2308-$2327):
+     * floors with >= 5 rooms draw 1 RNG call for a special tier-5 monster room.
+     */
+    if (d->room_count >= 5u) {
+        (void)dungeon_rng_next(&m->rng_state, d->room_count);
     }
 
     /* 3. Expand 8x8 room-grid bitmask & pick each room's exits, template & flip flags
@@ -781,6 +806,9 @@ bool dungeon_generate_floor(GameModel *m, const DungeonRomSource *rom) {
                     next_id++;
                 }
             }
+        }
+        if ((uint8_t)(next_id - 1u) != d->room_count) {
+            return fail_floor_generation(d, saved_pool, saved_quest_complete, saved_quest_progress);
         }
     }
 
@@ -997,16 +1025,33 @@ bool dungeon_generate_floor(GameModel *m, const DungeonRomSource *rom) {
     }
 
     /* 10. Place player in start_room & apply initial 3x3 visibility reveal (Call_000_31f4 + Bank1_75E8). */
-    if (d->start_room < 1u || d->start_room > d->room_count) {
-        d->start_room = 1u;
-    }
-    d->active_room = d->start_room;
     {
         DungeonRoom *start_rm = &d->rooms[d->start_room - 1u];
         uint8_t packed = read_room_feature_byte(rom, start_rm->template_id, 0u);
-        unpack_feature_coord(packed, start_rm->flip_flags, &d->player_row, &d->player_col);
+        uint8_t pr, pc;
+        unpack_feature_coord(packed, start_rm->flip_flags, &pr, &pc);
+        if (pr >= DUNGEON_ROOM_ROWS || pc >= DUNGEON_ROOM_COLS) {
+            return fail_floor_generation(d, saved_pool, saved_quest_complete, saved_quest_progress);
+        }
+        d->active_room = d->start_room;
+        d->player_row  = pr;
+        d->player_col  = pc;
         dungeon_reveal_around(start_rm, d->player_row, d->player_col);
     }
 
     return true;
+}
+
+bool dungeon_try_enter_floor(GameModel *m, const DungeonRomSource *rom) {
+    if (m == NULL) {
+        return false;
+    }
+    if (dungeon_generate_floor(m, rom)) {
+        m->scene = SCENE_DUNGEON;
+        return true;
+    }
+    dungeon_state_clear(&m->dungeon);
+    m->ui.guild_cursor = GUILD_OPTION_QUEST;
+    m->scene = SCENE_GUILD;
+    return false;
 }

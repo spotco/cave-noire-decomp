@@ -69,6 +69,15 @@ bool dungeon_view_generate_floor(GameModel *m) {
     return ok;
 }
 
+bool dungeon_view_try_enter_floor(GameModel *m) {
+    uint8_t saved = CURRENT_BANK;
+    bool ok;
+    SWITCH_ROM(CODE_BANK_DUNGEON);
+    ok = dungeon_try_enter_floor(m, &GB_ROM_SOURCE);
+    SWITCH_ROM(saved);
+    return ok;
+}
+
 static void read_bank2_quad(uint16_t gb_addr, uint8_t out[4]) {
     uint8_t saved = CURRENT_BANK;
     const uint8_t *p = asset_bank2_data + (gb_addr - 0x4000u);

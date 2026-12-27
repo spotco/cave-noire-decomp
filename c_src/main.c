@@ -48,9 +48,11 @@ void main(void) {
         changed = menu_step(&g_game, input);
 
         if (g_game.scene == SCENE_DUNGEON_READY) {
-            dungeon_view_generate_floor(&g_game);
-            g_game.scene = SCENE_DUNGEON;
-            dungeon_view_enter(&g_game);
+            if (dungeon_view_try_enter_floor(&g_game)) {
+                dungeon_view_enter(&g_game);
+            } else {
+                menu_view_enter_scene(&g_game);
+            }
             last_bg_scene = g_game.scene;
             continue;
         }

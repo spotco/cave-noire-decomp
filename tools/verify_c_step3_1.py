@@ -5,17 +5,14 @@ Replays identical deterministic input sequences on BOTH:
   - ASM Oracle: src/game.gb (bit-identical English Cave Noire ROM, untouched)
   - C Build:    c_src/cave_noire_c.gb (GBDK-2020 C port)
 
-Uses tools/test_harness.py and compile-time `_g_model_layout` introspection
+Uses tools/test_harness.py and compile-time `_g_model_layout` v2 introspection
 (zero hardcoded C struct offsets). Explicitly separates assertion tiers:
-  - [EXACT]     : exact value / state-transition equivalence vs ASM oracle or seed repeat
-  - [INVARIANT] : guaranteed behavioral properties (slot 0 Heal, Fairy L1 Key, non-empty
-                  4-slot loadout) where exact C-vs-ASM parity is not yet claimed
-
-Known discrepancy (documented in docs/TESTING.md):
-  Starting inventory slots 1-3 use a simplified LCG + 8-item pool in C (`menu_logic.c`)
-  whereas the ASM ROM uses $C011-$C012 + Bank 2 weighted tables (scheduled for Step 3.4).
-  Scenario 3 tests exact same-seed reproducibility independently on C and on ASM, and
-  verifies the shared slot-0/non-zero invariants across multiple seeds.
+  - [EQUIV]     : cross-implementation equivalence vs. untouched ASM oracle
+  - [REPRO]     : same-seed repeatability on the same build
+  - [EXACT]     : single-build exact value / scene assertion
+  - [INVARIANT] : guaranteed behavioral properties (slot 0 Heal, non-empty
+                  4-slot loadout, RNG sensitivity)
+  - [SMOKE]     : non-blank rendering check
 
 Usage:
     python tools/verify_c_step3_1.py [--seed 0x1991] [--out scratch/c_step3_1_screens]
@@ -43,12 +40,15 @@ def parse_seed(text: str) -> int:
 
 def scenario_1_monster_flow(
     layout: th.GameModelLayout,
+    seed: int,
     out_dir: Path,
     rec: th.CheckRecorder,
 ) -> None:
     """Scenario 1: Guild cursor -> Monster Q1 L1 -> NO cancel -> OK -> CharSheet -> Loadout."""
     print("\n=== Scenario 1: Monster Quest L1 Full Pre-Dungeon Flow (ASM vs C) ===")
+    repro_cmd = f"python tools/verify_c_step3_1.py --seed 0x{seed:04X}"
     with th.RomSession(th.ASM_ROM_PATH, "ASM") as asm, th.RomSession(th.C_ROM_PATH, "C") as c:
+        rec.set_repro_context(sessions=(asm, c), seed=seed, repro_cmd=repro_cmd)
         th.boot_asm_to_guild(asm)
         th.boot_c_to_guild(c, layout)
         _, shades = c.capture_screen(out_dir / "01_guild_quest.png")
@@ -56,7 +56,7 @@ def scenario_1_monster_flow(
 
         # Guild Down -> Config (1), Up -> Quest (0)
         asm.tap("down"); c.tap("down")
-        rec.exact_match(
+        rec.equiv_match(
             "Guild Down -> Config",
             th.extract_asm_menu_state(asm),
             th.extract_c_menu_state(c, layout),
@@ -65,7 +65,7 @@ def scenario_1_monster_flow(
         )
 
         asm.tap("up"); c.tap("up")
-        rec.exact_match(
+        rec.equiv_match(
             "Guild Up -> Quest",
             th.extract_asm_menu_state(asm),
             th.extract_c_menu_state(c, layout),
@@ -75,7 +75,7 @@ def scenario_1_monster_flow(
 
         # Enter Quest Select
         asm.tap("a", 6, 40); c.tap("a", 6, 25)
-        rec.exact_match(
+        rec.equiv_match(
             "Quest Select init (Monster + default name 'Pentaro ')",
             th.extract_asm_menu_state(asm),
             th.extract_c_menu_state(c, layout),
@@ -87,7 +87,7 @@ def scenario_1_monster_flow(
         # Lock Quest 1 -> Lock Level 1 -> Quest Confirm
         asm.replay([("a", 6, 25), ("a", 6, 35)])
         c.replay([("a", 6, 20), ("a", 6, 25)])
-        rec.exact_match(
+        rec.equiv_match(
             "Quest Confirm Monster L1",
             th.extract_asm_menu_state(asm),
             th.extract_c_menu_state(c, layout),
@@ -106,7 +106,7 @@ def scenario_1_monster_flow(
         # Re-enter Confirm -> OK -> Character Sheet
         asm.replay([("a", 6, 25), ("a", 6, 35), ("a", 6, 45)])
         c.replay([("a", 6, 20), ("a", 6, 25), ("a", 6, 25)])
-        rec.exact_match(
+        rec.equiv_match(
             "Character Sheet L1 base stats",
             th.extract_asm_menu_state(asm),
             th.extract_c_menu_state(c, layout),
@@ -119,11 +119,7 @@ def scenario_1_monster_flow(
         asm.replay([("a", 6, 45), ("wait", 260)])
         c.replay([("a", 6, 25), ("wait", 260)])
         a_s, c_s = th.extract_asm_menu_state(asm), th.extract_c_menu_state(c, layout)
-        rec.exact(
-            "Item Loadout slot 0 == Heal (0x01) in ASM and C",
-            (a_s.inventory[0], c_s.inventory[0]),
-            (0x01, 0x01),
-        )
+        rec.equiv("Item Loadout slot 0 == Heal (0x01)", c_s.inventory[0], a_s.inventory[0], "0x01")
         rec.exact("C loadout_revealed == 4", c_s.extra["loadout_revealed"], 4)
         rec.invariant(
             "All 4 starting slots non-zero (slots 1-3 pool parity deferred to Step 3.4)",
@@ -131,23 +127,27 @@ def scenario_1_monster_flow(
             f"ASM={list(a_s.inventory)}, C={list(c_s.inventory)}",
         )
         c.capture_screen(out_dir / "05_item_loadout.png")
+    rec.clear_repro_context()
 
 
 def scenario_2_all_quests_and_fairy_key(
     layout: th.GameModelLayout,
+    seed: int,
     out_dir: Path,
     rec: th.CheckRecorder,
 ) -> None:
     """Scenario 2: 2x2 map navigation (Gold, Orb, Fairy) + Fairy L1 guaranteed Key (0x14)."""
     print("\n=== Scenario 2: 2x2 Quest Map Navigation & Fairy L1 Key Rule (ASM vs C) ===")
+    repro_cmd = f"python tools/verify_c_step3_1.py --seed 0x{seed:04X}"
     with th.RomSession(th.ASM_ROM_PATH, "ASM") as asm, th.RomSession(th.C_ROM_PATH, "C") as c:
+        rec.set_repro_context(sessions=(asm, c), seed=seed, repro_cmd=repro_cmd)
         th.boot_asm_to_guild(asm)
         th.boot_c_to_guild(c, layout)
         asm.tap("a", 6, 40); c.tap("a", 6, 25)
 
         # Up -> Gold (type 2, target 2)
         asm.tap("up", 6, 20); c.tap("up", 6, 20)
-        rec.exact_match(
+        rec.equiv_match(
             "Map Up -> Gold selection",
             th.extract_asm_menu_state(asm),
             th.extract_c_menu_state(c, layout),
@@ -156,7 +156,7 @@ def scenario_2_all_quests_and_fairy_key(
         )
         asm.replay([("a", 6, 25), ("a", 6, 35)])
         c.replay([("a", 6, 20), ("a", 6, 25)])
-        rec.exact_match(
+        rec.equiv_match(
             "Gold Quest L1 confirm",
             th.extract_asm_menu_state(asm),
             th.extract_c_menu_state(c, layout),
@@ -167,7 +167,7 @@ def scenario_2_all_quests_and_fairy_key(
         # B back -> Up+Right -> Orb (type 3, target 1)
         asm.replay([("b", 6, 40), ("up", 6, 20), ("right", 6, 20)])
         c.replay([("b", 6, 25), ("up", 6, 20), ("right", 6, 20)])
-        rec.exact_match(
+        rec.equiv_match(
             "Map Up+Right -> Orb selection",
             th.extract_asm_menu_state(asm),
             th.extract_c_menu_state(c, layout),
@@ -176,7 +176,7 @@ def scenario_2_all_quests_and_fairy_key(
         )
         asm.replay([("a", 6, 25), ("a", 6, 35)])
         c.replay([("a", 6, 20), ("a", 6, 25)])
-        rec.exact_match(
+        rec.equiv_match(
             "Orb Quest L1 confirm",
             th.extract_asm_menu_state(asm),
             th.extract_c_menu_state(c, layout),
@@ -187,7 +187,7 @@ def scenario_2_all_quests_and_fairy_key(
         # B back -> Down+Right -> Fairy (type 4, target 1)
         asm.replay([("b", 6, 40), ("down", 6, 20), ("right", 6, 20)])
         c.replay([("b", 6, 25), ("down", 6, 20), ("right", 6, 20)])
-        rec.exact_match(
+        rec.equiv_match(
             "Map Down+Right -> Fairy selection",
             th.extract_asm_menu_state(asm),
             th.extract_c_menu_state(c, layout),
@@ -196,7 +196,7 @@ def scenario_2_all_quests_and_fairy_key(
         )
         asm.replay([("a", 6, 25), ("a", 6, 35)])
         c.replay([("a", 6, 20), ("a", 6, 25)])
-        rec.exact_match(
+        rec.equiv_match(
             "Fairy Quest L1 confirm",
             th.extract_asm_menu_state(asm),
             th.extract_c_menu_state(c, layout),
@@ -209,20 +209,20 @@ def scenario_2_all_quests_and_fairy_key(
         asm.replay([("a", 6, 45), ("a", 6, 45), ("wait", 260)])
         c.replay([("a", 6, 25), ("a", 6, 25), ("wait", 260)])
         a_s, c_s = th.extract_asm_menu_state(asm), th.extract_c_menu_state(c, layout)
-        rec.exact(
-            "Fairy L1 Loadout slots 0..1 == (Heal 0x01, Key 0x14) in ASM and C",
-            (a_s.inventory[:2], c_s.inventory[:2]),
-            ((0x01, 0x14), (0x01, 0x14)),
+        rec.equiv(
+            "Fairy L1 Loadout slots 0..1 == (Heal 0x01, Key 0x14)",
+            c_s.inventory[:2],
+            a_s.inventory[:2],
+            "(0x01, 0x14)",
         )
+    rec.clear_repro_context()
 
 
 def _run_seeded_loadout_c(layout: th.GameModelLayout, seed: int) -> th.MenuSnapshot:
     with th.RomSession(th.C_ROM_PATH, "C") as c:
         th.boot_c_to_guild(c, layout)
-        # Guild -> Quest Select -> Monster L1 -> Confirm -> Character Sheet
         c.replay([("a", 6, 25), ("a", 6, 20), ("a", 6, 25), ("a", 6, 25)])
         th.seed_c_rng(c, layout, seed)
-        # Enter Item Loadout immediately after seeding rng_state
         c.replay([("a", 6, 25), ("wait", 240)])
         return th.extract_c_menu_state(c, layout)
 
@@ -230,7 +230,6 @@ def _run_seeded_loadout_c(layout: th.GameModelLayout, seed: int) -> th.MenuSnaps
 def _run_seeded_loadout_asm(seed: int) -> th.MenuSnapshot:
     with th.RomSession(th.ASM_ROM_PATH, "ASM") as asm:
         th.boot_asm_to_guild(asm)
-        # Guild -> Quest Select -> Monster L1 -> Confirm -> Character Sheet
         asm.replay([("a", 6, 40), ("a", 6, 25), ("a", 6, 35), ("a", 6, 45)])
         th.seed_asm_rng(asm, seed)
         asm.replay([("a", 6, 45), ("wait", 260)])
@@ -242,7 +241,7 @@ def scenario_3_deterministic_rng(
     seed1: int,
     rec: th.CheckRecorder,
 ) -> None:
-    """Scenario 3: Reproducible seeded RNG on both C build and untouched ASM oracle."""
+    """Scenario 3: Same-seed reproducibility on both C build and untouched ASM oracle."""
     seed2 = (seed1 ^ 0x5A3C) & 0xFFFF
     if seed2 == 0 or seed2 == seed1:
         seed2 = 0x2026
@@ -261,19 +260,19 @@ def scenario_3_deterministic_rng(
     asm_s1_b = _run_seeded_loadout_asm(seed1)
     asm_s2 = _run_seeded_loadout_asm(seed2)
 
-    rec.exact(
+    rec.repro(
         f"C seed 0x{seed1:04X} reproducible (inventory + post-roll rng_state)",
         (c_s1_a.inventory, c_s1_a.rng_state),
         (c_s1_b.inventory, c_s1_b.rng_state),
         f"inv={list(c_s1_a.inventory)}, rng=0x{c_s1_a.rng_state:04X}",
     )
-    rec.exact(
+    rec.repro(
         f"C seed 0x{seed2:04X} reproducible (inventory + post-roll rng_state)",
         (c_s2_a.inventory, c_s2_a.rng_state),
         (c_s2_b.inventory, c_s2_b.rng_state),
         f"inv={list(c_s2_a.inventory)}, rng=0x{c_s2_a.rng_state:04X}",
     )
-    rec.exact(
+    rec.repro(
         f"ASM oracle seed 0x{seed1:04X} reproducible (WRAM $C011-$C012)",
         (asm_s1_a.inventory, asm_s1_a.rng_state),
         (asm_s1_b.inventory, asm_s1_b.rng_state),
@@ -313,8 +312,8 @@ def main() -> int:
     )
 
     rec = th.CheckRecorder("step3_1_oracle_diff")
-    scenario_1_monster_flow(layout, args.out, rec)
-    scenario_2_all_quests_and_fairy_key(layout, args.out, rec)
+    scenario_1_monster_flow(layout, args.seed, args.out, rec)
+    scenario_2_all_quests_and_fairy_key(layout, args.seed, args.out, rec)
     scenario_3_deterministic_rng(layout, args.seed, rec)
     return rec.finish()
 

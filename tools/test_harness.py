@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Reusable emulator, symbol, layout-introspection, RNG, failure-capture, and
-assertion utilities for Cave Noire differential and integration tests.
+"""Reusable emulator, symbol, layout-introspection, RNG, failure-capture,
+chronological replay, and assertion utilities for Cave Noire tests.
 
 Design goals:
   - Small, composable primitives (no heavyweight test framework).
@@ -9,14 +9,18 @@ Design goals:
     (`c_src/model_layout.c`) and validates magic/version/field_count/bounds
     before inspecting `_g_game`.
   - Explicit assertion taxonomy:
-      EXACT     : exact value or state-transition equivalence vs ASM oracle/ROM
-      INVARIANT : behavioral property (e.g., connectivity, seeded repeatability,
-                  placement/visibility rules) where byte-exact parity is not claimed
+      EQUIV     : cross-implementation equivalence (C vs. untouched ASM oracle)
+      REPRO     : same-seed reproducibility (repeat run / log replay / savestate restore)
+      EXACT     : single-build exact value or state assertion
+      INVARIANT : behavioral property (BFS connectivity, bounds, chest count,
+                  RNG sensitivity) where cross-build byte equality is not claimed
       SMOKE     : basic liveness / non-blank rendering check
   - Deterministic RNG inspection and seeding for both ASM oracle ($C011-$C012,
     leaving src/game.gb unmodified) and C build (`_g_game.rng_state`).
-  - Automatic failure reproduction bundle capture (seed, state diff, replay log,
-    PyBoy savestates, and screenshots) under `scratch/test_failures/`.
+  - Complete failure reproduction bundles: chronological event_log (ticks,
+    controller taps, direct memory writes, RNG overrides), ROM SHA-256 hashes,
+    git commit ID, seed, state diff, CLI repro command, PyBoy savestates, and
+    screenshots under `scratch/test_failures/`.
 """
 
 from __future__ import annotations
@@ -25,6 +29,7 @@ import hashlib
 import io
 import json
 import re
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
@@ -121,9 +126,43 @@ SCENE_NAMES = {
     10: "DUNGEON",
 }
 
+_ROM_HASH_CACHE: dict[str, str] = {}
+_GIT_INFO_CACHE: tuple[str, bool] | None = None
+
 
 def bcd_to_int(b: int) -> int:
     return ((b >> 4) * 10) + (b & 0x0F)
+
+
+def rom_file_sha256(path: Path) -> str:
+    """Return cached SHA-256 hex digest of a ROM file on disk."""
+    key = str(path.resolve())
+    if key not in _ROM_HASH_CACHE:
+        _ROM_HASH_CACHE[key] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return _ROM_HASH_CACHE[key]
+
+
+def get_git_build_id() -> tuple[str, bool]:
+    """Return cached (HEAD_sha, is_dirty) for build provenance in failure bundles."""
+    global _GIT_INFO_CACHE
+    if _GIT_INFO_CACHE is None:
+        try:
+            sha = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"],
+                cwd=str(REPO_ROOT),
+                stderr=subprocess.DEVNULL,
+                text=True,
+            ).strip()
+            dirty_out = subprocess.check_output(
+                ["git", "status", "--porcelain"],
+                cwd=str(REPO_ROOT),
+                stderr=subprocess.DEVNULL,
+                text=True,
+            ).strip()
+            _GIT_INFO_CACHE = (sha, bool(dirty_out))
+        except Exception:  # noqa: BLE001
+            _GIT_INFO_CACHE = ("unknown", True)
+    return _GIT_INFO_CACHE
 
 
 # ---------------------------------------------------------------------------
@@ -271,25 +310,28 @@ class GameModelLayout:
 
 
 # ---------------------------------------------------------------------------
-# Managed Headless PyBoy Session & Deterministic Input Replay
+# Managed Headless PyBoy Session, Chronological Event Log & Savestate Helpers
 # ---------------------------------------------------------------------------
 
 class RomSession:
-    """Context-managed headless PyBoy session with input replay, memory, & savestate helpers."""
+    """Context-managed headless PyBoy session recording a complete chronological
+    execution log (ticks, controller taps, direct memory writes, RNG overrides)
+    that can be replayed verbatim on a fresh session, plus savestate save/load.
+    """
 
     def __init__(self, rom_path: Path, name: str = "rom") -> None:
         self.rom_path = Path(rom_path)
         self.name = name
         self._pb: PyBoy | None = None
         self.frames_elapsed: int = 0
-        self.input_history: list[tuple[Any, ...]] = []
+        self.event_log: list[dict[str, Any]] = []
 
     def __enter__(self) -> "RomSession":
         if not self.rom_path.exists():
             raise FileNotFoundError(f"ROM not found: {self.rom_path}")
         self._pb = PyBoy(str(self.rom_path), window="null")
         self.frames_elapsed = 0
-        self.input_history = []
+        self.event_log = []
         return self
 
     def __exit__(self, exc_type, exc, tb) -> None:
@@ -307,23 +349,36 @@ class RomSession:
             raise RuntimeError(f"RomSession({self.name}) is not open")
         return self._pb
 
-    def tick(self, frames: int = 1) -> None:
+    def _tick_raw(self, frames: int) -> None:
         for _ in range(frames):
             self.pb.tick()
             self.frames_elapsed += 1
 
+    def _write_u8_raw(self, addr: int, val: int) -> None:
+        self.pb.memory[addr] = val & 0xFF
+
+    def tick(self, frames: int = 1) -> None:
+        """Advance emulator by `frames` and record chronologically (coalescing adjacent ticks)."""
+        if frames <= 0:
+            return
+        self._tick_raw(frames)
+        if self.event_log and self.event_log[-1].get("op") == "tick":
+            self.event_log[-1]["frames"] += frames
+        else:
+            self.event_log.append({"op": "tick", "frames": frames})
+
     def tap(self, button: str, hold: int = 6, wait: int = 30) -> None:
-        self.input_history.append((button, hold, wait))
+        """Press/release `button` with deterministic hold/wait and record chronologically."""
+        self.event_log.append({"op": "tap", "button": button, "hold": hold, "wait": wait})
         self.pb.button_press(button)
-        self.tick(hold)
+        self._tick_raw(hold)
         self.pb.button_release(button)
-        self.tick(wait)
+        self._tick_raw(wait)
 
     def replay(self, steps: Iterable[tuple[Any, ...]]) -> None:
-        """Replay a deterministic input sequence."""
+        """Replay a compact input sequence."""
         for step in steps:
             if step[0] == "wait":
-                self.input_history.append(("wait", int(step[1])))
                 self.tick(int(step[1]))
             elif len(step) == 1:
                 self.tap(str(step[0]))
@@ -336,14 +391,51 @@ class RomSession:
         return int(self.pb.memory[addr])
 
     def write_u8(self, addr: int, val: int) -> None:
-        self.pb.memory[addr] = val & 0xFF
+        v = val & 0xFF
+        self._write_u8_raw(addr, v)
+        self.event_log.append({"op": "write_u8", "addr": f"0x{addr:04X}", "val": f"0x{v:02X}"})
 
     def read_u16_le(self, addr: int) -> int:
         return self.read_u8(addr) | (self.read_u8(addr + 1) << 8)
 
     def write_u16_le(self, addr: int, val: int) -> None:
-        self.write_u8(addr, val & 0xFF)
-        self.write_u8(addr + 1, (val >> 8) & 0xFF)
+        v = val & 0xFFFF
+        self._write_u8_raw(addr, v & 0xFF)
+        self._write_u8_raw(addr + 1, (v >> 8) & 0xFF)
+        self.event_log.append({"op": "write_u16_le", "addr": f"0x{addr:04X}", "val": f"0x{v:04X}"})
+
+    def record_rng_seed(self, target: str, addr: int, seed: int) -> None:
+        """Write 16-bit LE RNG seed and log an explicit `seed_rng` event chronologically."""
+        v = seed & 0xFFFF
+        self._write_u8_raw(addr, v & 0xFF)
+        self._write_u8_raw(addr + 1, (v >> 8) & 0xFF)
+        self.event_log.append({
+            "op": "seed_rng",
+            "target": target,
+            "addr": f"0x{addr:04X}",
+            "seed": f"0x{v:04X}",
+        })
+
+    def replay_event_log(self, events: Iterable[dict[str, Any]]) -> None:
+        """Replay a saved chronological `event_log` verbatim onto this session."""
+        for ev in events:
+            op = ev.get("op")
+            if op == "tick":
+                self.tick(int(ev["frames"]))
+            elif op == "tap":
+                self.tap(str(ev["button"]), int(ev["hold"]), int(ev["wait"]))
+            elif op == "write_u8":
+                self.write_u8(int(str(ev["addr"]), 0), int(str(ev["val"]), 0))
+            elif op == "write_u16_le":
+                self.write_u16_le(int(str(ev["addr"]), 0), int(str(ev["val"]), 0))
+            elif op == "seed_rng":
+                self.record_rng_seed(
+                    str(ev.get("target", "ROM")),
+                    int(str(ev["addr"]), 0),
+                    int(str(ev["seed"]), 0),
+                )
+            else:
+                raise ValueError(f"Unknown event_log op: {op!r} in {ev!r}")
 
     def read_bytes(self, addr: int, count: int) -> bytes:
         return bytes(self.read_u8(addr + i) for i in range(count))
@@ -355,6 +447,13 @@ class RomSession:
         self.pb.save_state(buf)
         path.write_bytes(buf.getvalue())
         return path
+
+    def load_state_file(self, path: Path) -> None:
+        """Restore a PyBoy emulator savestate captured by `save_state_file()`."""
+        if not path.exists():
+            raise FileNotFoundError(f"Savestate not found: {path}")
+        buf = io.BytesIO(path.read_bytes())
+        self.pb.load_state(buf)
 
     def capture_screen(self, save_path: Path | None = None, scale: int = 3) -> tuple[str, int]:
         """Return (sha256_12, distinct_shades) and optionally save an upscaled PNG."""
@@ -377,7 +476,7 @@ def read_asm_rng(session: RomSession) -> int:
 
 def seed_asm_rng(session: RomSession, seed: int) -> None:
     """Seed original ASM ROM's 16-bit LCG WRAM ($C011-$C012) without modifying ROM bytes."""
-    session.write_u16_le(ASM_WRAM_RNG_ADDR, seed)
+    session.record_rng_seed("ASM", ASM_WRAM_RNG_ADDR, seed)
 
 
 def read_c_rng(session: RomSession, layout: GameModelLayout) -> int:
@@ -386,7 +485,7 @@ def read_c_rng(session: RomSession, layout: GameModelLayout) -> int:
 
 def seed_c_rng(session: RomSession, layout: GameModelLayout, seed: int) -> None:
     """Seed C build's GameModel.rng_state via compile-time layout descriptor."""
-    session.write_u16_le(layout.addr("rng_state"), seed)
+    session.record_rng_seed("C", layout.addr("rng_state"), seed)
 
 
 # ---------------------------------------------------------------------------
@@ -668,11 +767,13 @@ def capture_failure_bundle(
     sessions: Iterable[RomSession] = (),
     out_root: Path = FAILURE_ROOT,
 ) -> Path:
-    """Persist structured reproduction artifacts (seed, state diff, replay log,
-    PyBoy savestates, and screenshots) for a failing test check.
+    """Persist structured, replayable reproduction artifacts (git commit ID, ROM
+    SHA-256 hashes, seed, state diff, chronological event_log, PyBoy savestates,
+    and screenshots) for a failing test check.
     """
     bundle_dir = out_root / _sanitize_name(suite_name) / _sanitize_name(label)
     bundle_dir.mkdir(parents=True, exist_ok=True)
+    git_commit, git_dirty = get_git_build_id()
 
     session_meta: list[dict[str, Any]] = []
     for sess in sessions:
@@ -684,8 +785,9 @@ def capture_failure_bundle(
         session_meta.append({
             "name": sess.name,
             "rom": str(sess.rom_path),
+            "rom_sha256": rom_file_sha256(sess.rom_path),
             "frames_elapsed": sess.frames_elapsed,
-            "input_history": [list(step) for step in sess.input_history],
+            "event_log": list(sess.event_log),
             "savestate": st_path.name,
             "screenshot": f"{sname}_screen.png",
             "screen_hash": digest,
@@ -693,9 +795,12 @@ def capture_failure_bundle(
         })
 
     payload = {
+        "schema_version": 2,
         "suite": suite_name,
         "label": label,
         "detail": detail,
+        "git_commit": git_commit,
+        "git_dirty": git_dirty,
         "seed": f"0x{seed:04X}" if seed is not None else None,
         "repro_cmd": repro_cmd,
         "state_diff": state_diff,
@@ -714,11 +819,19 @@ def capture_failure_bundle(
 # ---------------------------------------------------------------------------
 
 class CheckRecorder:
-    """Records EXACT, INVARIANT, and SMOKE checks with optional failure bundle capture."""
+    """Records EQUIV, REPRO, EXACT, INVARIANT, and SMOKE checks with automatic
+    failure reproduction bundle capture.
+    """
 
     def __init__(self, suite_name: str) -> None:
         self.suite_name = suite_name
-        self.counts = {"EXACT": 0, "INVARIANT": 0, "SMOKE": 0}
+        self.counts = {
+            "EQUIV": 0,
+            "REPRO": 0,
+            "EXACT": 0,
+            "INVARIANT": 0,
+            "SMOKE": 0,
+        }
         self.failures: list[str] = []
         self._repro_seed: int | None = None
         self._repro_cmd: str | None = None
@@ -768,6 +881,66 @@ class CheckRecorder:
             print(msg)
             self.failures.append(msg)
 
+    def equiv(
+        self,
+        label: str,
+        c_val: Any,
+        asm_val: Any,
+        detail: str = "",
+        state_diff: dict[str, Any] | None = None,
+    ) -> None:
+        """Cross-implementation equivalence check (C build vs. ASM oracle)."""
+        ok = c_val == asm_val
+        info = detail if ok else f"C={c_val!r} != ASM={asm_val!r}" + (f" ({detail})" if detail else "")
+        diff = state_diff if not ok else None
+        if not ok and diff is None:
+            diff = {"ASM": asm_val, "C": c_val}
+        self._record("EQUIV", label, ok, info, state_diff=diff)
+
+    def equiv_match(
+        self,
+        label: str,
+        asm_snap: Any,
+        c_snap: Any,
+        fields: Iterable[str],
+        expected: tuple[Any, ...] | None = None,
+    ) -> None:
+        """Cross-implementation multi-field equivalence check (ASM oracle vs. C build)."""
+        flist = list(fields)
+        asm_vals = tuple(getattr(asm_snap, f) for f in flist)
+        c_vals = tuple(getattr(c_snap, f) for f in flist)
+        ok = (asm_vals == c_vals) and (expected is None or c_vals == expected)
+        if ok:
+            desc = ", ".join(f"{k}={v!r}" for k, v in zip(flist, c_vals))
+            self._record("EQUIV", label, True, desc)
+        else:
+            diff: dict[str, Any] = {
+                "ASM": dict(zip(flist, asm_vals)),
+                "C": dict(zip(flist, c_vals)),
+            }
+            if expected is not None:
+                diff["expected"] = dict(zip(flist, expected))
+            info = f"ASM={diff['ASM']} | C={diff['C']}"
+            if expected is not None:
+                info += f" | expected={diff['expected']}"
+            self._record("EQUIV", label, False, info, state_diff=diff)
+
+    def repro(
+        self,
+        label: str,
+        run1: Any,
+        run2: Any,
+        detail: str = "",
+        state_diff: dict[str, Any] | None = None,
+    ) -> None:
+        """Same-seed reproducibility / replay / savestate-restore check."""
+        ok = run1 == run2
+        info = detail if ok else f"run1={run1!r} != run2={run2!r}" + (f" ({detail})" if detail else "")
+        diff = state_diff if not ok else None
+        if not ok and diff is None:
+            diff = {"run1": run1, "run2": run2}
+        self._record("REPRO", label, ok, info, state_diff=diff)
+
     def exact(
         self,
         label: str,
@@ -776,6 +949,7 @@ class CheckRecorder:
         detail: str = "",
         state_diff: dict[str, Any] | None = None,
     ) -> None:
+        """Single-build exact value / scene / table assertion."""
         ok = actual == expected
         info = detail if ok else f"actual={actual!r} != expected={expected!r}" + (f" ({detail})" if detail else "")
         diff = state_diff if not ok else None
@@ -791,24 +965,8 @@ class CheckRecorder:
         fields: Iterable[str],
         expected: tuple[Any, ...] | None = None,
     ) -> None:
-        flist = list(fields)
-        asm_vals = tuple(getattr(asm_snap, f) for f in flist)
-        c_vals = tuple(getattr(c_snap, f) for f in flist)
-        ok = (asm_vals == c_vals) and (expected is None or c_vals == expected)
-        if ok:
-            desc = ", ".join(f"{k}={v!r}" for k, v in zip(flist, c_vals))
-            self._record("EXACT", label, True, desc)
-        else:
-            diff: dict[str, Any] = {
-                "ASM": dict(zip(flist, asm_vals)),
-                "C": dict(zip(flist, c_vals)),
-            }
-            if expected is not None:
-                diff["expected"] = dict(zip(flist, expected))
-            info = f"ASM={diff['ASM']} | C={diff['C']}"
-            if expected is not None:
-                info += f" | expected={diff['expected']}"
-            self._record("EXACT", label, False, info, state_diff=diff)
+        """Backwards-compatible alias for `equiv_match()`."""
+        self.equiv_match(label, asm_snap, c_snap, fields, expected=expected)
 
     def invariant(
         self,
@@ -826,9 +984,9 @@ class CheckRecorder:
         total = sum(self.counts.values())
         summary = (
             f"[{self.suite_name}] "
-            f"passed={total} (EXACT={self.counts['EXACT']}, "
-            f"INVARIANT={self.counts['INVARIANT']}, SMOKE={self.counts['SMOKE']}), "
-            f"failed={len(self.failures)}"
+            f"passed={total} (EQUIV={self.counts['EQUIV']}, REPRO={self.counts['REPRO']}, "
+            f"EXACT={self.counts['EXACT']}, INVARIANT={self.counts['INVARIANT']}, "
+            f"SMOKE={self.counts['SMOKE']}), failed={len(self.failures)}"
         )
         print(summary)
         return 1 if self.failures else 0
