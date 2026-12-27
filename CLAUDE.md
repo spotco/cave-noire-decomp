@@ -124,3 +124,20 @@ doubt (confirms Gearboy is actually running and has a ROM loaded).
   mechanically translated assembly.
 - **Oracle verification:** Compare behavior and state transitions against the original ROM,
   not merely screenshots. Preserve deterministic input sequences for regression testing.
+- **Testing infrastructure & reporting (`docs/TESTING.md`):**
+  - Run `python tools/run_tests.py` (all layers: bit-identical ASM verify, native C unit
+    tests, GBDK C build, layout manifest drift check, screen smoke, and differential oracle
+    tests) before committing.
+  - Prefer **native desktop C unit tests** (`cd c_src && make test-native`, GCC/Clang, no
+    GBDK/emulator) for pure platform-independent logic, and **headless PyBoy emulator
+    tests** (`tools/test_harness.py`) for hardware-dependent or full-ROM behavior.
+  - Never hardcode C struct offsets in Python verification scripts; use compile-time
+    introspection (`c_src/model_layout.c` + `GameModelLayout.load()`).
+  - Control randomness via `tools/test_harness.py` (`seed_asm_rng` / `seed_c_rng`) without
+    modifying `src/game.gb`, and make randomized tests reproducible by `--seed`.
+  - Every future implementation handoff must specify its testing strategy, extend the
+    shared test infrastructure where appropriate, run existing regression tests, and report
+    concrete verification evidence.
+  - Explicitly disclose untested behavior, weaker assertions (`INVARIANT`, `SMOKE`), and
+    known discrepancies vs. the ASM oracle. **Never describe smoke tests as equivalence
+    tests.**

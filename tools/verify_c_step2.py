@@ -1,9 +1,19 @@
 #!/usr/bin/env python3
-"""Headless PyBoy verification for the Step 2 GBDK-2020 C ROM (c_src/cave_noire_c.gb).
+"""Headless PyBoy SMOKE verification for C-rendered English screens (c_src/cave_noire_c.gb).
 
-Boots c_src/cave_noire_c.gb, cycles through all 5 ported English screens via
-joypad input, saves 3x upscaled screenshots, and asserts every screen renders
-distinct non-blank multi-shade graphics.
+Assertion tier: SMOKE (visual liveness & distinct non-blank rendering) plus
+EXACT scene-ID sanity checks via compile-time GameModelLayout introspection.
+This script does NOT claim pixel-exact or behavioral equivalence against src/game.gb;
+see tools/verify_c_step3_1.py for differential oracle assertions.
+
+Navigates the interactive C menu flow to exercise all 7 ported English screens:
+  00_title.png           - Konami Intro / Title (SCENE_TITLE)
+  01_guild_menu.png      - Guild Menu (SCENE_GUILD)
+  02_name_entry.png      - Name Entry Grid + 8x16 EN Font (SCENE_CONFIG_NAME)
+  03_quest_select.png    - Quest / Level Select Map (SCENE_QUEST_SELECT)
+  04_quest_confirm.png   - Quest Confirmation Scroll (SCENE_QUEST_CONFIRM)
+  05_character_sheet.png - Character Sheet (SCENE_CHARACTER_SHEET)
+  06_item_loadout.png    - Item Loadout (SCENE_ITEM_LOADOUT)
 
 Usage:
     python tools/verify_c_step2.py [--out scratch/c_step2_screens]
@@ -12,66 +22,64 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import hashlib
+import sys
 from pathlib import Path
-from pyboy import PyBoy
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_ROM = REPO_ROOT / "c_src" / "cave_noire_c.gb"
-DEFAULT_OUT = REPO_ROOT / "scratch" / "c_step2_screens"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_harness as th  # noqa: E402
 
-SCREENS = [
-    ("00_guild_menu.png", "Guild Menu (Bank 4 + Bank 6)"),
-    ("01_quest_select.png", "Quest / Level Select Map (Bank 6)"),
-    ("02_quest_confirm.png", "Quest Confirmation Scroll (Bank 6)"),
-    ("03_name_entry.png", "Name Entry Grid + 8x16 EN Font (Bank 2 + Bank 5)"),
-    ("04_konami_logo.png", "Konami Intro Logo (Bank 6)"),
+DEFAULT_OUT = th.REPO_ROOT / "scratch" / "c_step2_screens"
+
+SCREEN_PLAN = [
+    ("00_title.png",           0, "Konami Intro / Title (Bank 6)",                      [("wait", 150)]),
+    ("01_guild_menu.png",      1, "Guild Menu (Bank 4 + Bank 6)",                       [("start", 6, 25)]),
+    ("02_name_entry.png",      3, "Name Entry Grid + 8x16 EN Font (Bank 2 + Bank 5)",   [("down", 6, 20), ("a", 6, 25), ("a", 6, 25)]),
+    ("03_quest_select.png",    4, "Quest / Level Select Map (Bank 6)",                  [("start", 6, 25), ("up", 6, 20), ("a", 6, 25)]),
+    ("04_quest_confirm.png",   6, "Quest Confirmation Scroll (Bank 6)",                 [("a", 6, 20), ("a", 6, 25)]),
+    ("05_character_sheet.png", 7, "Character Sheet (Bank 6 + EN font)",                 [("a", 6, 25)]),
+    ("06_item_loadout.png",    8, "Item Loadout (Bank 6 + 4 revealed items)",           [("a", 6, 25), ("wait", 220)]),
 ]
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--rom", type=Path, default=DEFAULT_ROM)
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Smoke-test all 7 C-rendered English screens.")
+    parser.add_argument("--rom", type=Path, default=th.C_ROM_PATH)
+    parser.add_argument("--noi", type=Path, default=th.C_NOI_PATH)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
     args = parser.parse_args()
 
-    assert args.rom.exists(), f"C ROM not found: {args.rom} (run `cd c_src && make`)"
+    layout = th.GameModelLayout.load(args.rom, args.noi)
     args.out.mkdir(parents=True, exist_ok=True)
-
+    rec = th.CheckRecorder("c_screen_smoke")
     seen_hashes: set[str] = set()
-    pyboy = PyBoy(str(args.rom), window="null")
-    try:
-        # Advance past PyBoy's boot logo (~110 frames)
-        for _ in range(150):
-            pyboy.tick()
 
-        for idx, (fname, label) in enumerate(SCREENS):
-            img = pyboy.screen.image
-            raw = img.tobytes()
-            digest = hashlib.sha256(raw).hexdigest()[:12]
-            colors = len(set(img.get_flattened_data()))
+    print(
+        f"Loaded _g_model_layout v{layout.version} "
+        f"(base=0x{layout.base_addr:04X}, size={layout.struct_size}B)"
+    )
 
-            assert colors >= 3, f"{fname} rendered only {colors} shade(s) (blank/broken)"
-            assert digest not in seen_hashes, f"{fname} duplicated a previous screen!"
+    with th.RomSession(args.rom, name="C") as sess:
+        for fname, exp_scene, label, steps in SCREEN_PLAN:
+            sess.replay(steps)
+            snap = th.extract_c_menu_state(sess, layout)
+            rec.exact(
+                f"{fname} scene",
+                snap.scene_raw[0],
+                exp_scene,
+                f"{snap.scene_raw[1]}",
+            )
+
+            digest, shades = sess.capture_screen(args.out / fname)
+            is_distinct = digest not in seen_hashes
             seen_hashes.add(digest)
+            rec.smoke(
+                f"{fname} rendered non-blank & distinct",
+                shades >= 3 and is_distinct,
+                f"shades={shades}, hash={digest}, {label}",
+            )
 
-            img3 = img.resize((img.width * 3, img.height * 3), resample=0)
-            out_path = args.out / fname
-            img3.save(out_path)
-            print(f"PASS [{idx}] {fname:22s} shades={colors} hash={digest} — {label}")
-
-            if idx + 1 < len(SCREENS):
-                pyboy.button_press("a")
-                for _ in range(4):
-                    pyboy.tick()
-                pyboy.button_release("a")
-                for _ in range(25):
-                    pyboy.tick()
-    finally:
-        pyboy.stop(save=False)
-
-    print(f"ALL {len(SCREENS)} C-RENDERED ENGLISH SCREENS VERIFIED ({args.out})")
+    return rec.finish()
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
