@@ -2,7 +2,8 @@
 #
 # Targets:
 #   make                 - build c_src/cave_noire_c.gb (256 KB MBC5)
-#   make test-native     - compile & run desktop C unit tests + trace runner (GCC/Clang, no GBDK)
+#   make frontend        - build c_src/build/cave_noire_tui (minimal desktop TUI frontend)
+#   make test-native     - compile & run desktop C unit tests + trace runner + TUI (GCC/Clang, no GBDK)
 #   make test-sanitizers - compile & run desktop C tests + trace runner under ASan + UBSan
 #   make test-coverage   - generate baseline native C line & branch coverage report (gcov)
 #   make clean           - remove build outputs and generated assets
@@ -30,6 +31,7 @@ NATIVE_WORLD    := $(BUILD)/test_player_world$(EXE)
 NATIVE_COMBAT   := $(BUILD)/test_combat_items_sram$(EXE)
 NATIVE_CONTRACT := $(BUILD)/test_portable_contract$(EXE)
 NATIVE_EXAMPLE  := $(BUILD)/headless_consumer$(EXE)
+NATIVE_FRONTEND := $(BUILD)/cave_noire_tui$(EXE)
 NATIVE_FUZZ     := $(BUILD)/test_fuzz_invariants$(EXE)
 NATIVE_TRACE    := $(BUILD)/native_trace_runner$(EXE)
 
@@ -52,9 +54,11 @@ PORTABLE_HDRS := game_model.h dungeon_common.h dungeon_engine.h combat_monsters.
                  items_sram.h player_world.h game_turn.h menu_logic.h \
                  cn_data.h cn_core.h
 
-.PHONY: all assets test-native test-sanitizers test-coverage clean
+.PHONY: all assets frontend test-native test-sanitizers test-coverage clean
 
 all: $(TARGET)
+
+frontend: $(NATIVE_FRONTEND)
 
 assets: $(GEN_HDR)
 
@@ -123,13 +127,16 @@ $(NATIVE_CONTRACT): tests/test_portable_contract.c cn_data.c cn_core.c cn_native
 $(NATIVE_EXAMPLE): examples/headless_consumer.c cn_data.c cn_core.c cn_native_backend.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c $(PORTABLE_HDRS) | $(BUILD)
 	PATH="$(dir $(HOST_CC)):$$PATH" "$(HOST_CC)" $(HOST_CFLAGS) -o $@ examples/headless_consumer.c cn_data.c cn_core.c cn_native_backend.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c
 
+$(NATIVE_FRONTEND): frontend/cn_tui.c cn_data.c cn_core.c cn_native_backend.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c $(PORTABLE_HDRS) | $(BUILD)
+	PATH="$(dir $(HOST_CC)):$$PATH" "$(HOST_CC)" $(HOST_CFLAGS) -o $@ frontend/cn_tui.c cn_data.c cn_core.c cn_native_backend.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c
+
 $(NATIVE_FUZZ): tests/test_fuzz_invariants.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c $(PORTABLE_HDRS) | $(BUILD)
 	PATH="$(dir $(HOST_CC)):$$PATH" "$(HOST_CC)" $(HOST_CFLAGS) -o $@ tests/test_fuzz_invariants.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c
 
 $(NATIVE_TRACE): tests/native_trace_runner.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c $(PORTABLE_HDRS) | $(BUILD)
 	PATH="$(dir $(HOST_CC)):$$PATH" "$(HOST_CC)" $(HOST_CFLAGS) -o $@ tests/native_trace_runner.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c
 
-test-native: $(NATIVE_MENU) $(NATIVE_DUNGEON) $(NATIVE_WORLD) $(NATIVE_COMBAT) $(NATIVE_CONTRACT) $(NATIVE_EXAMPLE) $(NATIVE_FUZZ) $(NATIVE_TRACE)
+test-native: $(NATIVE_MENU) $(NATIVE_DUNGEON) $(NATIVE_WORLD) $(NATIVE_COMBAT) $(NATIVE_CONTRACT) $(NATIVE_EXAMPLE) $(NATIVE_FRONTEND) $(NATIVE_FUZZ) $(NATIVE_TRACE)
 	PATH="$(dir $(HOST_CC)):$$PATH" ./$(NATIVE_MENU) ../src/game.gb
 	PATH="$(dir $(HOST_CC)):$$PATH" ./$(NATIVE_DUNGEON) ../src/game.gb
 	PATH="$(dir $(HOST_CC)):$$PATH" ./$(NATIVE_WORLD) ../src/game.gb

@@ -41,62 +41,76 @@ NATIVE_RUNNER_EXE = (
 
 # Explicit field comparability policy across implementation pairs.
 # Every non-comparable field has an explicit technical justification.
+_ALL_COMMON_PAIRS = [
+    ("ASM", "GB_C"),
+    ("GB_C", "NATIVE_C"),
+    ("ASM", "NATIVE_C"),
+    ("ASM", "ALT_FRONTEND"),
+    ("GB_C", "ALT_FRONTEND"),
+    ("NATIVE_C", "ALT_FRONTEND"),
+]
+_C_ONLY_PAIRS = [
+    ("GB_C", "NATIVE_C"),
+    ("GB_C", "ALT_FRONTEND"),
+    ("NATIVE_C", "ALT_FRONTEND"),
+]
+
 FIELD_COMPARABILITY: dict[str, dict[str, Any]] = {
     "turn_phase": {
-        "pairs": [("ASM", "GB_C"), ("GB_C", "NATIVE_C"), ("ASM", "NATIVE_C")],
+        "pairs": list(_ALL_COMMON_PAIRS),
         "note": "Normalized semantic phase (EXPLORE, TARGET_ADJ, ITEM_MENU, AIM_CURSOR, ADJ_ITEM, GAME_OVER, CLEARED, GUILD).",
     },
     "target": {
-        "pairs": [("ASM", "GB_C"), ("GB_C", "NATIVE_C"), ("ASM", "NATIVE_C")],
+        "pairs": list(_ALL_COMMON_PAIRS),
         "note": "Normalized {kind, slot, row, col} when in TARGET_ADJ/AIM_CURSOR; NONE otherwise.",
     },
     "player": {
-        "pairs": [("ASM", "GB_C"), ("GB_C", "NATIVE_C"), ("ASM", "NATIVE_C")],
+        "pairs": list(_ALL_COMMON_PAIRS),
         "note": "active_room, row, col, facing, hp, max_hp, attack, defense, lucky, eff_attack, eff_defense, run_outcome.",
     },
     "status.poison_turns": {
-        "pairs": [("ASM", "GB_C"), ("GB_C", "NATIVE_C"), ("ASM", "NATIVE_C")],
+        "pairs": list(_ALL_COMMON_PAIRS),
         "note": "Remaining poison turns (ASM $C131 vs C combat.poison_turns).",
     },
     "status.active_buff": {
-        "pairs": [("ASM", "GB_C"), ("GB_C", "NATIVE_C"), ("ASM", "NATIVE_C")],
+        "pairs": list(_ALL_COMMON_PAIRS),
         "note": "Active buff item ID (0=none, 0x08=ATK, 0x09=DEF, 0x0A=Cloak; ASM $C14B vs C combat.active_buff).",
     },
     "status.buff_turns": {
-        "pairs": [("ASM", "GB_C"), ("GB_C", "NATIVE_C"), ("ASM", "NATIVE_C")],
+        "pairs": list(_ALL_COMMON_PAIRS),
         "note": "Remaining buff turns (ASM $C14C vs C combat.buff_turns).",
     },
     "status.room_entry_mercy": {
-        "pairs": [("ASM", "GB_C"), ("GB_C", "NATIVE_C"), ("ASM", "NATIVE_C")],
+        "pairs": list(_ALL_COMMON_PAIRS),
         "note": "Room-entry anti-ambush mercy flag (ASM $C25F vs C combat.room_entry_mercy): set on room cross/warp, cleared on next turn completion.",
     },
     "quest": {
-        "pairs": [("ASM", "GB_C"), ("GB_C", "NATIVE_C"), ("ASM", "NATIVE_C")],
+        "pairs": list(_ALL_COMMON_PAIRS),
         "note": "quest_type, quest_level, quest_target, quest_progress, quest_complete, floor, room_count, is_dark_floor.",
     },
     "inventory": {
-        "pairs": [("GB_C", "NATIVE_C")],
+        "pairs": list(_C_ONLY_PAIRS),
         "optional_asm": True,
-        "note": "8-slot item IDs. Always comparable GB_C<->NATIVE_C; comparable with ASM only when starting inventory was aligned pre-window (scenario.compare_inventory_with_asm=True).",
+        "note": "8-slot item IDs. Always comparable across GB_C/NATIVE_C/ALT_FRONTEND; comparable with ASM only when starting inventory was aligned pre-window (scenario.compare_inventory_with_asm=True).",
     },
     "active_room_tiles": {
-        "pairs": [("ASM", "GB_C"), ("GB_C", "NATIVE_C"), ("ASM", "NATIVE_C")],
+        "pairs": list(_ALL_COMMON_PAIRS),
         "note": "8x10 active room terrain with overlay cells normalized as 'OV:0xXX' (item byte) rather than raw overlay slot indices.",
     },
     "active_room_dark_rows": {
-        "pairs": [("ASM", "GB_C"), ("GB_C", "NATIVE_C"), ("ASM", "NATIVE_C")],
+        "pairs": list(_ALL_COMMON_PAIRS),
         "note": "8x10-bit dark fog masks for the active room.",
     },
     "monsters_core": {
-        "pairs": [("ASM", "GB_C"), ("GB_C", "NATIVE_C"), ("ASM", "NATIVE_C")],
+        "pairs": list(_ALL_COMMON_PAIRS),
         "note": "Active monsters [(slot, class_id, room_id, row, col, hp)] across all 36 slots.",
     },
     "monsters_ai_state": {
-        "pairs": [("GB_C", "NATIVE_C")],
+        "pairs": list(_C_ONLY_PAIRS),
         "note": "NOT comparable with ASM: ASM packs class-specific internal bits into monster +$0F differently from C's ai_state.",
     },
     "rng_state": {
-        "pairs": [("GB_C", "NATIVE_C")],
+        "pairs": list(_C_ONLY_PAIRS),
         "note": "NOT comparable with ASM across multi-frame actions: ASM ticks $C011 LCG on every VBlank idle frame while C advances RNG only on gameplay draws.",
     },
 }

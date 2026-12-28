@@ -159,21 +159,23 @@ host — **unchanged**):
 
 ---
 
-## 4. Minimal Headless Consumer & Step 3.4.7 Handoff
+## 4. Consumers: Headless Example & Minimal Alternate Frontend (Step 3.4.7)
 
-See [`c_src/examples/headless_consumer.c`](../c_src/examples/headless_consumer.c)
-for a complete, self-contained consumer using **only** `#include "cn_core.h"`
-and the 32 KB Bank 2+3 table adapter (`cn_data_init_banks`).
+- **Headless contract example:** [`c_src/examples/headless_consumer.c`](../c_src/examples/headless_consumer.c) — minimal non-interactive API demonstration using `#include "cn_core.h"` and `cn_data_init_banks()`.
+- **Minimal alternate desktop frontend (Step 3.4.7):** [`c_src/frontend/cn_tui.c`](../c_src/frontend/cn_tui.c) — playable pure-C99 terminal frontend (`cd c_src && make frontend` → `c_src/build/cave_noire_tui`) with zero external libraries and zero `GameModel` internal access:
+  - Interactive play: `./c_src/build/cave_noire_tui src/game.gb --banks-only --save cave_noire.ram`
+  - Deterministic trace / parity replay: `--script - --trace-json` (verified 4-way against `ASM`, `GB_C`, and `NATIVE_C` in `tools/verify_c_step3_4_7.py`, plus live bidirectional `ASM ↔ TUI` `.ram` interop and ASan+UBSan).
 
-**Remaining Limitations & 3.4.7 Handoff Notes:**
+**Remaining Limitations & Step 3.5 Notes:**
 - Gameplay data still originates from Cave Noire's 32 KB Bank 2 + Bank 3 binary
   tables (EN and JP share identical gameplay tables; verified in
-  `test_portable_contract.c`). Visual/audio frontends (Step 3.5) separately
-  require Banks 1–6 graphics/charmap and Bank 7 sound / Bank 2 PCM.
+  `test_portable_contract.c` and `verify_c_step3_4_7.py`). Visual/audio frontends
+  (Step 3.5) separately require Banks 1–6 graphics/charmap and Bank 7 sound /
+  Bank 2 PCM.
 - `game_model.h` enums (`SceneId`, `InputBits`, `ItemId`, `QuestKind`,
   `DungeonSubstate`, `PopupKind`, `WorldEvent`) remain part of the public
-  header surface; Step 3.4.7 frontends should read state exclusively via
-  `cn_view_*()` and `CnEvent` rather than mutating `CnNativeInstance.model_storage`.
+  header surface; frontends read state exclusively via `cn_view_*()` and
+  `CnEvent` rather than mutating `CnNativeInstance.model_storage`.
 - Existing documented gaps remain unchanged and visible: `DUNGEON_MAX_OVERLAYS = 64`
   (vs. ASM 128), deferred `START` pause (`$C125=$0F`), deferred Guild Stats
-  Overlay (`Bank1_7812`), and Step 3.5 presentation/audio.
+  Overlay (`Bank1_7812`), and Step 3.5 GBDK presentation/audio.

@@ -83,6 +83,21 @@ TARGETS = [
         ],
     ),
     (
+        "cave_noire_tui",
+        [
+            "frontend/cn_tui.c",
+            "cn_data.c",
+            "cn_core.c",
+            "cn_native_backend.c",
+            "combat_monsters.c",
+            "items_sram.c",
+            "game_turn.c",
+            "player_world.c",
+            "dungeon_engine.c",
+            "menu_logic.c",
+        ],
+    ),
+    (
         "test_fuzz_invariants",
         [
             "tests/test_fuzz_invariants.c",
@@ -177,6 +192,19 @@ def _run_native_host(cc: str) -> int:
                 print(f"FAIL [SAN-RUN  ] {name}: rc={p.returncode}\n{p.stderr}")
                 return 1
             print(f"  PASS [SAN-RUN  ] {name} (ASan+UBSan, 5 snapshots clean)")
+        elif name == "cave_noire_tui":
+            p = subprocess.run(
+                [str(exe), str(ROM_PATH), "--banks-only", "--no-save", "--script", "-", "--trace-json"],
+                input=TRACE_SMOKE_SCRIPT,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                env=env,
+            )
+            if p.returncode != 0 or len(p.stdout.strip().splitlines()) != 5:
+                print(f"FAIL [SAN-RUN  ] {name}: rc={p.returncode}\n{p.stderr}")
+                return 1
+            print(f"  PASS [SAN-RUN  ] {name} (ASan+UBSan, 5 snapshots clean)")
         else:
             p = subprocess.run([str(exe), str(ROM_PATH)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
             if p.returncode != 0:
@@ -214,6 +242,13 @@ def _run_via_wsl() -> int:
         if name == "native_trace_runner":
             lines.append(
                 f'OUT=$(printf "{TRACE_SMOKE_SCRIPT.replace(chr(10), "\\n")}" | "$TMP_SAN/{name}" "{wsl_rom}")'
+            )
+            lines.append('CNT=$(printf "%s\n" "$OUT" | wc -l)')
+            lines.append('test "$CNT" -eq 5')
+            lines.append(f'echo "  PASS [SAN-RUN  ] {name} (ASan+UBSan, $CNT snapshots clean)"')
+        elif name == "cave_noire_tui":
+            lines.append(
+                f'OUT=$(printf "{TRACE_SMOKE_SCRIPT.replace(chr(10), "\\n")}" | "$TMP_SAN/{name}" "{wsl_rom}" --banks-only --no-save --script - --trace-json)'
             )
             lines.append('CNT=$(printf "%s\n" "$OUT" | wc -l)')
             lines.append('test "$CNT" -eq 5')
