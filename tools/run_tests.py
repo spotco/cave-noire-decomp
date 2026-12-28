@@ -194,6 +194,7 @@ def main() -> int:
         ("step3_4_5f_persistence", "ASM<->C SRAM+MENUS"),
         ("step3_4_5g_stress_edges", "3-WAY EDGES+4Q"),
         ("step3_4_7_alt_frontend", "4-WAY TUI+SRAM"),
+        ("step3_5_visual", "TIER1+2 VISUAL"),
     ]
     if args.fast:
         for sname, stier in pyboy_suites:
@@ -294,6 +295,13 @@ def main() -> int:
                 "step3_4_7_alt_frontend",
                 "4-WAY TUI+SRAM",
                 sub([sys.executable, str(TOOLS_DIR / "verify_c_step3_4_7.py")], REPO_ROOT),
+            )
+        )
+        results.append(
+            run_suite(
+                "step3_5_visual",
+                "TIER1+2 VISUAL",
+                sub([sys.executable, str(TOOLS_DIR / "verify_c_step3_5_visual.py")], REPO_ROOT),
             )
         )
 

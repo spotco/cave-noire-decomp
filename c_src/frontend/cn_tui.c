@@ -29,6 +29,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>
+#include <errno.h>
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -189,13 +190,24 @@ static uint8_t *file_save_map_rw(void *ctx) {
         return NULL;
     }
     if (!bk->loaded_once) {
-        FILE *fp = fopen(bk->path, "rb");
-        memset(bk->buf, 0xFF, sizeof(bk->buf));
-        if (fp != NULL) {
+        FILE *fp;
+        errno = 0;
+        fp = fopen(bk->path, "rb");
+        if (fp == NULL) {
+            if (errno != ENOENT) {
+                /* Existing path unreadable (directory, EACCES, I/O error):
+                 * fail cleanly instead of treating it as a blank save.
+                 */
+                return NULL;
+            }
+            memset(bk->buf, 0xFF, sizeof(bk->buf));
+        } else {
             size_t got = fread(bk->buf, 1u, SRAM_SAVE_SIZE, fp);
+            bool io_err = (ferror(fp) != 0);
             fclose(fp);
-            if (got < SRAM_SAVE_SIZE) {
-                memset(bk->buf + got, 0xFF, SRAM_SAVE_SIZE - got);
+            if (io_err || got < SRAM_SAVE_SIZE) {
+                /* Truncated or unreadable existing save: refuse to clobber it. */
+                return NULL;
             }
         }
         bk->loaded_once = true;

@@ -63,7 +63,12 @@ import verify_c_step3_4_5f as s5f  # noqa: E402
 REPRO_CMD = "python tools/verify_c_step3_4_7.py"
 
 TUI_SRC = th.REPO_ROOT / "c_src" / "frontend" / "cn_tui.c"
-TUI_EXE = th.REPO_ROOT / "c_src" / "build" / ("cave_noire_tui.exe" if os.name == "nt" else "cave_noire_tui")
+TUI_EXE = Path(
+    os.environ.get(
+        "CN_TUI_EXE",
+        str(th.REPO_ROOT / "c_src" / "build" / ("cave_noire_tui.exe" if os.name == "nt" else "cave_noire_tui")),
+    )
+)
 JP_ROM_PATH = th.REPO_ROOT / "src" / "game_jp.gb"
 
 
@@ -556,6 +561,36 @@ def scenario_4_bidirectional_sram_interop(rec: th.CheckRecorder) -> None:
             )
             rec.exact("unwritable save path stays playable (exit 0)", proc_bad.returncode, 0, proc_bad.stderr.strip())
             rec.invariant("unwritable save path surfaced SAVE ERROR event", "SAVE ERROR" in proc_bad.stdout, "SAVE ERROR")
+
+            # 4. Save-read failure paths: existing truncated file & directory path must emit SAVE ERROR
+            #    without silently treating them as blank saves or clobbering disk contents!
+            trunc_path = Path(td) / "truncated.ram"
+            trunc_bytes = b"\x01\x02TRUNCATED_SAVE_DATA_DO_NOT_CLOBBER"
+            trunc_path.write_bytes(trunc_bytes)
+            proc_trunc = subprocess.run(
+                [str(TUI_EXE), str(th.ASM_ROM_PATH), "--banks-only", "--save", str(trunc_path), "--script", "-"],
+                input="dump_screen\nstep a\nstep a\nstep a\nstep a\nstep a\ndump_screen\nquit\n",
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                check=False,
+            )
+            rec.exact("truncated save file stays playable (exit 0)", proc_trunc.returncode, 0, proc_trunc.stderr.strip())
+            rec.invariant("truncated save file surfaced SAVE ERROR", "SAVE ERROR" in proc_trunc.stdout, "SAVE ERROR")
+            rec.exact("truncated save file was NOT overwritten/clobbered on disk", trunc_path.read_bytes(), trunc_bytes)
+
+            dir_save_path = Path(td) / "save_is_a_dir"
+            dir_save_path.mkdir()
+            proc_dir = subprocess.run(
+                [str(TUI_EXE), str(th.ASM_ROM_PATH), "--banks-only", "--save", str(dir_save_path), "--script", "-"],
+                input="dump_screen\nstep a\ndump_screen\nquit\n",
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                check=False,
+            )
+            rec.exact("directory passed as --save stays playable (exit 0)", proc_dir.returncode, 0, proc_dir.stderr.strip())
+            rec.invariant("directory passed as --save surfaced SAVE ERROR", "SAVE ERROR" in proc_dir.stdout, "SAVE ERROR")
 
 
 def main() -> int:

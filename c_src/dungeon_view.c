@@ -12,12 +12,42 @@
 
 #include <gb/gb.h>
 #include <stdint.h>
+#include <string.h>
 #include "core.h"
 #include "gfx_loader.h"
+#include "dungeon_common.h"
 #include "menu_logic.h"
 #include "sram_io.h"
 #include "dungeon_view.h"
 #include "gen/assets_en.h"
+
+/* Per-active-room monster class -> starting VRAM tile index ($D300 in ASM;
+ * tiles loaded starting at $B0 = VRAM $8B00 by load_active_room_monster_vram).
+ */
+static uint8_t g_monster_vram_base[28];
+static uint8_t g_dungeon_anim_tick;
+
+/* Exact Bank 1 $4CEE-$4D11 dark-floor glowing-eye OAM table:
+ *   grp = (anim_idx >> 3) & 3 (0=1x1, 1=2x1, 2=1x2, 3=2x2),
+ *   indexed by rev_idx = (part_count - 1 - p) -> { left_tile, left_attr, right_tile, right_attr }.
+ */
+static const uint8_t DARK_EYE_OAM_0[1][4] = {
+    { 0x8Cu, 0x10u, 0x8Cu, 0x30u }
+};
+static const uint8_t DARK_EYE_OAM_1[2][4] = {
+    { 0x4Au, 0x10u, 0x4Au, 0x30u },
+    { 0x48u, 0x10u, 0x48u, 0x30u }
+};
+static const uint8_t DARK_EYE_OAM_2[2][4] = {
+    { 0x8Cu, 0x30u, 0x46u, 0x00u },
+    { 0x46u, 0x00u, 0x8Cu, 0x10u }
+};
+static const uint8_t DARK_EYE_OAM_3[4][4] = {
+    { 0x4Au, 0x30u, 0x46u, 0x00u },
+    { 0x46u, 0x00u, 0x4Au, 0x10u },
+    { 0x48u, 0x30u, 0x46u, 0x00u },
+    { 0x46u, 0x00u, 0x48u, 0x10u }
+};
 
 /* Bank 5 dungeon theme tileset command streams (Bank 0 $1982/$198E/$199A/$19A6). */
 static const uint16_t THEME_CMD_STREAM[4] = {
@@ -583,6 +613,83 @@ static void draw_dungeon_hud(const GameModel *m) {
     }
 }
 
+/* Port of Call_001_4b57_InitMonsterSlots + Call_000_1932_LoadIndexedTileData:
+ * loads Bank 2 uncompressed 2bpp sprite tiles ($4A12 count, $4A2A ptr) into
+ * VRAM starting at tile $B0 ($8B00) for every monster class in `active_room`.
+ * Must be called with LCD OFF.
+ */
+static void load_active_room_monster_vram(const GameModel *m) {
+    uint8_t saved = CURRENT_BANK;
+    uint8_t next_tile = 0xB0u;
+    uint8_t i;
+
+    for (i = 0u; i < 28u; i++) {
+        g_monster_vram_base[i] = 0u;
+    }
+    if (m->dungeon.active_room < 1u || m->dungeon.active_room > m->dungeon.room_count) {
+        return;
+    }
+
+    SWITCH_ROM(ASSET_BANK_2);
+    for (i = 0u; i < DUNGEON_MAX_MONSTERS; i++) {
+        uint8_t cid = m->combat.monsters[i].class_id;
+        uint8_t cnt;
+        uint16_t src_addr;
+        const uint8_t *src;
+        uint8_t *dst;
+
+        if (cid < 2u || cid >= 28u || m->combat.monsters[i].room_id != m->dungeon.active_room) {
+            continue;
+        }
+        if (g_monster_vram_base[cid] != 0u) {
+            continue;
+        }
+        cnt = asset_bank2_data[(0x4A12u - 0x4000u) + cid];
+        if (cnt == 0u || (uint16_t)next_tile + (uint16_t)cnt > 256u) {
+            continue;
+        }
+        src_addr = read_u16_le(asset_bank2_data + (0x4A2Au - 0x4000u) + ((uint16_t)cid << 1));
+        if (src_addr < 0x4000u || src_addr >= 0x8000u) {
+            continue;
+        }
+        g_monster_vram_base[cid] = next_tile;
+        dst = (uint8_t *)(0x8000u + ((uint16_t)next_tile << 4));
+        src = asset_bank2_data + (src_addr - 0x4000u);
+        memcpy(dst, src, (uint16_t)cnt << 4);
+        next_tile = (uint8_t)(next_tile + cnt);
+    }
+    SWITCH_ROM(saved);
+}
+
+static bool active_room_needs_monster_vram(const GameModel *m) {
+    uint8_t i;
+    for (i = 0u; i < DUNGEON_MAX_MONSTERS; i++) {
+        uint8_t cid = m->combat.monsters[i].class_id;
+        if (cid >= 2u && cid < 28u &&
+            m->combat.monsters[i].room_id == m->dungeon.active_room &&
+            g_monster_vram_base[cid] == 0u) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void read_monster_metasprite_rec(uint8_t anim_idx, uint8_t part_count, uint8_t out_rec[20]) {
+    uint8_t saved = CURRENT_BANK;
+    uint16_t rec_addr;
+    const uint8_t *src;
+    uint8_t n = (uint8_t)(part_count * 5u);
+    uint8_t i;
+
+    SWITCH_ROM(ASSET_BANK_2);
+    rec_addr = read_u16_le(asset_bank2_data + (0x5FB2u - 0x4000u) + ((uint16_t)anim_idx << 1));
+    src = asset_bank2_data + (rec_addr - 0x4000u);
+    for (i = 0u; i < n; i++) {
+        out_rec[i] = src[i];
+    }
+    SWITCH_ROM(saved);
+}
+
 static void set_oam(uint8_t idx, uint8_t y, uint8_t x, uint8_t tile, uint8_t attr) {
     set_sprite_tile(idx, tile);
     set_sprite_prop(idx, attr);
@@ -599,8 +706,10 @@ void dungeon_view_update_sprites(const GameModel *m) {
     uint8_t oam_idx = 6u;
     uint8_t i;
 
+    g_dungeon_anim_tick++;
+
     /* Player 8x16 sprite pair (Provenance: Call_000_32b9; blinks when cloaked $0A). */
-    if (m->combat.active_buff == BUFF_CLOAK && (m->ui.frame_ticks & 4u) != 0u) {
+    if (m->combat.active_buff == BUFF_CLOAK && (g_dungeon_anim_tick & 4u) != 0u) {
         move_sprite(0u, 0u, 0u);
         move_sprite(1u, 0u, 0u);
     } else {
@@ -634,34 +743,103 @@ void dungeon_view_update_sprites(const GameModel *m) {
         move_sprite(5u, 0u, 0u);
     }
 
-    /* Targeting / aim cursor blinking corner bracket (tiles $2C/$2E, Bank 0 $3BA0). */
-    if ((m->combat.substate == SUBSTATE_TARGET_ADJ ||
-         m->combat.substate == SUBSTATE_AIM_CURSOR ||
-         m->combat.substate == SUBSTATE_ADJ_ITEM) &&
-        oam_idx + 2u <= 40u) {
-        uint8_t cy = (uint8_t)(m->combat.cursor_row * 16u + 16u);
-        uint8_t cx = (uint8_t)(m->combat.cursor_col * 16u + 8u);
-        uint8_t ctile = ((m->ui.frame_ticks & 8u) != 0u) ? 0x2Eu : 0x2Cu;
-        set_oam(oam_idx++, cy, cx, ctile, 0x00u);
-        set_oam(oam_idx++, cy, (uint8_t)(cx + 8u), ctile, 0x20u);
+    /* Exact Bank 1 $580F-$58D4 4-corner targeting / aim reticule:
+     *   - Expands to 1x1, 1x2, 2x1, or 2x2 for multi-tile monsters and Faigaa ($0E)
+     *   - Top corners at (by - 8), bottom Y-flipped corners at (by + 8 or by + 24)
+     *   - Blinks between tile $2C / OBP0 (0x00) and tile $2E / OBP1 (0x10)
+     */
+    if (m->combat.substate == SUBSTATE_TARGET_ADJ ||
+        m->combat.substate == SUBSTATE_AIM_CURSOR ||
+        m->combat.substate == SUBSTATE_ADJ_ITEM) {
+        uint8_t row = m->combat.cursor_row;
+        uint8_t col = m->combat.cursor_col;
+        uint8_t fp  = 1u;
+        uint8_t by, bx, dx_r, dy_b, ctile, cpal;
+
+        if (m->combat.substate == SUBSTATE_TARGET_ADJ &&
+            m->combat.target_kind == TARGET_MONSTER &&
+            m->combat.target_slot < DUNGEON_MAX_MONSTERS) {
+            const MonsterSlot *tms = &m->combat.monsters[m->combat.target_slot];
+            if (tms->class_id >= 2u && tms->class_id < 28u) {
+                row = tms->row;
+                col = tms->col;
+                fp  = cn_monster_footprint(tms->class_id);
+            }
+        } else if (m->combat.substate == SUBSTATE_AIM_CURSOR &&
+                   m->combat.pending_item_id == ITEM_FAIGAA) {
+            fp = 4u;
+        }
+
+        by    = (uint8_t)(row * 16u + 16u);
+        bx    = (uint8_t)(col * 16u + 8u);
+        dx_r  = (fp == 2u || fp == 4u) ? 24u : 8u;
+        dy_b  = (fp == 3u || fp == 4u) ? 24u : 8u;
+        if ((g_dungeon_anim_tick & 8u) != 0u) {
+            ctile = 0x2Eu;
+            cpal  = 0x10u;
+        } else {
+            ctile = 0x2Cu;
+            cpal  = 0x00u;
+        }
+        set_oam(oam_idx++, (uint8_t)(by - 8u),    bx,                    ctile, (uint8_t)(cpal | 0x00u));
+        set_oam(oam_idx++, (uint8_t)(by - 8u),    (uint8_t)(bx + dx_r),  ctile, (uint8_t)(cpal | 0x20u));
+        set_oam(oam_idx++, (uint8_t)(by + dy_b),  bx,                    ctile, (uint8_t)(cpal | 0x40u));
+        set_oam(oam_idx++, (uint8_t)(by + dy_b),  (uint8_t)(bx + dx_r),  ctile, (uint8_t)(cpal | 0x60u));
     }
 
-    /* Active-room monster sprites (OAM slots up to 40). */
+    /* Active-room monster metasprites (Port of Call_001_4bb5_DrawMonster):
+     *   - Multi-tile footprints (1x1=1 part, 1x2/2x1=2 parts, 2x2=4 parts)
+     *   - Lit cells use Bank 2 $5FB2 layouts + VRAM base ($B0+)
+     *   - Dark cells use exact Bank 1 $4CE6 glowing-eye OAM entries ($8C/$46/$48/$4A)
+     */
     if (d->active_room >= 1u && d->active_room <= d->room_count) {
         const DungeonRoom *rm = &d->rooms[d->active_room - 1u];
-        for (i = 0u; i < DUNGEON_MAX_MONSTERS && oam_idx + 2u <= 40u; i++) {
+        for (i = 0u; i < DUNGEON_MAX_MONSTERS; i++) {
             const MonsterSlot *ms = &m->combat.monsters[i];
-            if (ms->class_id == 0u || ms->room_id != d->active_room) {
+            uint8_t cid = ms->class_id;
+            uint8_t base_tile, anim_idx, part_count, p;
+            uint8_t rec[20];
+
+            if (cid < 2u || cid >= 28u || ms->room_id != d->active_room) {
                 continue;
             }
-            {
-                uint8_t my = (uint8_t)(ms->row * 16u + 16u);
-                uint8_t mx = (uint8_t)(ms->col * 16u + 8u);
-                bool dark = ((rm->dark_rows[ms->row] & (uint16_t)(1u << ms->col)) != 0u);
-                /* Dark-tile monster shows glowing-eyes tile ($46/$48); lit shows distinct marker */
-                uint8_t mtile = dark ? 0x46u : 0x30u;
-                set_oam(oam_idx++, my, mx, mtile, 0x10u);
-                set_oam(oam_idx++, my, (uint8_t)(mx + 8u), (uint8_t)(mtile + 2u), 0x10u);
+            base_tile  = g_monster_vram_base[cid];
+            part_count = (uint8_t)(cn_monster_size_tier(cid) >> 1);
+            if (part_count == 0u || part_count > 4u || (uint8_t)(oam_idx + (uint8_t)(part_count << 1)) > 40u) {
+                continue;
+            }
+            anim_idx = (uint8_t)(ms->anim_state & 0x7Fu);
+            if (m->combat.substate == SUBSTATE_EXPLORE && (g_dungeon_anim_tick & 0x10u) != 0u) {
+                anim_idx = (uint8_t)(anim_idx ^ ms->anim_mask);
+            }
+            read_monster_metasprite_rec(anim_idx, part_count, rec);
+
+            for (p = 0u; p < part_count; p++) {
+                uint8_t cr = (uint8_t)(ms->row + rec[p * 5u + 0u]);
+                uint8_t cc = (uint8_t)(ms->col + rec[p * 5u + 1u]);
+                uint8_t sy = (uint8_t)(cr * 16u + 16u);
+                uint8_t sx = (uint8_t)(cc * 16u + 8u);
+                bool dark  = (cr < DUNGEON_ROOM_ROWS && cc < DUNGEON_ROOM_COLS &&
+                              ((rm->dark_rows[cr] & (uint16_t)(1u << cc)) != 0u));
+                uint8_t lt, la, rt, ra;
+
+                if (dark) {
+                    uint8_t grp = (uint8_t)((anim_idx >> 3) & 3u);
+                    uint8_t rev = (uint8_t)(part_count - 1u - p);
+                    const uint8_t *e;
+                    if (grp == 0u)      e = DARK_EYE_OAM_0[0];
+                    else if (grp == 1u) e = DARK_EYE_OAM_1[rev & 1u];
+                    else if (grp == 2u) e = DARK_EYE_OAM_2[rev & 1u];
+                    else                e = DARK_EYE_OAM_3[rev & 3u];
+                    lt = e[0]; la = e[1]; rt = e[2]; ra = e[3];
+                } else {
+                    lt = (uint8_t)(base_tile + rec[p * 5u + 2u]);
+                    rt = (uint8_t)(base_tile + rec[p * 5u + 3u]);
+                    la = rec[p * 5u + 4u];
+                    ra = la;
+                }
+                set_oam(oam_idx++, sy, sx, lt, la);
+                set_oam(oam_idx++, sy, (uint8_t)(sx + 8u), rt, ra);
             }
         }
     }
@@ -681,6 +859,7 @@ void dungeon_view_enter(const GameModel *m) {
     core_set_palettes(0xE4u, 0xE4u, 0xD0u);
 
     load_dungeon_vram_tiles(m);
+    load_active_room_monster_vram(m);
     draw_active_room_bg(m);
     draw_dungeon_hud(m);
     dungeon_view_update_sprites(m);
@@ -692,8 +871,11 @@ void dungeon_view_sync(GameModel *m) {
     uint8_t dirty = m->dungeon.view_dirty;
     if ((dirty & VIEW_DIRTY_FLOOR) != 0u) {
         dungeon_view_enter(m);
-    } else if ((dirty & (VIEW_DIRTY_ROOM | VIEW_DIRTY_HUD)) != 0u) {
+    } else if ((dirty & (VIEW_DIRTY_ROOM | VIEW_DIRTY_HUD)) != 0u || active_room_needs_monster_vram(m)) {
         core_lcd_off();
+        if ((dirty & VIEW_DIRTY_ROOM) != 0u || active_room_needs_monster_vram(m)) {
+            load_active_room_monster_vram(m);
+        }
         if ((dirty & VIEW_DIRTY_ROOM) != 0u) {
             draw_active_room_bg(m);
         }
