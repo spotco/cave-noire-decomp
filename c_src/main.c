@@ -20,7 +20,7 @@
 #include "sound_gb.h"
 
 /* Global game state (exported symbol `_g_game` for deterministic oracle checks
- * via `_g_model_layout` v7). Bound into `g_cn_game` without duplicating WRAM.
+ * via `_g_model_layout` v9). Bound into `g_cn_game` without duplicating WRAM.
  */
 GameModel g_game;
 
@@ -42,129 +42,6 @@ static uint8_t map_gbdk_joypad(uint8_t gb_bits) {
     return out;
 }
 
-static const uint8_t DUNGEON_THEME_BGM[4] = {
-    SND_BGM_DUNGEON_0,
-    SND_BGM_DUNGEON_1,
-    SND_BGM_DUNGEON_2,
-    SND_BGM_DUNGEON_3
-};
-
-static void dispatch_step_audio(
-    const CnStepResult *res,
-    const CnEventBuffer *ebuf,
-    uint8_t input,
-    uint8_t prev_bgm_muted
-) {
-    uint8_t i;
-
-    if (res->scene_changed != 0u) {
-        if (res->scene == SCENE_GUILD) {
-            gb_sound_play(SND_BGM_GUILD);
-        } else if (res->scene == SCENE_DUNGEON) {
-            if (g_game.ui.bgm_muted == 0u) {
-                gb_sound_play(DUNGEON_THEME_BGM[g_game.dungeon.theme_id & 3u]);
-            } else {
-                gb_sound_play(SND_STOP_ALL);
-            }
-        } else if (res->scene == SCENE_TITLE) {
-            gb_sound_play(SND_BGM_TITLE);
-        } else if (res->prev_scene == SCENE_QUEST_CONFIRM && res->scene == SCENE_CHARACTER_SHEET) {
-            gb_sound_play(SND_SFX_ENTER_DUNG);
-        } else if (res->prev_scene == SCENE_CONFIG_AVATAR && res->scene == SCENE_CONFIG_NAME) {
-            gb_sound_play(SND_SFX_AVATAR_OK);
-        } else if (res->scene == SCENE_CONFIG_MENU || res->prev_scene == SCENE_CONFIG_MENU) {
-            gb_sound_play(SND_SFX_CONFIG_OK);
-        } else {
-            gb_sound_play(SND_SFX_CONFIRM);
-        }
-    } else if (res->scene == SCENE_DUNGEON && g_game.ui.bgm_muted != prev_bgm_muted) {
-        /* Pause Menu Option 2 BGM toggle (exact Bank 1 $65C9 / $C112). */
-        if (g_game.ui.bgm_muted != 0u) {
-            gb_sound_play(SND_STOP_ALL);
-        } else {
-            gb_sound_play(DUNGEON_THEME_BGM[g_game.dungeon.theme_id & 3u]);
-        }
-    } else if (res->scene != SCENE_DUNGEON && input != INPUT_NONE) {
-        if (res->scene == SCENE_LEVEL_SELECT && (input & (INPUT_UP | INPUT_DOWN)) != 0u) {
-            gb_sound_play(SND_SFX_LEVEL_STEP);
-        } else if (res->scene == SCENE_CONFIG_NAME && (input & INPUT_A) != 0u) {
-            gb_sound_play(SND_SFX_NAME_TYPE);
-        } else if ((input & (INPUT_UP | INPUT_DOWN | INPUT_LEFT | INPUT_RIGHT)) != 0u) {
-            gb_sound_play(SND_SFX_CURSOR);
-        } else if ((input & (INPUT_A | INPUT_B)) != 0u) {
-            gb_sound_play(SND_SFX_CONFIRM);
-        }
-    }
-
-    for (i = 0u; i < ebuf->count; i++) {
-        const CnEvent *ev = &ebuf->items[i];
-        switch (ev->type) {
-            case CN_EV_QUEST_CLEARED:
-                /* Exact Bank 1 $6C13 (Call_000_1566): stop BGM, play Bank 2 PCM voice, then Quest Clear BGM. */
-                gb_sound_play(SND_STOP_ALL);
-                gb_sound_play_pcm_bank2();
-                gb_sound_play(SND_BGM_QUEST_CLEAR);
-                break;
-            case CN_EV_PLAYER_DIED:
-                gb_sound_play(SND_STOP_ALL);
-                gb_sound_play(SND_SFX_DEFEAT);
-                gb_sound_play(SND_BGM_GAME_OVER);
-                break;
-            case CN_EV_QUEST_COMPLETED:
-                gb_sound_play(SND_SFX_EXIT_APPEAR);
-                break;
-            case CN_EV_FLOOR_ENTERED:
-                if (res->prev_scene == SCENE_DUNGEON) {
-                    gb_sound_play(SND_SFX_STAIRS);
-                }
-                break;
-            case CN_EV_HOLE_FELL:
-                gb_sound_play(SND_SFX_HOLE);
-                break;
-            case CN_EV_WARPED:
-                gb_sound_play(SND_SFX_WARP);
-                break;
-            case CN_EV_PLAYER_ATTACKED:
-                gb_sound_play(SND_SFX_ATTACK);
-                break;
-            case CN_EV_MONSTER_ATTACKED:
-                gb_sound_play(SND_SFX_PLAYER_HIT);
-                break;
-            case CN_EV_CHEST_OPENED:
-                gb_sound_play(SND_SFX_CHEST_OPEN);
-                break;
-            case CN_EV_GOLD_PICKED_UP:
-                gb_sound_play(SND_SFX_GOLD);
-                break;
-            case CN_EV_ITEM_PICKED_UP:
-                if (ev->a >= ITEM_SWORD_1 || ev->a == ITEM_ORB || ev->a == ITEM_KEY) {
-                    gb_sound_play(SND_SFX_PICKUP_RARE);
-                } else {
-                    gb_sound_play(SND_SFX_PICKUP_ITEM);
-                }
-                break;
-            case CN_EV_ITEM_USED:
-                if (ev->a == ITEM_FIRE || ev->a == ITEM_FAIGAA) {
-                    gb_sound_play(SND_SFX_MAGIC);
-                } else {
-                    gb_sound_play(SND_SFX_HEAL_BUFF);
-                }
-                break;
-            case CN_EV_ITEM_DROPPED:
-                gb_sound_play(SND_SFX_DROP_ITEM);
-                break;
-            case CN_EV_FAIRY_RESCUED:
-                gb_sound_play(SND_SFX_PICKUP_RARE);
-                break;
-            case CN_EV_TARGET_CHANGED:
-                gb_sound_play(SND_SFX_TARGET_LOCK);
-                break;
-            default:
-                break;
-        }
-    }
-}
-
 void main(void) {
     uint8_t last_bg_scene;
     CnStatus init_st;
@@ -183,6 +60,19 @@ void main(void) {
     }
 
     gb_sound_init();
+    /* Exact ASM 64.000 Hz Timer Overflow IRQ (src/bank_000.asm:290-316, 588-619):
+     * 16,384 Hz / 256 = 64.000 Hz (TMA=0x00, TAC=0x07, every 65,536 T-states).
+     * Use add_low_priority_TIM (matching ASM $00B2 leading `ei`) so VBlank OAM
+     * DMA always preempts the sound driver at scanline 144 and never drifts into
+     * active display.
+     */
+    disable_interrupts();
+    add_low_priority_TIM(gb_sound_timer_isr);
+    TMA_REG = 0x00u;
+    TAC_REG = 0x07u;
+    set_interrupts(VBL_IFLAG | TIM_IFLAG);
+    enable_interrupts();
+
     gb_menu_view_enter_scene(&g_game);
     last_bg_scene = g_game.scene;
     if (g_game.scene == SCENE_TITLE) {
@@ -196,21 +86,18 @@ void main(void) {
 
         while (1) {
             uint8_t input;
-            uint8_t prev_bgm_muted;
+            SndStepPrev sprev;
             CnStepResult res;
 
             wait_vbl_done();
-            gb_sound_update();
             core_poll_joypad();
 
-            /* Guild Stats Overlay (Bank1_7812: START+LEFT+B in Guild) */
+            /* Guild Stats Overlay (Bank1_7812: START+LEFT+B in Guild — silent in ASM) */
             if (guild_stats_page != 0u) {
                 if ((g_joy_pressed & J_B) != 0u) {
                     guild_stats_page = 0u;
-                    gb_sound_play(SND_SFX_CONFIRM);
                     gb_menu_view_enter_scene(&g_game);
                 } else if ((g_joy_pressed & (J_LEFT | J_RIGHT | J_A)) != 0u) {
-                    gb_sound_play(SND_SFX_CURSOR);
                     if ((g_joy_pressed & J_A) != 0u && guild_stats_page == 2u) {
                         guild_stats_page = 0u;
                         gb_menu_view_enter_scene(&g_game);
@@ -225,7 +112,6 @@ void main(void) {
                 (g_joy_held & (J_START | J_LEFT | J_B)) == (J_START | J_LEFT | J_B) &&
                 (g_joy_pressed & (J_START | J_LEFT | J_B)) != 0u) {
                 guild_stats_page = 1u;
-                gb_sound_play(SND_SFX_CONFIRM);
                 gb_menu_view_show_guild_stats(0u);
                 continue;
             }
@@ -240,42 +126,88 @@ void main(void) {
                 input = (uint8_t)(INPUT_START | INPUT_A | INPUT_B);
             }
 
-            prev_bgm_muted = g_game.ui.bgm_muted;
+            {
+                uint8_t qidx = (g_game.quest.quest_type >= 1u &&
+                                g_game.quest.quest_type <= MODEL_QUEST_COUNT)
+                    ? (uint8_t)(g_game.quest.quest_type - 1u) : 0u;
+                sprev.prev_bgm_muted        = g_game.ui.bgm_muted;
+                sprev.prev_loadout_revealed = g_game.ui.loadout_revealed;
+                sprev.prev_selected_level   = g_game.quest.selected_level[qidx];
+                sprev.prev_is_dark          = g_game.dungeon.is_dark_floor;
+                sprev.prev_popup_kind       = g_game.combat.popup_kind;
+                sprev.prev_substate         = g_game.combat.substate;
+                sprev.prev_pending_item_id  = g_game.combat.pending_item_id;
+                sprev.prev_tile             = (g_game.scene == SCENE_DUNGEON)
+                    ? g_game.dungeon.rooms[g_game.dungeon.active_room]
+                        .tiles[g_game.dungeon.player_row][g_game.dungeon.player_col]
+                    : 0u;
+            }
             gb_core_event_buffer_clear(&g_event_buf);
             (void)gb_core_step(&g_cn_game, input, &g_event_buf, &res);
-            dispatch_step_audio(&res, &g_event_buf, input, prev_bgm_muted);
+            {
+                uint8_t do_snd = (uint8_t)(
+                    res.scene_changed != 0u ||
+                    g_event_buf.count != 0u ||
+                    input != INPUT_NONE ||
+                    g_game.ui.bgm_muted != sprev.prev_bgm_muted ||
+                    g_game.ui.loadout_revealed != sprev.prev_loadout_revealed
+                );
 
-            if (res.prev_scene == SCENE_DUNGEON) {
-                if (res.scene != SCENE_DUNGEON) {
-                    gb_menu_view_enter_scene(&g_game);
+                /* Render/enter new screen FIRST (with LCD off/on if needed), then
+                 * trigger audio with LCD ON (matching ASM floor/scene entry order
+                 * and avoiding LCD-off frame-boundary jumps at BGM onset).
+                 * Only enter Bank-15 sound dispatch when an event/input occurred so
+                 * idle frames never hold g_snd_lock across the 64 Hz Timer ISR.
+                 */
+                if (res.prev_scene == SCENE_DUNGEON) {
+                    if (res.scene != SCENE_DUNGEON) {
+                        gb_menu_view_enter_scene(&g_game);
+                        last_bg_scene = res.scene;
+                    } else {
+                        dungeon_view_sync(&g_game);
+                    }
+                    if (do_snd != 0u) {
+                        gb_sound_dispatch_step(&g_game, &res, &g_event_buf, input, &sprev);
+                    }
+                    continue;
+                }
+
+                if (res.scene == SCENE_DUNGEON) {
+                    dungeon_view_enter(&g_game);
+                    gb_core_clear_view_dirty(&g_cn_game, VIEW_DIRTY_ALL);
                     last_bg_scene = res.scene;
-                } else {
-                    dungeon_view_sync(&g_game);
+                    if (do_snd != 0u) {
+                        gb_sound_dispatch_step(&g_game, &res, &g_event_buf, input, &sprev);
+                    }
+                    continue;
                 }
-                continue;
-            }
 
-            if (res.scene == SCENE_DUNGEON) {
-                dungeon_view_enter(&g_game);
-                gb_core_clear_view_dirty(&g_cn_game, VIEW_DIRTY_ALL);
-                last_bg_scene = res.scene;
-                continue;
-            }
-
-            if (res.scene_changed != 0u) {
-                /* Avoid redundant VRAM reload between paired sub-scenes on same BG */
-                bool same_bg =
-                    ((last_bg_scene == SCENE_QUEST_SELECT && res.scene == SCENE_LEVEL_SELECT) ||
-                     (last_bg_scene == SCENE_LEVEL_SELECT && res.scene == SCENE_QUEST_SELECT) ||
-                     (last_bg_scene == SCENE_CONFIG_AVATAR && res.scene == SCENE_CONFIG_NAME) ||
-                     (last_bg_scene == SCENE_CONFIG_NAME && res.scene == SCENE_CONFIG_AVATAR));
-                if (!same_bg) {
-                    gb_menu_view_enter_scene(&g_game);
+                if (res.scene_changed != 0u) {
+                    /* Avoid redundant VRAM reload between paired sub-scenes on same BG */
+                    bool same_bg =
+                        ((last_bg_scene == SCENE_QUEST_SELECT && res.scene == SCENE_LEVEL_SELECT) ||
+                         (last_bg_scene == SCENE_LEVEL_SELECT && res.scene == SCENE_QUEST_SELECT) ||
+                         (last_bg_scene == SCENE_CONFIG_AVATAR && res.scene == SCENE_CONFIG_NAME) ||
+                         (last_bg_scene == SCENE_CONFIG_NAME && res.scene == SCENE_CONFIG_AVATAR));
+                    /* Menu confirm SFX fires immediately on button press (matching ASM),
+                     * while Title -> Guild starts Guild BGM after screen load with LCD ON.
+                     */
+                    if (res.scene != SCENE_GUILD && do_snd != 0u) {
+                        gb_sound_dispatch_step(&g_game, &res, &g_event_buf, input, &sprev);
+                        do_snd = 0u;
+                    }
+                    if (!same_bg) {
+                        gb_menu_view_enter_scene(&g_game);
+                    }
+                    last_bg_scene = res.scene;
                 }
-                last_bg_scene = res.scene;
-            }
 
-            gb_menu_view_update_sprites(&g_game);
+                if (do_snd != 0u) {
+                    gb_sound_dispatch_step(&g_game, &res, &g_event_buf, input, &sprev);
+                }
+
+                gb_menu_view_update_sprites(&g_game);
+            }
         }
     }
 }

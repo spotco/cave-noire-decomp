@@ -749,6 +749,7 @@ def scenario_v5_item_menu_popups_and_outcomes(
             # Reset to active dungeon and trigger Game Over via Lava ($19)
             c.write_u8(layout.addr("dungeon.run_outcome"), 0)
             c.write_u8(room0 + pr2 * 10 + pc2, 0x19)  # Lava left of player
+            c.tick(20)  # Let dungeon_view_sync() finish reloading dungeon VRAM after injected outcome reset
             c.tap("left", 6, 15)
             rec.exact("V5b Lava enters RUN_GAME_OVER (1)", c.read_u8(layout.addr("dungeon.run_outcome")), 1)
             fb_over = _capture_fb(c)

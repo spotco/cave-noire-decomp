@@ -67,9 +67,8 @@ void gfx_decompress_rle(uint8_t *dst, const uint8_t *src) {
         }
         if ((ctrl & 0x80u) == 0u) {
             uint8_t val = *src++;
-            while (ctrl--) {
-                *dst++ = val;
-            }
+            memset(dst, val, ctrl);
+            dst += ctrl;
         } else if (ctrl == 0x80u) {
             uint8_t c2 = *src++;
             if (c2 == 0x00u) {
@@ -106,9 +105,9 @@ void gfx_decompress_rle(uint8_t *dst, const uint8_t *src) {
             }
         } else {
             uint8_t cnt = (uint8_t)(ctrl & 0x7Fu);
-            while (cnt--) {
-                *dst++ = *src++;
-            }
+            memcpy(dst, src, cnt);
+            dst += cnt;
+            src += cnt;
         }
     }
 }
@@ -164,10 +163,7 @@ void gfx_decode_tile_data_by_mode(uint8_t mode, uint8_t *dst, const uint8_t *src
             dst += 16;
         }
     } else {
-        uint16_t n = tile_count << 4;
-        while (n--) {
-            *dst++ = *src++;
-        }
+        memcpy(dst, src, tile_count << 4);
     }
 }
 
@@ -180,6 +176,18 @@ void gfx_decode_tile_data_by_mode(uint8_t mode, uint8_t *dst, const uint8_t *src
  */
 void gfx_remap_tile_palette(uint8_t *dst, uint16_t tile_count, uint8_t remap) {
     uint16_t pairs = tile_count << 3; /* 8 byte-pairs per 16-byte tile */
+    uint8_t m_lo[4];
+    uint8_t m_hi[4];
+
+    m_lo[0] = (remap & 0x40u) ? 0x80u : 0x00u;
+    m_hi[0] = (remap & 0x80u) ? 0x80u : 0x00u;
+    m_lo[1] = (remap & 0x10u) ? 0x80u : 0x00u;
+    m_hi[1] = (remap & 0x20u) ? 0x80u : 0x00u;
+    m_lo[2] = (remap & 0x04u) ? 0x80u : 0x00u;
+    m_hi[2] = (remap & 0x08u) ? 0x80u : 0x00u;
+    m_lo[3] = (remap & 0x01u) ? 0x80u : 0x00u;
+    m_hi[3] = (remap & 0x02u) ? 0x80u : 0x00u;
+
     while (pairs--) {
         uint8_t lo = dst[0];
         uint8_t hi = dst[1];
@@ -188,9 +196,8 @@ void gfx_remap_tile_palette(uint8_t *dst, uint16_t tile_count, uint8_t remap) {
         uint8_t bit;
         for (bit = 0; bit < 8u; bit++) {
             uint8_t c = (uint8_t)((lo & 1u) | ((hi & 1u) << 1));
-            uint8_t mapped = (uint8_t)((remap >> ((3u - c) * 2u)) & 3u);
-            new_lo = (uint8_t)((new_lo >> 1) | ((mapped & 1u) << 7));
-            new_hi = (uint8_t)((new_hi >> 1) | ((mapped & 2u) << 6));
+            new_lo = (uint8_t)((new_lo >> 1) | m_lo[c]);
+            new_hi = (uint8_t)((new_hi >> 1) | m_hi[c]);
             lo >>= 1;
             hi >>= 1;
         }
@@ -272,13 +279,8 @@ void gfx_decompress_rle_with_dest_banked(uint8_t bank, uint16_t src_gb_addr) {
 
 void gfx_copy_raw_banked(uint8_t bank, uint16_t dst_vram, uint16_t src_gb_addr, uint16_t len) {
     uint8_t saved_bank = CURRENT_BANK;
-    const uint8_t *src;
-    uint8_t *dst = (uint8_t *)dst_vram;
     SWITCH_ROM(bank);
-    src = bank_base_ptr(bank) + (src_gb_addr - 0x4000u);
-    while (len--) {
-        *dst++ = *src++;
-    }
+    memcpy((uint8_t *)dst_vram, bank_base_ptr(bank) + (src_gb_addr - 0x4000u), len);
     SWITCH_ROM(saved_bank);
 }
 
@@ -331,10 +333,8 @@ void gfx_load_all_item_sprite_tiles(void) {
         const uint8_t *rec = base + (rec_addr - 0x4000u);
         uint8_t tile_count = rec[0];
         uint16_t byte_count = (uint16_t)tile_count << 4;
-        const uint8_t *src = rec + 1;
-        while (byte_count--) {
-            *dst++ = *src++;
-        }
+        memcpy(dst, rec + 1, byte_count);
+        dst += byte_count;
     }
     SWITCH_ROM(saved_bank);
 }
@@ -469,30 +469,83 @@ void snd_copy_bank7_wave_ram(uint16_t gb_addr) {
     SWITCH_ROM(saved);
 }
 
+/* Reentrancy lock mirroring ASM $C00D bits 0..1 (set during main sound calls
+ * or active TIM ISR so 64 Hz Timer Overflow never races with main-thread writes).
+ */
+static volatile uint8_t g_snd_lock = 0u;
+
 void gb_sound_init(void) {
     uint8_t saved = CURRENT_BANK;
+    g_snd_lock = 1u;
     SWITCH_ROM(CODE_BANK_SOUND);
     sound_driver_init();
     SWITCH_ROM(saved);
+    g_snd_lock = 0u;
 }
 
 void gb_sound_play(uint8_t sound_id) {
     uint8_t saved = CURRENT_BANK;
+    g_snd_lock = 1u;
     SWITCH_ROM(CODE_BANK_SOUND);
     sound_driver_play(sound_id);
     SWITCH_ROM(saved);
+    g_snd_lock = 0u;
 }
 
-void gb_sound_update(void) {
+void gb_sound_fade_out(uint8_t rate) {
     uint8_t saved = CURRENT_BANK;
+    g_snd_lock = 1u;
+    SWITCH_ROM(CODE_BANK_SOUND);
+    sound_driver_fade_out(rate);
+    SWITCH_ROM(saved);
+    g_snd_lock = 0u;
+}
+
+/* 64.000 Hz Timer Overflow ISR (TMA=$00, TAC=$07, every 65,536 T-states),
+ * mirroring src/bank_000.asm Jump_000_00b2_TimerInterruptHandler ($00B2).
+ * Installed via add_low_priority_TIM so VBlank preempts cleanly; lock check is
+ * guarded briefly by di/ei to prevent nested-TIM races.
+ */
+void gb_sound_timer_isr(void) {
+    uint8_t saved;
+    disable_interrupts();
+    if (g_snd_lock != 0u) {
+        enable_interrupts();
+        return;
+    }
+    g_snd_lock = 1u;
+    enable_interrupts();
+    saved = CURRENT_BANK;
     SWITCH_ROM(CODE_BANK_SOUND);
     sound_driver_update();
     SWITCH_ROM(saved);
+    g_snd_lock = 0u;
 }
 
-/* Faithful port of Bank 2 PlayPcmVoiceSample ($792B-$798C):
+void gb_sound_dispatch_step(
+    const GameModel     *m,
+    const CnStepResult  *res,
+    const CnEventBuffer *ebuf,
+    uint8_t              input,
+    const SndStepPrev   *prev
+) {
+    uint8_t saved = CURRENT_BANK;
+    uint8_t play_pcm;
+    g_snd_lock = 1u;
+    SWITCH_ROM(CODE_BANK_SOUND);
+    play_pcm = sound_dispatch_step(m, res, ebuf, input, prev);
+    SWITCH_ROM(saved);
+    g_snd_lock = 0u;
+    if (play_pcm != 0u) {
+        gb_sound_play_pcm_bank2();
+        gb_sound_play(SND_BGM_QUEST_CLEAR);
+    }
+}
+
+/* Cycle-exact SM83 port of Bank 2 PlayPcmVoiceSample ($792B-$798C):
  * loads 16-byte DC wave from Bank 2 $798D into Wave RAM ($FF30-$FF3F) and
- * streams 1-bit PCM from Bank 2 $799D until sentinel 0x33 modulating NR32.
+ * streams 1-bit PCM from Bank 2 $799D until sentinel 0x33 modulating NR32 at
+ * exact 148T intra-byte / 92T byte-boundary timing (1,128T/byte = 25.006f).
  */
 void gb_sound_play_pcm_bank2(void) {
     uint8_t saved = CURRENT_BANK;
@@ -500,6 +553,7 @@ void gb_sound_play_pcm_bank2(void) {
     volatile uint8_t *wave = (volatile uint8_t *)0xFF30u;
     uint8_t i;
 
+    g_snd_lock = 1u;
     SWITCH_ROM(ASSET_BANK_2);
     NR52_REG = 0x8Fu;
     NR51_REG = 0xFFu;
@@ -517,24 +571,53 @@ void gb_sound_play_pcm_bank2(void) {
     NR33_REG = 0x00u;
     NR34_REG = 0x80u;
 
-    src = asset_bank2_data + (0x799Du - 0x4000u);
-    disable_interrupts();
-    for (;;) {
-        uint8_t b = *src++;
-        uint8_t bit;
-        if (b == 0x33u) {
-            break;
-        }
-        for (bit = 0u; bit < 8u; bit++) {
-            NR32_REG = (b & 0x80u) ? 0x20u : 0x00u;
-            b <<= 1;
-            {
-                volatile uint8_t d = 2u;
-                while (d--) { }
-            }
-        }
-    }
-    enable_interrupts();
+    /* Verbatim SM83 loop from src/bank_002.asm:$795F-$798B */
+    __asm
+        push bc
+        push de
+        push hl
+        ld   hl, #(_asset_bank2_data + 0x399D)
+        ld   b, #0x08
+        ld   c, #0x1C
+        ld   e, #0x33
+        ld   a, (hl+)
+        ld   d, a
+        di
+    00901$:
+        xor  a
+        rl   d
+        rra
+        rra
+        rra
+        ldh  (c), a
+        dec  b
+        jr   z, 00903$
+        xor  a
+    00902$:
+        inc  a
+        cp   #0x03
+        jr   nz, 00902$
+        nop
+        nop
+        nop
+        nop
+        nop
+        jr   00901$
+    00903$:
+        ld   a, (hl+)
+        ld   d, a
+        cp   e
+        jr   z, 00904$
+        ld   b, #0x08
+        jr   00901$
+    00904$:
+        ei
+        pop  hl
+        pop  de
+        pop  bc
+    __endasm;
+
     NR32_REG = 0x00u;
     SWITCH_ROM(saved);
+    g_snd_lock = 0u;
 }

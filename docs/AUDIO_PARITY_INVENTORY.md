@@ -1,0 +1,148 @@
+# Cave Noire C Port — Audio Parity Inventory & Verification Matrix
+
+This document catalogs every audio subsystem, BGM track, SFX trigger, fade/mute interaction, Bank 2 1-bit PCM voice routine, parity tier, PyBoy/DMG measurement limit, and explicitly excluded cutscene in Cave Noire (`src/game.gb` ASM oracle vs `c_src/cave_noire_c.gb` GBDK-2020 C port).
+
+Verified automatically by mandatory suite `audio_parity` ([verify_audio_parity.py](file:///E:/decomp/cave-noire-decomp/tools/verify_audio_parity.py)) and `step3_5_1_hardening` ([verify_c_step3_5_1.py](file:///E:/decomp/cave-noire-decomp/tools/verify_c_step3_5_1.py)).
+
+---
+
+## 1. Architecture & Timing Summary
+
+| Component | ASM Oracle (`src/game.gb`) | GBDK-2020 C Port (`c_src/`) | Parity Tier |
+|---|---|---|---|
+| **Sequencer Tick Source** | Timer Overflow IRQ (`TMA=$00, TAC=$07`: `16,384 Hz / 256 = 64.000 Hz`, every `65,536 T-states`), `bank_000.asm:$00B2` (leading `ei` lets VBlank preempt) | `gb_sound_timer_isr()` installed via `add_low_priority_TIM()` with `TMA_REG=0x00, TAC_REG=0x07`, `VBL_IFLAG \| TIM_IFLAG` (`gfx_loader.c`, `main.c`), letting VBlank OAM DMA preempt cleanly at scanline 144 | `CYCLE/DURATION-EXACT` |
+| **LCD-Off Audio Continuity** | Timer IRQ continues firing at `64.000 Hz` during LCD-off VRAM loads | Timer IRQ continues firing at `64.000 Hz` during `core_lcd_off()` VRAM loads (verified live in `audio_parity` A2 during `Guild -> Quest Select`) | `CYCLE/DURATION-EXACT` |
+| **Reentrancy & Bank Safety** | `$C00D` lock bits 0..1 + `$C024` bank save/restore | `g_snd_lock` atomic flag + `CURRENT_BANK` / `SWITCH_ROM` save/restore in Bank 0 | `APU-EVENT-TIMELINE` |
+| **Bank 7 Sequencer Engine** | `bank_007.asm` (`$4014–$4CE5`), 7 channels (`ch0..2` SFX, `ch3..6` BGM), verbatim Bank 7 bytecode `$4CE6–$7CEE`, 85-entry note table `0..84` | `c_src/sound_gb.c` (ROM Bank 15), reads verbatim Bank 7 tables via Bank 0 helpers, 85-entry clamp `0..84`, shadow register reset in `end_channel(0/5)` (verified live in A2 via exact `NR10` sweep-set match + CH1 duty/envelope resume), 64-step guard with timer clamp | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` |
+| **5-Step BGM Fade-Out** | `$C03D` rate / `$D0DA` counter / `$D0DB` step (`Call_007_4083` `$4083–$40C7`, `Call_007_480f` attenuation) | `sound_driver_fade_out(rate)` / `g_snd_fade_rate` (`gb_sound_fade_out`) ported in `sound_gb.c` and verified at the **driver level** in `audio_parity` A2 (step-1 CH4 perc stop, mid-fade RMS attenuation, step-5 silence matching ASM). Live C scene transitions currently cut directly to destination BGM without ASM's multi-frame fade-to-black waits (`NOT-COMPARED` / uncalled from `main.c`). | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` (driver-level); `NOT-COMPARED` (live transitions) |
+| **Bank 2 1-Bit PCM Voice** | `bank_002.asm:$792B–$798C` (`PlayPcmVoiceSample`): `148T` intra-byte / `92T` byte-boundary = `1,128T`/byte across 1,556 bytes `$799D..$7FB0` (sentinel `0x33` at `$7FB1`) = `1,756,016 T` = **25.006 frames** | `gb_sound_play_pcm_bank2()` (`gfx_loader.c`): **verbatim 45-byte SM83 inline loop** bit-for-bit identical to `$795F–$798B` (**25.006 frames**), followed by clean `NR32_REG = 0x00u;` after `ei`. Strict 25f duration + waveform gate lives in `audio_parity` A4; legacy `step3_5_1` S2 retains broad CH3 liveness + disposable-ROM PCM-disable regression. | `CYCLE/DURATION-EXACT` + `WAVEFORM-ENVELOPE` |
+
+---
+
+## 2. Explicit Parity Tiers
+
+1. **`CYCLE/DURATION-EXACT`**: Bit-exact SM83 cycle count / hardware timer frequency / exact active-frame duration (`±1` VBlank beat quantization) or exact `0.00` RMS silence.
+2. **`APU-EVENT-TIMELINE`**: Frame-by-frame Game Boy APU register timelines (`NR52`, `NR51`, `NR11/12/14`, `NR21/22/24`, `NR30/32`, `NR42/43`) aligned at onset — asserting exact active channel masks, 64 Hz note/envelope transition timing (`±3%`, rejecting 59.73 Hz `-6.68%` drift), SFX duration parity, and channel masking/restore behavior.
+3. **`WAVEFORM-ENVELOPE`**: Stereo `pb.sound.ndarray` RMS envelope correlation, mean/max RMS bounds, and zero-crossing rate (ZCR) spectral similarity.
+4. **`NOT-COMPARED` / Excluded**: Cutscene-only tracks, unported transitional animations, or intentional hardware-cleanliness improvements explicitly documented in Section 6.
+
+---
+
+## 3. BGM Track Catalog (`ch 3..6`, `prio = 0x40`)
+
+| ID (Start) | ID (Resume `$6600`) | Track Name | Trigger Condition | Parity Tier | Verified In |
+|---|---|---|---|---|---|
+| `0x19` | — | Title BGM | `SCENE_TITLE` | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A1, `step3_5_1` S2 |
+| `0x0F` | — | Guild BGM | `SCENE_GUILD` (entry from Title / Dungeon / Name Finish) | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A1, `step3_5_1` S2 |
+| `0x14` | `0x15` | Dungeon Theme 0 (Monster) | `theme_id == 0`, lit, quest active | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A1 & A2 |
+| `0x1B` | `0x1C` | Dungeon Theme 1 (Gold) | `theme_id == 1`, lit, quest active | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A1 |
+| `0x1A` | `0x1A` | Dungeon Theme 2 (Orb) | `theme_id == 2`, lit, quest active | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A1 |
+| `0x16` | `0x17` | Dungeon Theme 3 (Fairy) | `theme_id == 3`, lit, quest active | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A1 |
+| `0x10` | `0x11` | Dark Floor BGM | `is_dark_floor != 0`, quest active | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A1 |
+| `0x12` | `0x13` | Exit Door Escape BGM | `quest_complete != 0` / `CN_EV_QUEST_COMPLETED` | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A1 |
+| `0x1D` | `0x1D` | Fairy Rescue BGM | `CN_EV_FAIRY_RESCUED` (unmuted) | `APU-EVENT-TIMELINE` | Dispatched in `sound_gb.c` |
+| `0x1E..0x21` | `0x1E..0x21` | Orb Scan Jingles (`None/Orb/Sword/Shield`) | `ITEM_ORB` use (`$C268`: `7->0x1F, 8->0x20, 9->0x21, else 0x1E`); resumes dungeon BGM (`$6600` -> `0x15`) or `0x2C` on popup dismiss | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A3 (scan + popup dismiss BGM restore) |
+| `0x25` | — | Game Over BGM | `CN_EV_PLAYER_DIED` (played directly after `0x00`, avoiding `0x3C` `prio=0x90` block) | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A1 |
+| `0x26` | — | Quest Clear BGM | `CN_EV_QUEST_CLEARED` (after `0x00` + Bank 2 PCM) | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A1 |
+| `0x2C` | — | Stop BGM (`SND_STOP_BGM`) | Pause Opt 2 Mute & Loadout -> Dungeon (stops `ch 3..6` only; SFX `ch 0..2` remain active) | `CYCLE/DURATION-EXACT` (`0.00` RMS) | `audio_parity` A2, `step3_5_1` S2 |
+| `0x00` | — | Stop All (`SND_STOP_ALL`) | Full silence before Quest Clear PCM & Game Over | `APU-EVENT-TIMELINE` | Exercised prior to PCM/Game Over (`audio_parity` A1 & A4; silence gated via `0x2C` in A2 & S2) |
+
+---
+
+## 4. SFX Trigger Catalog (`ch 0..2`)
+
+### 4.1 Menus & Navigation
+| Sound ID | Channels | Prio | Trigger | Verified In |
+|---|---|---|---|---|
+| `0x30` | `ch0` (CH1) | `0x50` | Guild / Avatar / Name Entry / Aim Cursor / Dungeon Wait (`B`, when no monster attacks) | `audio_parity` A3 |
+| `0x31` | `ch0` (CH1) | `0x50` | Name Entry character type (`A`) | `sound_gb.c` |
+| `0x32` | `ch0` (CH1) | `0x50` | Config Menu / Quest Select / Pause Menu / Item Menu (`$C125=2`) cursor | `audio_parity` A3 |
+| `0x33` | `ch0` (CH1) | `0x50` | Level Select up/down (only when `selected_level` changes) | `sound_gb.c` |
+| `0x34` | `ch0` (CH1) | `0x50` | Quest Confirm OK/NO & Item Slot grid (`$C125=3`) cursor | `audio_parity` A3 |
+| `0x35` | `ch0` (CH1) | `0x88` | Confirm: Guild -> Quest/Config, Name Entry Finish -> Guild | `audio_parity` A3 |
+| `0x59` | `ch0` (CH1) | `0x88` | OK: Quest->Level, Level->Confirm, Confirm OK->Char Sheet, Char Sheet->Loadout, Avatar->Name, Config confirm | `audio_parity` A3 |
+| `0x3D` | `ch0` (CH1) | `0x80` | Item Loadout reveal (each `loadout_revealed` increment) | `sound_gb.c` |
+| *(silent)* | — | — | Guild Stats overlay (`START+LEFT+B`, Bank 1 `$7812`) — zero SFX in both ASM & C | `main.c` |
+
+### 4.2 Combat & Monster Interaction
+| Sound ID | Channels | Prio | ASM Call Site | Trigger | Verified In |
+|---|---|---|---|---|---|
+| `0x5B` | `ch0, ch2` (CH1+CH4) | `0x80` | Bank 1 `$5B11` | Player hits monster: `0` dmg (`ev->b == 0`) | `sound_gb.c` |
+| `0x2E` | `ch2` (CH4) | `0x80` | Bank 1 `$5B17` | Player hits monster: `1..4` dmg (`SND_SFX_ATTACK`) | `audio_parity` A2, A3, A5; `step3_5_1` S2 |
+| `0x5D` | `ch2` (CH4) | `0x80` | Bank 1 `$5B1D` | Player hits monster: `5..11` dmg | `sound_gb.c` |
+| `0x71` | `ch0, ch2` (CH1+CH4) | `0x80` | Bank 1 `$5B20` | Player hits monster: `>=12` dmg | `sound_gb.c` |
+| `0x38` | `ch0, ch2` (CH1+CH4) | `0x80` | Bank 1 `$5B66` | Monster killed (`ev->b != 0`) | `audio_parity` A3, A5 |
+| `0x50` | `ch0, ch2` (CH1+CH4) | `0x80` | Bank 1 `$5B2F` | Monster applies poison (`ev->a == 0xFF`) | `sound_gb.c` |
+| `0x69` | `ch0, ch2` (CH1+CH4) | `0x80` | Bank 1 `$5B34` | Monster hits player: `0` dmg | `sound_gb.c` |
+| `0x6A` | `ch2` (CH4) | `0x80` | Bank 1 `$5B3A` | Monster hits player: `1..5` dmg | `audio_parity` A3 |
+| `0x3A` | `ch0, ch2` (CH1+CH4) | `0x80` | Bank 1 `$5B40` | Monster hits player: `6..11` dmg | `audio_parity` A3 |
+| `0x6B` | `ch0, ch2` (CH1+CH4) | `0x80` | Bank 1 `$5B43` | Monster hits player: `>=12` dmg | `sound_gb.c` |
+| `0x2F` | `ch0` (CH1) | `0x80` | Bank 0 `$3486/$3C11` | Adjacent target acquired (`TARGET_MONSTER` / `TARGET_CHEST`) | `sound_gb.c` |
+
+### 4.3 Items, Pickups & Dungeon World
+| Sound ID | Channels | Prio | Trigger | Verified In |
+|---|---|---|---|---|
+| `0x63` | `ch0` (CH1) | `0x88` | Item Use: `ITEM_HEAL`, `ITEM_HEAL_B`, `ITEM_ANTIDOTE`, `ITEM_ATTACK`, `ITEM_DEFENSE` | `audio_parity` A3, A5 |
+| `0x44` | `ch2` (CH4) | `0x70` | Item Use: `ITEM_FIRE` | `audio_parity` A3 |
+| `0x70` | `ch0, ch2` (CH1+CH4) | `0x70` | Item Use: `ITEM_FAIGAA` | `audio_parity` A3 |
+| `0x46` | `ch0` (CH1) | `0x70` | Item Use: `ITEM_STAIRS` | `sound_gb.c` |
+| `0x47` | `ch0, ch2` (CH1+CH4) | `0x70` | Item Use: `ITEM_BOULDER` | `audio_parity` A3 |
+| `0x54` | `ch0` (CH1) | `0x70` | Item Use: `ITEM_CLOAK` | `sound_gb.c` |
+| `0x4F` | `ch0` (CH1) | `0x70` | Item Use: `ITEM_FLIGHT` | `sound_gb.c` |
+| `0x55` | `ch0` (CH1) | `0x80` | Item Use: `ITEM_LAMPLIT` | `sound_gb.c` |
+| `0x5E` | `ch0` (CH1) | `0x70` | Item Use: `ITEM_CHANGE` | `sound_gb.c` |
+| `0x6D` | `ch0, ch1, ch2` | `0x70` | Item Use: `ITEM_KEY` / `CN_EV_FAIRY_RESCUED` | `sound_gb.c` |
+| `0x36` | `ch0, ch1, ch2` | `0x80` | Item Pickup (common) | `sound_gb.c` |
+| `0x37` | `ch0, ch1, ch2` | `0x80` | Item Pickup (rare: equipment `>= $18`, Quest 3 Orb, Quest 4 Key) | `sound_gb.c` |
+| `0x65` | `ch0` (CH1) | `0x8A` | Item Pickup: `ITEM_HP_UP ($12)` | `sound_gb.c` |
+| `0x5A` | `ch0` (CH1) | `0x88` | Item Pickup: `ITEM_LUCK ($06)` | `sound_gb.c` |
+| `0x48` | `ch0` (CH1) | `0x80` | Gold Pickup (`CN_EV_GOLD_PICKED_UP`) | `audio_parity` A3 |
+| `0x4C` | `ch0, ch2` (CH1+CH4) | `0x80` | Chest Opened (`CN_EV_CHEST_OPENED`) | `audio_parity` A3 |
+| `0x39` | `ch0` (CH1) | `0x80` | Item Dropped (`CN_EV_ITEM_DROPPED`) | `audio_parity` A3 |
+| `0x2D` | `ch0, ch1, ch2` | `0x90` | Exit Door Appeared (`CN_EV_QUEST_COMPLETED`) | `audio_parity` A1 |
+| `0x42` | `ch0` (CH1) | `0x80` | Stairs Descended (`CN_EV_FLOOR_ENTERED` without `CN_EV_HOLE_FELL`) | `sound_gb.c` |
+| `0x45` | `ch2` (CH4) | `0x80` | Fell Down Hole (`CN_EV_HOLE_FELL`) | `sound_gb.c` |
+| `0x4A` | `ch0` (CH1) | `0x80` | Warped (`CN_EV_WARPED`) | `sound_gb.c` |
+| `0x43` | `ch0, ch2` (CH1+CH4) | `0x80` | Secret Wall Opened (`CN_EV_SECRET_OPENED`) | `sound_gb.c` |
+| `0x4B` | `ch0` (CH1) | `0x80` | Action Blocked / Wall Bump (`CN_EV_ACTION_BLOCKED`) | `audio_parity` A2, A3 |
+| `0x40` | `ch2` (CH4) | `0x80` | Shallow Water Step (`tile == 0x13`) | `sound_gb.c` |
+| `0x41` | `ch0, ch2` (CH1+CH4) | `0x80` | Crumble Floor (`0x1F -> 0x0F`) | `sound_gb.c` |
+
+---
+
+## 5. Negative Controls & Discrimination Proof
+
+Audio regression checks are explicitly separated into three verification mechanisms:
+
+| Mechanism | Control | Suite | What It Proves |
+|---|---|---|---|
+| **Live disposable-ROM mutation** | `audio_mut_wrong_attack_sfx` (`SND_SFX_ATTACK` `0x2E -> 0x63`) | `audio_parity` A5 NC5 | Compiling & running a mutated C ROM with a wrong Attack SFX fails live A3 comparison against ASM. |
+| **Live disposable-ROM mutation** | `audio_mut_disable_pcm` (early `return` in `gb_sound_play_pcm_bank2`) | `step3_5_1` S2 | Disabling Bank 2 PCM drops CH3 PCM frames & RMS to `0.0` and fails S2. |
+| **Live disposable-ROM mutation** | `audio_mut_disable_sfx` (drop `sound_id >= 0x2D` in `sound_driver_play`) | `step3_5_1` S2 | Disabling SFX drops muted Attack CH4 activity & RMS to `0.0` and fails S2. |
+| **Live captured-trace cross-checks** | `NC1a` (C Attack `0x2E` vs ASM Stat-Up `0x63`), `NC1b` (C Stat-Up `0x63` vs ASM Kill `0x38`) | `audio_parity` A5 NC1a/b | Real non-silent, multi-frame SFX traces from different sound IDs fail `compare_sfx_traces`. |
+| **Synthetic comparator unit controls** | `NC1c` (reversed `regs[::-1]` with identical waveform & register set), `NC2` (`59.73 Hz` `-6.68%` tempo drift), `NC3` (`54f` slow PCM), `NC4` (`0.10` RMS mute leak) | `audio_parity` A5 NC1c/2/3/4 | Proves order-sensitivity of SFX register timelines, 64 Hz tempo discrimination, 25f PCM duration bounds, and silence threshold enforcement. |
+
+---
+
+## 6. PyBoy / DMG Measurement Limits
+
+1. **VBlank vs Timer Beat Quantization (`59.7275 Hz` vs `64.000 Hz`)**: PyBoy flushes `pb.sound.ndarray` once per VBlank (`70,224 T-states`), whereas Cave Noire's Timer Overflow IRQ ticks every `65,536 T-states` (`1.0715` audio ticks per VBlank). Register/envelope transitions captured at VBlank boundaries therefore exhibit natural `±1` VBlank beat quantization between runs with different boot/input phase, while the average tempo rate over a 180-frame window matches `64.000 Hz` within `±3%` (sharply distinguishing `64.000 Hz` from the old `59.7275 Hz` `-6.68%` VBlank bug).
+2. **Digital APU Synthesis vs Analog DMG Speaker**: PyBoy models DMG digital APU channels, envelopes, wave RAM, LFSR noise, panning, and `NR32` volume-DAC modulation faithfully, without analog speaker/RC-filter coloration.
+3. **Bank 2 PCM Windowing**: ASM's `PlayPcmVoiceSample` exits with `NR32=$20` (CH3 DAC still on DC wave `$798D`) for 52 frames until Quest Clear BGM (`0x26`) overwrites CH3. PC-bracketed hooks (`2:$796A..2:$798B` in ASM; verbatim loop entry..exit in C) isolate the exact 25-frame modulated PCM waveform on both ROMs without conflating ASM's 52-frame leftover DC hum.
+
+---
+
+## 7. Documented Exclusions & `NOT-COMPARED` Cutscenes
+
+The following ASM audio elements are explicitly classified **`NOT-COMPARED`** (unported multi-second transitional cutscenes, driver-only features not triggered on live C transitions, or intentional hardware-cleanliness differences):
+
+| Item | Sound ID(s) | Reason / Status |
+|---|---|---|
+| **Live scene-transition fade-out waits** | `$C03D` fade calls | The 5-step `$C03D` fade engine is ported in `sound_gb.c` and verified at the driver level against ASM (`audio_parity` A2: step-1 CH4 perc stop, progressive mid-fade RMS attenuation, step-5 silence). Live C scene transitions currently omit ASM's multi-frame fade-to-black waits and cut directly to destination BGM (`gb_sound_fade_out` is uncalled from `main.c`). |
+| **Pre-death spin cutscene** | `0x3C` (`prio=0x90`, `ch 3..6`) | ASM plays `0x3C` during its 64-frame death animation before loading Game Over (`0x25`, `prio=0x40`). C transitions directly to settled Game Over (`0x25`) after `0x00`; playing `0x3C` immediately before `0x25` would silently drop `0x25` due to `0x90 > 0x40` priority. |
+| **Floor banner cutscene** | `0x4E`, `0x3F`, `0x53` | Unported animated floor-entry banner screen (`"B1F"` slide-in). |
+| **Quest Clear trophy-parade cutscene** | `0x4D`, `0x61`, `0x6C`, `0x62` | Unported multi-second trophy-counting cutscene between Bank 2 PCM voice and settled Quest Clear (`0x26`). |
+| **Master-Clear / Ending sequence** | `0x22`, `0x18` | Unported post-L10 ending credits sequence. |
+| **Low-HP warning chimes** | `0x57`, `0x6E`, `0x6F` | Triggered in ASM `$5BC5` after combat damage when HP drops to `1..3`; constants defined in `sound_gb.h`, not compared in `audio_parity`. |
+| **Monster attack windup swing** | `0x3B` (`$5A21`) | ASM plays `0x3B` at the start of a monster's 24-frame counterattack swing animation before playing `$5B29` damage SFX. C resolves turns without the 24-frame swing animation and plays the exact `$5B29` damage/poison SFX directly (deferred by 36 ticks when simultaneous with a player attack so neither clobbers the other). |
+| **ASM 52-frame post-PCM DC hum** | CH3 `NR32=$20` leftover | ASM leaves `NR32=$20` after `PlayPcmVoiceSample` returns; C intentionally clears `NR32_REG = 0x00u;` after `ei` for clean silence between PCM and Quest Clear BGM (`0x26`). |

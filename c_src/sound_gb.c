@@ -84,6 +84,16 @@ static uint8_t g_nr51_shadow;   /* $D0D0 */
 static uint8_t g_tempo_inc;     /* $D0CC */
 static uint8_t g_tempo_acc;     /* $D0CD */
 static uint8_t g_tempo_skip;    /* $D0CE */
+uint8_t g_snd_fade_rate;        /* $C03D: 5-step BGM fade rate (0 = inactive) */
+static uint8_t g_fade_cnt;      /* $D0DA: ticks elapsed in current fade step */
+static uint8_t g_fade_step;     /* $D0DB: fade attenuation step (0..5) */
+static uint8_t g_delayed_sfx;   /* Deferred SFX ID (for simultaneous combat retal) */
+static uint8_t g_delayed_ticks; /* 64 Hz ticks until g_delayed_sfx fires */
+
+/* Fast pointer table avoids 16-bit software multiply for g_ch[ci] in 64 Hz ISR */
+static SndChan * const CH_PTR[7] = {
+    &g_ch[0], &g_ch[1], &g_ch[2], &g_ch[3], &g_ch[4], &g_ch[5], &g_ch[6]
+};
 
 /* Channel -> APU register base offset from $FF10 (Bank 7 $498C). */
 static const uint8_t CH_REG_OFF[7] = { 0u, 5u, 15u, 0u, 5u, 10u, 15u };
@@ -106,7 +116,7 @@ static void apu_write_reg(uint8_t ci, uint8_t reg_idx, uint8_t val) {
     if (off >= 20u) {
         return;
     }
-    if ((g_ch[ci].flags1 & 0x40u) != 0u || g_shadow_nr[off] != val) {
+    if ((CH_PTR[ci]->flags1 & 0x40u) != 0u || g_shadow_nr[off] != val) {
         g_shadow_nr[off] = val;
         *(volatile uint8_t *)(0xFF10u + off) = val;
     }
@@ -128,18 +138,18 @@ static void apply_pan(uint8_t ci) {
     if (ch_is_masked(ci)) {
         return;
     }
-    g_nr51_shadow = (uint8_t)((g_nr51_shadow & (uint8_t)~mask) | (g_ch[ci].pan & mask));
+    g_nr51_shadow = (uint8_t)((g_nr51_shadow & (uint8_t)~mask) | (CH_PTR[ci]->pan & mask));
     NR51_REG = g_nr51_shadow;
 }
 
 static void apply_duty_or_wave(uint8_t ci) {
     if (CH_REG_OFF[ci] == 10u) {
         /* CH3 Wave channel: copy 16 bytes from Bank 7 word[$4D90 + duty*2] to $FF30 */
-        uint16_t wave_ptr = snd_read_bank7_u16((uint16_t)(0x4D90u + ((uint16_t)g_ch[ci].duty << 1)));
+        uint16_t wave_ptr = snd_read_bank7_u16((uint16_t)(0x4D90u + ((uint16_t)CH_PTR[ci]->duty << 1)));
         NR30_REG = 0x00u;
         snd_copy_bank7_wave_ram(wave_ptr);
     } else {
-        apu_write_reg(ci, 1u, (uint8_t)(g_ch[ci].duty << 4));
+        apu_write_reg(ci, 1u, (uint8_t)(CH_PTR[ci]->duty << 4));
     }
 }
 
@@ -149,7 +159,7 @@ static void write_freq_regs(uint8_t ci, uint16_t f) {
 }
 
 static void apply_freq_with_vib(uint8_t ci) {
-    SndChan *c = &g_ch[ci];
+    SndChan *c = CH_PTR[ci];
     uint16_t delta = ((c->flags2 & 0x80u) != 0u) ? 0u : c->vib_delta;
     uint16_t out_f = ((c->flags1 & 0x08u) != 0u)
         ? (uint16_t)(c->freq - delta)
@@ -158,7 +168,7 @@ static void apply_freq_with_vib(uint8_t ci) {
 }
 
 static void step_vib_table(uint8_t ci) {
-    SndChan *c = &g_ch[ci];
+    SndChan *c = CH_PTR[ci];
     uint8_t guard = 8u;
     if (c->vib_id == 0u) {
         return;
@@ -201,7 +211,7 @@ static void step_vib_table(uint8_t ci) {
 }
 
 static void step_env_table(uint8_t ci) {
-    SndChan *c = &g_ch[ci];
+    SndChan *c = CH_PTR[ci];
     uint8_t guard = 8u;
     if (c->env_id == 0u) {
         return;
@@ -239,23 +249,28 @@ static void step_env_table(uint8_t ci) {
 }
 
 static uint8_t compute_note_vol(uint8_t ci) {
-    SndChan *c = &g_ch[ci];
+    SndChan *c = CH_PTR[ci];
     c->flags1 &= (uint8_t)~0x40u;
     if (ci == 5u) {
         uint8_t v;
+        uint8_t att = (uint8_t)(c->atten + (g_fade_step >> 1));
         g_shadow_nr[10] = 0x80u;
         NR30_REG = 0x80u;
         c->wave_cnt    = c->env_reg;
         c->wave_reload = c->env_reg;
         v = (uint8_t)(((c->vol & 0x0Fu) >> 1) & 0x03u);
-        v = (uint8_t)(v + c->atten);
+        v = (uint8_t)(v + att);
         if (v >= 4u) v = 0u;
         c->vol_out = v;
         return (uint8_t)(v << 5);
     }
     {
+        uint8_t att = c->atten;
         uint8_t v = (uint8_t)(c->vol & 0x0Fu);
-        v = (v >= c->atten) ? (uint8_t)(v - c->atten) : 0u;
+        if (ci != 0u && ci != 1u) {
+            att = (uint8_t)(att + g_fade_step);
+        }
+        v = (v >= att) ? (uint8_t)(v - att) : 0u;
         v = (uint8_t)(v << 4);
         c->vol_out = v;
         return v;
@@ -263,11 +278,14 @@ static uint8_t compute_note_vol(uint8_t ci) {
 }
 
 static void init_channel_slot(uint8_t ci, uint8_t sound_id, uint8_t prio, uint16_t start_ptr) {
-    SndChan *c = &g_ch[ci];
+    SndChan *c = CH_PTR[ci];
     if (prio < c->prio) {
         return;
     }
     if (ci == 3u) {
+        g_snd_fade_rate = 0u;
+        g_fade_cnt   = 0u;
+        g_fade_step  = 0u;
         g_tempo_inc  = 0u;
         g_tempo_acc  = 0u;
         g_tempo_skip = 0u;
@@ -287,13 +305,26 @@ static void init_channel_slot(uint8_t ci, uint8_t sound_id, uint8_t prio, uint16
 void sound_driver_init(void) {
     memset(g_ch, 0, sizeof(g_ch));
     memset(g_shadow_nr, 0, sizeof(g_shadow_nr));
-    g_nr51_shadow = 0xFFu;
-    g_tempo_inc   = 0u;
-    g_tempo_acc   = 0u;
-    g_tempo_skip  = 0u;
+    g_nr51_shadow   = 0xFFu;
+    g_tempo_inc     = 0u;
+    g_tempo_acc     = 0u;
+    g_tempo_skip    = 0u;
+    g_snd_fade_rate = 0u;
+    g_fade_cnt      = 0u;
+    g_fade_step     = 0u;
+    g_delayed_sfx   = 0u;
+    g_delayed_ticks = 0u;
     NR52_REG = 0x80u;
     NR51_REG = 0xFFu;
     NR50_REG = 0x77u;
+}
+
+void sound_driver_fade_out(uint8_t rate) {
+    g_snd_fade_rate = rate;
+    if (rate == 0u) {
+        g_fade_cnt  = 0u;
+        g_fade_step = 0u;
+    }
 }
 
 void sound_driver_play(uint8_t sound_id) {
@@ -305,10 +336,15 @@ void sound_driver_play(uint8_t sound_id) {
     if (sound_id == 0u) {
         memset(g_ch, 0, sizeof(g_ch));
         memset(g_shadow_nr, 0, sizeof(g_shadow_nr));
-        g_nr51_shadow = 0xFFu;
-        g_tempo_inc   = 0u;
-        g_tempo_acc   = 0u;
-        g_tempo_skip  = 0u;
+        g_nr51_shadow   = 0xFFu;
+        g_tempo_inc     = 0u;
+        g_tempo_acc     = 0u;
+        g_tempo_skip    = 0u;
+        g_snd_fade_rate = 0u;
+        g_fade_cnt      = 0u;
+        g_fade_step     = 0u;
+        g_delayed_sfx   = 0u;
+        g_delayed_ticks = 0u;
         NR12_REG = 0x00u;
         NR22_REG = 0x00u;
         NR32_REG = 0x00u;
@@ -396,16 +432,18 @@ void sound_driver_play(uint8_t sound_id) {
 }
 
 static void end_channel(uint8_t ci) {
-    SndChan *c = &g_ch[ci];
+    SndChan *c = CH_PTR[ci];
     c->flags2 &= 0x0Fu;
     c->id   = 0u;
     c->prio = 0u;
     apu_write_reg(ci, 2u, 0x00u);
     if (ci == 5u) {
+        g_shadow_nr[10] = 0x00u;
         NR30_REG = 0x00u;
         return;
     }
     if (ci == 0u) {
+        g_shadow_nr[0] = 0x00u;
         NR10_REG = 0x00u;
         if (g_ch[3].id != 0u) {
             apply_duty_or_wave(3u);
@@ -422,7 +460,7 @@ static void end_channel(uint8_t ci) {
 }
 
 static void handle_e7_ef_cmd(uint8_t ci, uint8_t op, uint16_t *de, uint8_t raw_sfx) {
-    SndChan *c = &g_ch[ci];
+    SndChan *c = CH_PTR[ci];
     uint8_t arg = snd_read_bank7_u8(*de);
 
     switch (op) {
@@ -544,9 +582,9 @@ static void handle_e7_ef_cmd(uint8_t ci, uint8_t op, uint16_t *de, uint8_t raw_s
 }
 
 static void step_channel(uint8_t ci) {
-    SndChan *c = &g_ch[ci];
+    SndChan *c = CH_PTR[ci];
     uint16_t de = c->ptr;
-    uint8_t guard = 24u;
+    uint8_t guard = 64u;
 
     /* Tick active note timer */
     c->timer--;
@@ -596,7 +634,7 @@ static void step_channel(uint8_t ci) {
                         uint8_t v = (uint8_t)((c->vol_out + 1u) & 3u);
                         c->vol_out = v;
                         if (v != 0u) {
-                            v = (uint8_t)(v + c->atten);
+                            v = (uint8_t)(v + c->atten + (g_fade_step >> 1));
                             if (v >= 4u) v = 0u;
                             v = (uint8_t)(v << 5);
                         }
@@ -845,11 +883,11 @@ static void step_channel(uint8_t ci) {
         }
         c->vib_loop_cnt = 0u;
 
-        /* Lookup note frequency from Bank 7 $4CE6 table */
+        /* Lookup note frequency from Bank 7 $4CE6 table (85 entries: 0..84) */
         {
             int16_t note_idx = (int16_t)(c->octave * 12u) + (int16_t)((op >> 4) - 1u) + (int16_t)c->transpose;
             if (note_idx < 0) note_idx = 0;
-            if (note_idx > 83) note_idx = 83;
+            if (note_idx > 84) note_idx = 84;
             c->freq = snd_read_bank7_u16((uint16_t)(0x4CE6u + ((uint16_t)note_idx << 1)));
         }
 
@@ -867,23 +905,431 @@ static void step_channel(uint8_t ci) {
         apu_trigger_ch(ci);
         return;
     }
+
+    /* Safety clamp if a long non-note opcode chain ever exhausts guard */
+    c->ptr = de;
+    if (c->timer == 0u) {
+        c->timer = 1u;
+    }
+}
+
+/* Port of Bank 7 Call_007_4083 ($4083-$40C7): 5-step BGM fade-out */
+static void tick_bgm_fade(void) {
+    if (g_snd_fade_rate == 0u) {
+        return;
+    }
+    g_fade_cnt++;
+    if (g_fade_cnt != g_snd_fade_rate) {
+        return;
+    }
+    g_fade_cnt = 0u;
+    g_fade_step++;
+    if (g_fade_step == 1u) {
+        /* Jump_007_4c73: stop BGM percussion channel */
+        memset(&g_ch[6], 0, sizeof(g_ch[6]));
+        return;
+    }
+    if (g_fade_step == 5u) {
+        g_snd_fade_rate = 0u;
+        g_fade_cnt  = 0u;
+        g_fade_step = 0u;
+        if (g_ch[0].id == 0u) {
+            NR12_REG = 0x00u;
+            g_shadow_nr[2] = 0x00u;
+        }
+        if (g_ch[1].id == 0u) {
+            NR22_REG = 0x00u;
+            g_shadow_nr[7] = 0x00u;
+        }
+        NR32_REG = 0x00u;
+        g_shadow_nr[12] = 0x00u;
+        /* Jump_007_4c5f: clear BGM channels 3..5 */
+        g_nr51_shadow = 0xFFu;
+        memset(&g_ch[3], 0, sizeof(g_ch[3]));
+        memset(&g_ch[4], 0, sizeof(g_ch[4]));
+        memset(&g_ch[5], 0, sizeof(g_ch[5]));
+    }
 }
 
 void sound_driver_update(void) {
     uint8_t ci;
-    /* Tempo accumulator ($40C8): skips BGM channels on carry */
-    {
-        uint16_t sum = (uint16_t)g_tempo_acc + (uint16_t)g_tempo_inc;
-        g_tempo_acc  = (uint8_t)(sum & 0xFFu);
-        g_tempo_skip = (sum > 0xFFu) ? 1u : 0u;
+
+    if (g_delayed_sfx != 0u) {
+        if (g_delayed_ticks <= 1u) {
+            uint8_t s = g_delayed_sfx;
+            g_delayed_sfx   = 0u;
+            g_delayed_ticks = 0u;
+            sound_driver_play(s);
+        } else {
+            g_delayed_ticks--;
+        }
     }
 
-    for (ci = 0u; ci < 7u; ci++) {
-        if (ci == 3u && g_tempo_skip != 0u) {
-            break;
-        }
-        if (g_ch[ci].id != 0u) {
-            step_channel(ci);
+    tick_bgm_fade();
+
+    /* Tempo accumulator ($40C8): skips BGM channels on carry */
+    {
+        uint8_t prev = g_tempo_acc;
+        g_tempo_acc  = (uint8_t)(prev + g_tempo_inc);
+        g_tempo_skip = (g_tempo_acc < prev) ? 1u : 0u;
+    }
+
+    {
+        SndChan *c = g_ch;
+        for (ci = 0u; ci < 7u; ci++, c++) {
+            if (ci == 3u && g_tempo_skip != 0u) {
+                break;
+            }
+            if (c->id != 0u) {
+                step_channel(ci);
+            }
         }
     }
+}
+
+/* -------------------------------------------------------------------------
+ * Bank-15 Gameplay Audio Dispatch (Bank 0/1 Call_000_00d9 parity)
+ * ------------------------------------------------------------------------- */
+
+static const uint8_t DUNGEON_BGM_START[4] = {
+    SND_BGM_DUNGEON_0, SND_BGM_DUNGEON_1, SND_BGM_DUNGEON_2, SND_BGM_DUNGEON_3
+};
+
+static const uint8_t DUNGEON_BGM_RESUME[4] = {
+    SND_BGM_DUNGEON_0_RES, SND_BGM_DUNGEON_1_RES, SND_BGM_DUNGEON_2, SND_BGM_DUNGEON_3_RES
+};
+
+/* Bank 1 $65F4 (start) / $6600 (resume) active dungeon BGM selector */
+static uint8_t select_dungeon_bgm(const GameModel *m, uint8_t resume) {
+    if (m->dungeon.quest_complete != 0u) {
+        return resume ? SND_BGM_EXIT_DOOR_RES : SND_BGM_EXIT_DOOR;
+    }
+    if (m->dungeon.is_dark_floor != 0u) {
+        return resume ? SND_BGM_DARK_FLOOR_RES : SND_BGM_DARK_FLOOR;
+    }
+    return resume
+        ? DUNGEON_BGM_RESUME[m->dungeon.theme_id & 3u]
+        : DUNGEON_BGM_START[m->dungeon.theme_id & 3u];
+}
+
+/* Returns 1 if Bank-0 caller must run Bank-2 PCM + Quest Clear BGM. */
+uint8_t sound_dispatch_step(
+    const GameModel     *m,
+    const CnStepResult  *res,
+    const CnEventBuffer *ebuf,
+    uint8_t              input,
+    const SndStepPrev   *prev
+) {
+    uint8_t i;
+    uint8_t has_hole          = 0u;
+    uint8_t has_player_attack = 0u;
+    uint8_t has_monster_atk   = 0u;
+    uint8_t has_player_died   = 0u;
+    uint8_t has_quest_cleared = 0u;
+
+    /* 1. Scene transitions & menu audio */
+    if (res->scene_changed != 0u) {
+        if (res->scene == SCENE_GUILD) {
+            if (res->prev_scene == SCENE_CONFIG_NAME) {
+                sound_driver_play(SND_SFX_CONFIRM);
+                sound_driver_play(SND_BGM_GUILD);
+            } else if (res->prev_scene == SCENE_TITLE || res->prev_scene == SCENE_DUNGEON) {
+                sound_driver_play(SND_BGM_GUILD);
+            } else if (res->prev_scene == SCENE_CONFIG_MENU) {
+                sound_driver_play(SND_SFX_MENU_OK);
+            } else {
+                sound_driver_play(SND_SFX_CURSOR);
+            }
+        } else if (res->scene == SCENE_DUNGEON) {
+            if (m->ui.bgm_muted == 0u) {
+                sound_driver_play(select_dungeon_bgm(m, 0u));
+            } else {
+                sound_driver_play(SND_STOP_BGM);
+            }
+        } else if (res->scene == SCENE_TITLE) {
+            sound_driver_play(SND_BGM_TITLE);
+        } else if (res->prev_scene == SCENE_GUILD &&
+                   (res->scene == SCENE_QUEST_SELECT || res->scene == SCENE_CONFIG_MENU)) {
+            sound_driver_play(SND_SFX_CONFIRM);
+        } else if ((res->prev_scene == SCENE_QUEST_SELECT && res->scene == SCENE_LEVEL_SELECT) ||
+                   (res->prev_scene == SCENE_LEVEL_SELECT && res->scene == SCENE_QUEST_CONFIRM) ||
+                   (res->prev_scene == SCENE_QUEST_CONFIRM && res->scene == SCENE_CHARACTER_SHEET) ||
+                   (res->prev_scene == SCENE_CHARACTER_SHEET && res->scene == SCENE_ITEM_LOADOUT) ||
+                   (res->prev_scene == SCENE_CONFIG_AVATAR && res->scene == SCENE_CONFIG_NAME) ||
+                   (res->prev_scene == SCENE_CONFIG_MENU && res->scene == SCENE_CONFIG_AVATAR)) {
+            sound_driver_play(SND_SFX_MENU_OK);
+        } else {
+            sound_driver_play(SND_SFX_MENU_OK);
+        }
+    } else if (res->scene == SCENE_ITEM_LOADOUT) {
+        if (m->ui.loadout_revealed != prev->prev_loadout_revealed) {
+            sound_driver_play(SND_SFX_LOADOUT_ITEM);
+        }
+    } else if (res->scene == SCENE_DUNGEON) {
+        if (m->ui.bgm_muted != prev->prev_bgm_muted) {
+            /* Pause Menu Option 2 BGM toggle (Bank 1 $65C9 -> $2C mute / $6600 resume) */
+            if (m->ui.bgm_muted != 0u) {
+                sound_driver_play(SND_STOP_BGM);
+            } else {
+                sound_driver_play(select_dungeon_bgm(m, 1u));
+            }
+        } else if (input != INPUT_NONE) {
+            uint8_t sub = m->combat.substate;
+            if ((sub == SUBSTATE_PAUSE_MENU && prev->prev_substate == SUBSTATE_PAUSE_MENU &&
+                 (input & (INPUT_UP | INPUT_DOWN)) != 0u) ||
+                (sub == SUBSTATE_ITEM_MENU && prev->prev_substate == SUBSTATE_ITEM_MENU &&
+                 (input & (INPUT_LEFT | INPUT_RIGHT)) != 0u)) {
+                sound_driver_play(SND_SFX_CURSOR_ALT);
+            } else if (sub == SUBSTATE_ITEM_SLOT && prev->prev_substate == SUBSTATE_ITEM_SLOT &&
+                       (input & (INPUT_UP | INPUT_DOWN | INPUT_LEFT | INPUT_RIGHT)) != 0u) {
+                sound_driver_play(SND_SFX_CURSOR_CONFIRM);
+            } else if ((sub == SUBSTATE_AIM_CURSOR || sub == SUBSTATE_ADJ_ITEM) &&
+                       prev->prev_substate == sub &&
+                       (input & (INPUT_UP | INPUT_DOWN | INPUT_LEFT | INPUT_RIGHT)) != 0u) {
+                sound_driver_play(SND_SFX_CURSOR);
+            }
+        }
+    } else if (input != INPUT_NONE) {
+        if (res->scene == SCENE_LEVEL_SELECT) {
+            uint8_t qidx = (m->quest.quest_type >= 1u && m->quest.quest_type <= MODEL_QUEST_COUNT)
+                ? (uint8_t)(m->quest.quest_type - 1u) : 0u;
+            if (m->quest.selected_level[qidx] != prev->prev_selected_level) {
+                sound_driver_play(SND_SFX_LEVEL_STEP);
+            }
+        } else if (res->scene == SCENE_CONFIG_NAME) {
+            if ((input & INPUT_A) != 0u) {
+                sound_driver_play(SND_SFX_NAME_TYPE);
+            } else if ((input & (INPUT_UP | INPUT_DOWN | INPUT_LEFT | INPUT_RIGHT | INPUT_B)) != 0u) {
+                sound_driver_play(SND_SFX_CURSOR);
+            }
+        } else if (res->scene == SCENE_CONFIG_MENU) {
+            if ((input & (INPUT_UP | INPUT_DOWN | INPUT_LEFT | INPUT_RIGHT)) != 0u) {
+                sound_driver_play(SND_SFX_CURSOR_ALT);
+            } else if ((input & (INPUT_A | INPUT_B)) != 0u) {
+                sound_driver_play(SND_SFX_MENU_OK);
+            }
+        } else if (res->scene == SCENE_QUEST_SELECT) {
+            if ((input & (INPUT_UP | INPUT_DOWN | INPUT_LEFT | INPUT_RIGHT)) != 0u) {
+                sound_driver_play(SND_SFX_CURSOR_ALT);
+            }
+        } else if (res->scene == SCENE_QUEST_CONFIRM) {
+            if ((input & (INPUT_UP | INPUT_DOWN | INPUT_LEFT | INPUT_RIGHT)) != 0u) {
+                sound_driver_play(SND_SFX_CURSOR_CONFIRM);
+            }
+        } else if (res->scene == SCENE_GUILD || res->scene == SCENE_CONFIG_AVATAR) {
+            if ((input & (INPUT_UP | INPUT_DOWN | INPUT_LEFT | INPUT_RIGHT)) != 0u) {
+                sound_driver_play(SND_SFX_CURSOR);
+            }
+        }
+    }
+
+    /* 2. Pre-scan step events for cross-event interactions */
+    for (i = 0u; i < ebuf->count; i++) {
+        uint8_t t = ebuf->items[i].type;
+        if (t == CN_EV_HOLE_FELL)           has_hole = 1u;
+        else if (t == CN_EV_PLAYER_ATTACKED) has_player_attack = 1u;
+        else if (t == CN_EV_MONSTER_ATTACKED) has_monster_atk = 1u;
+        else if (t == CN_EV_PLAYER_DIED)    has_player_died = 1u;
+        else if (t == CN_EV_QUEST_CLEARED)  has_quest_cleared = 1u;
+    }
+
+    if (has_quest_cleared != 0u) {
+        sound_driver_play(SND_STOP_ALL);
+        return 1u;
+    }
+
+    /* 3. Dispatch semantic dungeon events */
+    for (i = 0u; i < ebuf->count; i++) {
+        const CnEvent *ev = &ebuf->items[i];
+        switch (ev->type) {
+            case CN_EV_PLAYER_DIED:
+                /* Stop all and start authentic Game Over BGM $25 directly */
+                sound_driver_play(SND_STOP_ALL);
+                sound_driver_play(SND_BGM_GAME_OVER);
+                break;
+            case CN_EV_QUEST_COMPLETED:
+                sound_driver_play(SND_SFX_EXIT_APPEAR);
+                if (m->ui.bgm_muted == 0u) {
+                    sound_driver_play(SND_BGM_EXIT_DOOR);
+                }
+                break;
+            case CN_EV_FLOOR_ENTERED:
+                if (res->prev_scene == SCENE_DUNGEON) {
+                    if (has_hole == 0u) {
+                        sound_driver_play(SND_SFX_STAIRS);
+                    }
+                    if (m->ui.bgm_muted == 0u &&
+                        m->dungeon.is_dark_floor != prev->prev_is_dark) {
+                        sound_driver_play(select_dungeon_bgm(m, 0u));
+                    }
+                }
+                break;
+            case CN_EV_HOLE_FELL:
+                sound_driver_play(SND_SFX_HOLE);
+                break;
+            case CN_EV_WARPED:
+                sound_driver_play(SND_SFX_WARP);
+                break;
+            case CN_EV_SECRET_OPENED:
+                sound_driver_play(SND_SFX_SECRET_OPEN);
+                break;
+            case CN_EV_ACTION_BLOCKED:
+                sound_driver_play(SND_SFX_BLOCKED);
+                break;
+            case CN_EV_PLAYER_MOVED: {
+                uint8_t cur_tile = m->dungeon.rooms[m->dungeon.active_room]
+                    .tiles[m->dungeon.player_row][m->dungeon.player_col];
+                if (cur_tile == 0x13u) {
+                    sound_driver_play(SND_SFX_WATER);
+                } else if (cur_tile == TILE_CRUMBLED && prev->prev_tile == TILE_CRUMBLE) {
+                    sound_driver_play(SND_SFX_CRUMBLE);
+                }
+                break;
+            }
+            case CN_EV_WAITED:
+                if (has_monster_atk == 0u && has_player_died == 0u) {
+                    sound_driver_play(SND_SFX_CURSOR);
+                }
+                break;
+            case CN_EV_PLAYER_ATTACKED:
+                if (prev->prev_substate == SUBSTATE_AIM_CURSOR &&
+                    (prev->prev_pending_item_id == ITEM_FIRE || prev->prev_pending_item_id == ITEM_FAIGAA)) {
+                    sound_driver_play(
+                        (prev->prev_pending_item_id == ITEM_FIRE) ? SND_SFX_FIRE : SND_SFX_FAIGAA
+                    );
+                    if (ev->b != 0u) {
+                        g_delayed_sfx   = SND_SFX_MONSTER_KILL;
+                        g_delayed_ticks = 36u;
+                    }
+                } else if (ev->b != 0u) {
+                    sound_driver_play(SND_SFX_MONSTER_KILL);
+                } else if (ev->a == 0u) {
+                    sound_driver_play(SND_SFX_PLAYER_HIT_0);
+                } else if (ev->a < 5u) {
+                    sound_driver_play(SND_SFX_ATTACK);
+                } else if (ev->a < 12u) {
+                    sound_driver_play(SND_SFX_PLAYER_HIT_MD);
+                } else {
+                    sound_driver_play(SND_SFX_PLAYER_HIT_LG);
+                }
+                break;
+            case CN_EV_MONSTER_ATTACKED:
+                if (has_player_died == 0u && res->turn_advanced != 0u) {
+                    uint8_t msfx;
+                    if (ev->a == 0xFFu) {
+                        msfx = SND_SFX_PLAYER_POISON;
+                    } else if (ev->a == 0u) {
+                        msfx = SND_SFX_MON_HIT_0;
+                    } else if (ev->a < 6u) {
+                        msfx = SND_SFX_MON_HIT_SM;
+                    } else if (ev->a < 12u) {
+                        msfx = SND_SFX_MON_HIT_MD;
+                    } else {
+                        msfx = SND_SFX_MON_HIT_LG;
+                    }
+                    if (has_player_attack != 0u) {
+                        g_delayed_sfx   = msfx;
+                        g_delayed_ticks = 36u;
+                    } else {
+                        sound_driver_play(msfx);
+                    }
+                }
+                break;
+            case CN_EV_CHEST_OPENED:
+                sound_driver_play(SND_SFX_CHEST_OPEN);
+                break;
+            case CN_EV_GOLD_PICKED_UP:
+                sound_driver_play(SND_SFX_GOLD);
+                break;
+            case CN_EV_ITEM_PICKED_UP:
+                if (ev->a == ITEM_HP_UP) {
+                    sound_driver_play(SND_SFX_HP_UP);
+                } else if (ev->a == ITEM_LUCK) {
+                    sound_driver_play(SND_SFX_LUCK_UP);
+                } else if (ev->a >= ITEM_SWORD_1 ||
+                           (m->quest.quest_type == QUEST_ORB && ev->a == ITEM_ORB) ||
+                           (m->quest.quest_type == QUEST_FAIRY && ev->a == ITEM_KEY)) {
+                    sound_driver_play(SND_SFX_PICKUP_RARE);
+                } else {
+                    sound_driver_play(SND_SFX_PICKUP_ITEM);
+                }
+                break;
+            case CN_EV_ITEM_USED:
+                switch (ev->a) {
+                    case ITEM_HEAL:
+                    case ITEM_HEAL_B:
+                    case ITEM_ANTIDOTE:
+                    case ITEM_ATTACK:
+                    case ITEM_DEFENSE:
+                        sound_driver_play(SND_SFX_STAT_UP);
+                        break;
+                    case ITEM_FIRE:
+                        sound_driver_play(SND_SFX_FIRE);
+                        break;
+                    case ITEM_FAIGAA:
+                        sound_driver_play(SND_SFX_FAIGAA);
+                        break;
+                    case ITEM_STAIRS:
+                        sound_driver_play(SND_SFX_STAIRS_ITEM);
+                        break;
+                    case ITEM_BOULDER:
+                        sound_driver_play(SND_SFX_BOULDER);
+                        break;
+                    case ITEM_CLOAK:
+                        sound_driver_play(SND_SFX_CLOAK);
+                        break;
+                    case ITEM_FLIGHT:
+                        sound_driver_play(SND_SFX_FLIGHT);
+                        break;
+                    case ITEM_LAMPLIT:
+                        sound_driver_play(SND_SFX_LAMPLIT);
+                        break;
+                    case ITEM_CHANGE:
+                        sound_driver_play(SND_SFX_CHANGE);
+                        break;
+                    case ITEM_KEY:
+                        sound_driver_play(SND_SFX_FAIRY_UNLOCK);
+                        break;
+                    case ITEM_ORB: {
+                        uint8_t orb_res = m->combat.last_orb_scan_result;
+                        if (orb_res == 7u)      sound_driver_play(SND_BGM_ORB_SCAN_ORB);
+                        else if (orb_res == 8u) sound_driver_play(SND_BGM_ORB_SCAN_SWORD);
+                        else if (orb_res == 9u) sound_driver_play(SND_BGM_ORB_SCAN_SHIELD);
+                        else                    sound_driver_play(SND_BGM_ORB_SCAN_NONE);
+                        break;
+                    }
+                    default:
+                        break;
+                }
+                break;
+            case CN_EV_ITEM_DROPPED:
+                sound_driver_play(SND_SFX_DROP_ITEM);
+                break;
+            case CN_EV_FAIRY_RESCUED:
+                sound_driver_play(SND_SFX_FAIRY_UNLOCK);
+                if (m->ui.bgm_muted == 0u) {
+                    sound_driver_play(SND_BGM_FAIRY_RESCUE);
+                }
+                break;
+            case CN_EV_TARGET_CHANGED:
+                if (ev->a != TARGET_NONE) {
+                    sound_driver_play(SND_SFX_TARGET_LOCK);
+                }
+                break;
+            case CN_EV_SUBSTATE_CHANGED:
+                /* Restore dungeon BGM (or silence if muted) after dismissing Orb Scan popup */
+                if (ev->a == SUBSTATE_POPUP && prev->prev_popup_kind == POPUP_ORB_SCAN &&
+                    ev->b == SUBSTATE_EXPLORE) {
+                    if (m->ui.bgm_muted != 0u) {
+                        sound_driver_play(SND_STOP_BGM);
+                    } else {
+                        sound_driver_play(select_dungeon_bgm(m, 1u));
+                    }
+                }
+                break;
+            default:
+                break;
+        }
+    }
+    return 0u;
 }

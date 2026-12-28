@@ -560,31 +560,31 @@ def scenario_s2_audio_equivalence_and_negative_controls(
             f"ASM={a_atk} | GB_C={c_atk}",
         )
         rec.invariant(
-            "S2 Isolated Muted Attack SFX ($3B): ASM triggers CH4 noise with real waveform (RMS > 4.0)",
+            "S2 Isolated Muted Attack SFX ($2E): ASM triggers CH4 noise with real waveform (RMS > 4.0)",
             (a_atk["attack_ch_union"] & 0x08) != 0 and a_atk["attack_nr42_distinct"] >= 2 and a_atk["attack_max_rms"] > 4.0,
             str(a_atk),
         )
         rec.invariant(
-            "S2 Isolated Muted Attack SFX ($3B): GB_C triggers CH4 noise with real waveform (RMS > 4.0)",
-            (c_atk["attack_ch_union"] & 0x08) != 0 and c_atk["attack_max_rms"] > 4.0,
+            "S2 Isolated Muted Attack SFX ($2E): GB_C triggers CH4 noise with real waveform (RMS > 4.0)",
+            (c_atk["attack_ch_union"] & 0x08) != 0 and c_atk["attack_nr42_distinct"] >= 2 and c_atk["attack_max_rms"] > 4.0,
             str(c_atk),
         )
 
         # 2d. Bank 2 PCM Voice Playback on Quest Clear (`PlayPcmVoiceSample` $792B)
+        # ASM runs 25f modulated PCM + 52f leftover DC hum (NR32 left at $20);
+        # C runs exact 25f verbatim SM83 loop and cleanly clears NR32=$00 after `ei`.
         a_pcm = _measure_quest_clear_pcm(th.ASM_ROM_PATH, None, is_asm=True)
         c_pcm = _measure_quest_clear_pcm(th.C_ROM_PATH, layout, is_asm=False)
         rec.invariant(
-            "S2 Quest Clear Bank 2 PCM (ASM): >=40 CH3-only modulated frames with real RMS > 5.0",
-            a_pcm["ch3_pcm_frames"] >= 40 and len(a_pcm["nr32_values"]) >= 2 and a_pcm["mean_pcm_rms"] > 5.0,
+            "S2 Quest Clear Bank 2 PCM (ASM): >=24 CH3-only modulated frames with real RMS > 5.0",
+            a_pcm["ch3_pcm_frames"] >= 24 and len(a_pcm["nr32_values"]) >= 2 and a_pcm["mean_pcm_rms"] > 5.0,
             str(a_pcm),
         )
         rec.invariant(
-            "S2 Quest Clear Bank 2 PCM (GB_C): >=40 CH3-only modulated frames with real RMS > 5.0",
-            c_pcm["ch3_pcm_frames"] >= 40 and len(c_pcm["nr32_values"]) >= 2 and c_pcm["mean_pcm_rms"] > 5.0,
+            "S2 Quest Clear Bank 2 PCM (GB_C): exact 25f (±1f) CH3-only modulated frames with real RMS > 5.0",
+            24 <= c_pcm["ch3_pcm_frames"] <= 26 and len(c_pcm["nr32_values"]) >= 2 and c_pcm["mean_pcm_rms"] > 5.0,
             str(c_pcm),
         )
-        # Documented RMS/rate comparison: C bit-bang loop runs ~1.4x faster (55f vs ASM 77f),
-        # producing mean RMS ~9.2 vs ASM ~13.0 (both strong modulated CH3-only 1-bit PCM).
         rec.invariant(
             "S2 Quest Clear PCM both achieve strong modulated CH3-only RMS (>8.0) and NR32 toggle",
             a_pcm["mean_pcm_rms"] > 8.0 and c_pcm["mean_pcm_rms"] > 8.0
@@ -618,13 +618,13 @@ def scenario_s2_audio_equivalence_and_negative_controls(
                 0.0,
             )
 
-            # Negative Control 2: Disable SFX (`sound_id >= 0x20u`) in `sound_driver_play()`
+            # Negative Control 2: Disable SFX (`sound_id >= 0x2Du`, keeping BGM & 0x2C SND_STOP_BGM) in `sound_driver_play()`
             sfx_mut_rom = _build_mutated_gb_rom(
                 tmp / "mut_sfx",
                 "sound_gb.c",
                 ["-Wf-bo15"],
                 "    if (sound_id == 0u) {",
-                "    if (sound_id >= 0x20u) { return; }\n    if (sound_id == 0u) {",
+                "    if (sound_id >= 0x2Du) { return; }\n    if (sound_id == 0u) {",
             )
             mut_sfx_res = _measure_muted_attack_sfx(sfx_mut_rom, layout, is_asm=False)
             rec.exact(

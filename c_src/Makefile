@@ -137,7 +137,7 @@ $(BUILD)/menu_view.o: menu_view.c $(GEN_HDR) core.h gfx_loader.h menu_view.h $(P
 $(BUILD)/dungeon_overlay.o: dungeon_overlay.c $(GEN_HDR) core.h gfx_loader.h dungeon_overlay.h $(PORTABLE_HDRS) | $(BUILD)
 	$(LCC) -Wf-bo14 -c -o $@ $<
 
-$(BUILD)/sound_gb.o: sound_gb.c sound_gb.h | $(BUILD)
+$(BUILD)/sound_gb.o: sound_gb.c sound_gb.h $(PORTABLE_HDRS) | $(BUILD)
 	$(LCC) -Wf-bo15 -c -o $@ $<
 
 $(BUILD)/%.o: %.c $(GEN_HDR) core.h gfx_loader.h menu_view.h dungeon_view.h dungeon_overlay.h sound_gb.h sram_io.h wram.h $(PORTABLE_HDRS) | $(BUILD)
@@ -183,7 +183,7 @@ $(BUILD_DET)/menu_view.o: menu_view.c $(GEN_HDR) core.h gfx_loader.h menu_view.h
 $(BUILD_DET)/dungeon_overlay.o: dungeon_overlay.c $(GEN_HDR) core.h gfx_loader.h dungeon_overlay.h $(PORTABLE_HDRS) | $(BUILD_DET)
 	$(LCC) $(DET_CFLAGS) -Wf-bo14 -c -o $@ $<
 
-$(BUILD_DET)/sound_gb.o: sound_gb.c sound_gb.h | $(BUILD_DET)
+$(BUILD_DET)/sound_gb.o: sound_gb.c sound_gb.h $(PORTABLE_HDRS) | $(BUILD_DET)
 	$(LCC) $(DET_CFLAGS) -Wf-bo15 -c -o $@ $<
 
 $(BUILD_DET)/%.o: %.c $(GEN_HDR) core.h gfx_loader.h menu_view.h dungeon_view.h dungeon_overlay.h sound_gb.h sram_io.h wram.h $(PORTABLE_HDRS) | $(BUILD_DET)
