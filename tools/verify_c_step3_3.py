@@ -515,6 +515,11 @@ def scenario_4_warp_roundtrip(
                 f"warp=({s0.warp_a_room}, {s0.warp_b_room})",
             )
 
+            # Pre-window fixture: clear monsters so this terrain-only warp test walks to $20
+            # without triggering auto-target lock-on or destination-tile monster occupancy blocking.
+            for slot in range(36):
+                c.write_u8(layout.monster_field_addr(slot, "class_id"), 0)
+
             path_to_warp = bfs_path(s0, lambda rid, r, c: s0.rooms[rid - 1].tiles[r][c] == 0x20)
             rec.require_fixture(path_to_warp is not None, "warp_tile_reachable", f"no path to warp tile ($20) on seed 0x{warp_seed:04X}")
             rec.invariant("found walkable path to warp tile ($20)", True)
@@ -586,12 +591,15 @@ def scenario_5_hazards_and_exit_door(
             idx = s0.active_room - 1
             tbase = layout.room_field_addr(idx, "tiles")
             c.write_u8(tbase + s0.player_row * 10 + s0.player_col, 0x11)  # TILE_EXIT_DOOR
-            tap_c(c, layout, "a")
+            # Pressing A on locked Exit Door opens Item Menu (substate 2) without clearing, matching ASM $36D3->$36B9
+            tap_c(c, layout, "a", acceptable_substates=(0, 2))
             s_locked = th.extract_c_dungeon_state(c, layout)
             rec.exact("exit door locked when quest_complete==0", s_locked.run_outcome, RUN_ACTIVE)
+            rec.exact("A on locked exit door opens Item Menu (substate 2)", c.read_u8(layout.addr("combat.substate")), 2)
+            tap_c(c, layout, "b", acceptable_substates=(0,))
 
             c.write_u8(layout.addr("dungeon.quest_complete"), 1)
-            tap_c(c, layout, "a")
+            tap_c(c, layout, "a", acceptable_substates=(0,))
             s_cleared = th.extract_c_dungeon_state(c, layout)
             rec.exact("exit door clears run when quest_complete==1", s_cleared.run_outcome, RUN_CLEARED)
             rec.exact("exit door reports WORLD_EVENT_QUEST_CLEARED", s_cleared.last_world_event, EV_QUEST_CLEARED)
@@ -612,7 +620,7 @@ def scenario_6_deterministic_repro(
             rec.set_repro_context(sessions=(c,), seed=lcg_seed, repro_cmd=repro_cmd)
             s32.enter_c_dungeon(c, layout, quest_type=2, floor=1, seed=lcg_seed, quest_level=1)
             for btn in seq:
-                tap_c(c, layout, btn)
+                tap_c(c, layout, btn, acceptable_substates=(0, 1, 2))
             snap = th.extract_c_dungeon_state(c, layout)
             shash, _ = c.capture_screen()
             rec.clear_repro_context()

@@ -67,8 +67,8 @@ CURATED_MUTATIONS: tuple[MutationSpec, ...] = (
     MutationSpec(
         name="poison_no_hp_loss",
         rel_path="items_sram.c",
-        target="if (m->stats.hp > 1u) {\n            m->stats.hp--;",
-        replacement="if (m->stats.hp > 99u) {\n            m->stats.hp--;",
+        target="if (m->stats.hp > 1u) {\n                m->stats.hp--;",
+        replacement="if (m->stats.hp > 99u) {\n                m->stats.hp--;",
         description="Prevents poison status tick from reducing player HP.",
     ),
     MutationSpec(

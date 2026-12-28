@@ -23,9 +23,9 @@
 #include <stdint.h>
 #include "game_model.h"
 
-#define MODEL_LAYOUT_VERSION  3u
+#define MODEL_LAYOUT_VERSION  4u
 #define MODEL_LAYOUT_TRAILER  0xA5u
-#define MODEL_LAYOUT_FIELDS   98u
+#define MODEL_LAYOUT_FIELDS   100u
 #define MODEL_WRAM_BUDGET_MAX 4096u /* Conservative SM83 WRAM ceiling (out of 8 KB) */
 
 #define U16_LO(v) ((uint8_t)((uint16_t)(v) & 0xFFu))
@@ -114,7 +114,7 @@ const uint8_t g_model_layout[] = {
     U16_LE(offsetof(GameModel, dungeon.rooms[0].dark_rows)),      /* 65 */
     U16_LE(offsetof(GameModel, dungeon.rooms[1].active)),         /* 66: room stride anchor */
 
-    /* Combat, Monsters, Items & SRAM fields (31: 67..97) */
+    /* Combat, Monsters, Items & SRAM fields (33: 67..99) */
     U16_LE(offsetof(GameModel, combat.sword_bonus)),              /* 67 */
     U16_LE(offsetof(GameModel, combat.shield_bonus)),             /* 68 */
     U16_LE(offsetof(GameModel, combat.temp_atk_bonus)),           /* 69 */
@@ -123,7 +123,9 @@ const uint8_t g_model_layout[] = {
     U16_LE(offsetof(GameModel, combat.buff_turns)),               /* 72 */
     U16_LE(offsetof(GameModel, combat.poison_turns)),             /* 73 */
     U16_LE(offsetof(GameModel, combat.substate)),                 /* 74 */
-    U16_LE(offsetof(GameModel, combat.target_kind)),              /* 75 */
+    U16_LE(offsetof(GameModel, combat.auto_target_pending)),      /* 75 */
+    U16_LE(offsetof(GameModel, combat.room_entry_mercy)),         /* 76 */
+    U16_LE(offsetof(GameModel, combat.target_kind)),              /* 77 */
     U16_LE(offsetof(GameModel, combat.target_slot)),              /* 76 */
     U16_LE(offsetof(GameModel, combat.cursor_row)),               /* 77 */
     U16_LE(offsetof(GameModel, combat.cursor_col)),               /* 78 */

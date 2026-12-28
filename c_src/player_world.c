@@ -380,6 +380,17 @@ static WorldEvent apply_landing_terrain(
     return d->last_world_event;
 }
 
+/* True if any active monster occupies (room_id, row, col). */
+static bool cell_has_monster(const GameModel *m, uint8_t room_id, uint8_t row, uint8_t col) {
+    uint8_t i;
+    for (i = 0u; i < DUNGEON_MAX_MONSTERS; i++) {
+        if (cn_monster_occupies(&m->combat.monsters[i], room_id, row, col)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 WorldEvent world_try_move(
     GameModel *m,
     uint8_t facing,
@@ -438,7 +449,8 @@ WorldEvent world_try_move(
                 &j_room, &j_row, &j_col)) {
             DungeonRoom *land_rm = &d->rooms[j_room - 1u];
             uint8_t land_raw = land_rm->tiles[j_row][j_col];
-            if (!tile_blocks_movement(land_raw, d)) {
+            if (!tile_blocks_movement(land_raw, d) &&
+                !cell_has_monster(m, j_room, j_row, j_col)) {
                 room_changed = (j_room != d->active_room);
                 d->active_room = j_room;
                 d->player_row  = j_row;
@@ -456,8 +468,8 @@ WorldEvent world_try_move(
         return WORLD_EVENT_BLOCKED;
     }
 
-    /* Solid walls, pillar bodies ($1E), and unopened chests ($89) block movement. */
-    if (tile_blocks_movement(raw, d)) {
+    /* Solid walls, pillar bodies ($1E), unopened chests ($89), and monsters block movement. */
+    if (tile_blocks_movement(raw, d) || cell_has_monster(m, t_room, t_row, t_col)) {
         d->last_world_event = WORLD_EVENT_BLOCKED;
         world_update_warnings(d);
         return WORLD_EVENT_BLOCKED;
@@ -535,6 +547,10 @@ WorldEvent world_try_interact_a(GameModel *m, const DungeonRomSource *rom) {
             DungeonRoom *dest_rm = &d->rooms[dest_room - 1u];
             uint8_t wr = 0u, wc = 0u;
             if (find_warp_tile_in_room(dest_rm, &wr, &wc)) {
+                if (cell_has_monster(m, dest_room, wr, wc)) {
+                    d->last_world_event = WORLD_EVENT_BLOCKED;
+                    return WORLD_EVENT_BLOCKED;
+                }
                 d->active_room = dest_room;
                 d->player_row  = wr;
                 d->player_col  = wc;

@@ -183,7 +183,7 @@ def main() -> int:
     pyboy_suites = [
         ("repro_infra_check", "REPRO+EXACT"),
         ("harness_integrity", "HARNESS"),
-        ("diff_foundation", "DIFF+HOST-PAR+XF"),
+        ("diff_foundation", "3-WAY DIFF+HOST-PAR"),
         ("c_screen_smoke", "SMOKE+EXACT"),
         ("step3_1_oracle_diff", "EQUIV+REPRO+INV"),
         ("step3_2_dungeon", "EQUIV+REPRO+INV"),
@@ -214,8 +214,8 @@ def main() -> int:
         results.append(
             run_suite(
                 "diff_foundation",
-                "DIFF+HOST-PAR+XF",
-                sub([sys.executable, str(TOOLS_DIR / "verify_diff_foundation.py"), "--seed", "0x0105"], REPO_ROOT),
+                "3-WAY DIFF+HOST-PAR",
+                sub([sys.executable, str(TOOLS_DIR / "verify_diff_foundation.py"), "--seed", str(args.seed)], REPO_ROOT),
             )
         )
         results.append(

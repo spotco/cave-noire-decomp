@@ -176,7 +176,8 @@ typedef enum {
     WORLD_EVENT_PLAYER_DIED       = 22u,
     WORLD_EVENT_MONSTER_ATTACKED  = 23u,
     WORLD_EVENT_FAIRY_RESCUED     = 24u,
-    WORLD_EVENT_EXIT_APPEARED     = 25u
+    WORLD_EVENT_EXIT_APPEARED     = 25u,
+    WORLD_EVENT_WAITED            = 26u
 } WorldEvent;
 
 /* Proximity / terrain warning flags (provenance: Bank 0 $3743/$3772/$3787). */
@@ -370,6 +371,8 @@ typedef struct {
     uint8_t     buff_turns;                   /* $C14C: turns remaining on active_buff */
     uint8_t     poison_turns;                 /* $C131: turns remaining on poison (0=OK) */
     uint8_t     substate;                     /* DungeonSubstate (explore/target/menu/aim) */
+    uint8_t     auto_target_pending;          /* 1=step lock-on ($C125=7), 0=manual ($C125=6) */
+    uint8_t     room_entry_mercy;             /* $C25F: 1 on room entry/warp until next turn */
     uint8_t     target_kind;                  /* TargetKind (none/monster/chest) */
     uint8_t     target_slot;                  /* Monster slot 0..35 or overlay slot 1..63 */
     uint8_t     cursor_row;                   /* Target / aim cursor row (0..7) */

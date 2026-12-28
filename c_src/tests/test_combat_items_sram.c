@@ -439,20 +439,34 @@ static void test_all_items_and_status(const DungeonRomSource *rom) {
     check_eq("healb_done", res.code, ITEM_RES_DONE);
     check_eq("healb_clamped_10", m.stats.hp, 10u);
 
-    /* 4c. Poison tick (5 turns, 1 HP/turn) & $02 Antidote */
+    /* 4c. Poison tick (exact Bank 0 $33B6+$0B46: 5 turns -> 4 HP total, turn 5 cures with 0 dmg) & $02 Antidote */
     setup_arena(&m, QUEST_MONSTER, 1u);
     m.combat.poison_turns = COMBAT_POISON_DURATION;
     status_tick_turn(&m);
     check_eq("poison_tick1_hp_9", m.stats.hp, 9u);
     check_eq("poison_tick1_rem_4", m.combat.poison_turns, 4u);
+    status_tick_turn(&m);
+    check_eq("poison_tick2_hp_8", m.stats.hp, 8u);
+    status_tick_turn(&m);
+    check_eq("poison_tick3_hp_7", m.stats.hp, 7u);
+    status_tick_turn(&m);
+    check_eq("poison_tick4_hp_6", m.stats.hp, 6u);
+    check_eq("poison_tick4_rem_1", m.combat.poison_turns, 1u);
+    /* Turn 5: decrements 1 -> 0 and cures cleanly with ZERO HP loss! */
+    status_tick_turn(&m);
+    check_eq("poison_tick5_cure_no_hp_loss", m.stats.hp, 6u);
+    check_eq("poison_tick5_rem_0", m.combat.poison_turns, 0u);
+
+    /* Antidote clears active poison immediately */
+    m.combat.poison_turns = 4u;
     inv_add(&m, ITEM_ANTIDOTE);
     item_use_slot(&m, 0u, rom, &res);
     check_eq("antidote_done", res.code, ITEM_RES_DONE);
     check_eq("antidote_clears_poison", m.combat.poison_turns, 0u);
     status_tick_turn(&m);
-    check_eq("cured_no_hp_drain", m.stats.hp, 9u);
+    check_eq("cured_no_hp_drain", m.stats.hp, 6u);
 
-    /* Poison lethal check */
+    /* Poison lethal check (must still have poison_turns > 0 after decrement!) */
     m.stats.hp = 1u;
     m.combat.poison_turns = 2u;
     status_tick_turn(&m);
@@ -690,6 +704,155 @@ static void test_full_turn_loop_and_level_unlock(const DungeonRomSource *rom) {
     check_eq("e2e_unlocked_l2", m.quest.unlocked_level[0], 2u);
 }
 
+/* -------------------------------------------------------------------------
+ * 7. Step 3.4.5C Turn Semantics: Auto-Target, Wall-Bump, A/B Priority,
+ *    Room-Entry Mercy ($C25F), Stairs Poison Tick, Monster Occupancy Guards
+ * ------------------------------------------------------------------------- */
+static void test_step3_4_5c_turn_semantics(const DungeonRomSource *rom) {
+    GameModel m;
+    GameTurnOps ops = make_native_ops(rom);
+
+    /* 7a. Stepping adjacent to an active monster enters auto-target ($C125=7) WITHOUT
+     *     running monster turn yet; pressing A strikes first, while pressing B finishes
+     *     the step's deferred monster turn ($3C3E). Manual bump ($C125=6) + B is free ($3C32).
+     */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.dungeon.player_row = 5u;
+    m.dungeon.player_col = 4u;
+    monster_init_slot(&m, 0u, 3u, 1u, 3u, 4u, rom, false); /* Tarantula at (3,4) */
+    monster_init_slot(&m, 1u, 6u, 1u, 2u, 2u, rom, false); /* Crab at (2,2), moves right -> (2,3) on monster turn */
+    check_eq("autotarget_step_up", game_turn_step(&m, INPUT_UP, &ops), WORLD_EVENT_TARGET_SELECTED);
+    check_eq("autotarget_pos_r4", m.dungeon.player_row, 4u);
+    check_eq("autotarget_substate", m.combat.substate, SUBSTATE_TARGET_ADJ);
+    check_eq("autotarget_pending_1", m.combat.auto_target_pending, 1u);
+    check_eq("autotarget_target_slot_0", m.combat.target_slot, 0u);
+    check_eq("autotarget_no_free_hit_hp_10", m.stats.hp, 10u);
+    check_eq("autotarget_crab_held_at_c2", m.combat.monsters[1].col, 2u);
+    /* Cancel auto-target with B -> finishes the step's monster turn! */
+    game_turn_step(&m, INPUT_B, &ops);
+    check_eq("autotarget_b_returns_explore", m.combat.substate, SUBSTATE_EXPLORE);
+    check_eq("autotarget_b_clears_pending", m.combat.auto_target_pending, 0u);
+    check_eq("autotarget_b_advances_crab_to_c3", m.combat.monsters[1].col, 3u);
+
+    /* Manual bump ($C125=6): B cancels cleanly WITHOUT advancing Crab! */
+    m.stats.hp = 10u;
+    check_eq("manual_bump_select", game_turn_step(&m, INPUT_UP, &ops), WORLD_EVENT_TARGET_SELECTED);
+    check_eq("manual_bump_pending_0", m.combat.auto_target_pending, 0u);
+    game_turn_step(&m, INPUT_B, &ops);
+    check_eq("manual_b_returns_explore", m.combat.substate, SUBSTATE_EXPLORE);
+    check_eq("manual_b_does_not_advance_crab", m.combat.monsters[1].col, 3u);
+
+    /* Auto-target skips sleeping Mimic (class 25, anim_mask==0) */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.dungeon.player_row = 5u;
+    m.dungeon.player_col = 4u;
+    monster_init_slot(&m, 0u, 25u, 1u, 3u, 4u, rom, false);
+    check_eq("sleeping_mimic_anim_mask_0", m.combat.monsters[0].anim_mask, 0u);
+    check_eq("step_adj_sleeping_mimic_no_lock", game_turn_step(&m, INPUT_UP, &ops), WORLD_EVENT_MOVED);
+    check_eq("step_adj_sleeping_mimic_stays_explore", m.combat.substate, SUBSTATE_EXPLORE);
+
+    /* 7b. A on plain floor opens Item Menu; B closes it; B on plain floor Waits/Passes 1 turn */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    monster_init_slot(&m, 0u, 6u, 1u, 2u, 2u, rom, false);
+    game_turn_step(&m, INPUT_A, &ops);
+    check_eq("a_plain_floor_opens_item_menu", m.combat.substate, SUBSTATE_ITEM_MENU);
+    check_eq("item_menu_open_no_monster_turn", m.combat.monsters[0].col, 2u);
+    game_turn_step(&m, INPUT_B, &ops);
+    check_eq("b_closes_item_menu", m.combat.substate, SUBSTATE_EXPLORE);
+    check_eq("item_menu_close_no_monster_turn", m.combat.monsters[0].col, 2u);
+
+    check_eq("b_plain_floor_waits", game_turn_step(&m, INPUT_B, &ops), WORLD_EVENT_WAITED);
+    check_eq("b_wait_increments_turn", m.dungeon.turn_count, 1u);
+    check_eq("b_wait_advances_crab_to_c3", m.combat.monsters[0].col, 3u);
+
+    /* 7c. Wall bump consumes a turn and advances monsters ($C126=7 -> $3E3F -> $C10A=2) */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.dungeon.player_row = 3u;
+    m.dungeon.player_col = 8u; /* Adjacent to right wall at col 9 */
+    monster_init_slot(&m, 0u, 6u, 1u, 2u, 2u, rom, false);
+    check_eq("wall_bump_event", game_turn_step(&m, INPUT_RIGHT, &ops), WORLD_EVENT_BLOCKED);
+    check_eq("wall_bump_advances_crab", m.combat.monsters[0].col, 3u);
+    check_eq("wall_bump_increments_turn", m.dungeon.turn_count, 1u);
+
+    /* 7d. Simultaneous B+Right resolves Direction first (R>L>U>D>A>B); never walks into monster */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.dungeon.player_row = 3u;
+    m.dungeon.player_col = 4u;
+    monster_init_slot(&m, 0u, 6u, 1u, 3u, 5u, rom, false);
+    check_eq("b_plus_right_targets_monster", game_turn_step(&m, (uint8_t)(INPUT_B | INPUT_RIGHT), &ops), WORLD_EVENT_TARGET_SELECTED);
+    check_eq("b_plus_right_no_overlap", m.dungeon.player_col, 4u);
+    check_eq("b_plus_right_enters_target", m.combat.substate, SUBSTATE_TARGET_ADJ);
+
+    /* 7e. Room-entry mercy ($C25F): caps damage to 0/1 (0 if hp < 2), never poisons */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    monster_init_slot(&m, 0u, 3u, 1u, 3u, 5u, rom, false); /* Venomous Tarantula */
+    m.combat.room_entry_mercy = 1u;
+    m.stats.hp = 10u;
+    {
+        uint16_t s;
+        bool saw_0 = false, saw_1 = false, saw_bad = false;
+        for (s = 0u; s < 64u; s++) {
+            m.rng_state = s;
+            uint8_t d = combat_calculate_damage(&m, false, 0u, rom);
+            if (d == 0u) saw_0 = true;
+            else if (d == 1u) saw_1 = true;
+            else saw_bad = true; /* Must never exceed 1 or return COMBAT_DAMAGE_POISON! */
+        }
+        check_true("mercy_only_0_or_1_no_poison", !saw_bad && saw_0 && saw_1);
+    }
+    m.stats.hp = 1u;
+    {
+        uint16_t s;
+        bool all_zero = true;
+        for (s = 0u; s < 32u; s++) {
+            m.rng_state = s;
+            if (combat_calculate_damage(&m, false, 0u, rom) != 0u) all_zero = false;
+        }
+        check_true("mercy_hp_1_always_0_damage", all_zero);
+    }
+
+    /* 7f. Stairs descent ticks poison ($0B46) WITHOUT ticking active buff ($0DB5) */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.dungeon.rooms[0].tiles[3][4] = TILE_STAIRS_DOWN;
+    m.combat.poison_turns = 3u;
+    m.combat.active_buff  = BUFF_ATTACK;
+    m.combat.buff_turns   = 5u;
+    m.rng_state           = 0x0C00u;
+    check_eq("stairs_descent_event", game_turn_step(&m, INPUT_A, &ops), WORLD_EVENT_STAIRS_DESCENDED);
+    check_eq("stairs_ticks_poison_rem_2", m.combat.poison_turns, 2u);
+    check_eq("stairs_ticks_poison_hp_9", m.stats.hp, 9u);
+    check_eq("stairs_preserves_buff_turns_5", m.combat.buff_turns, 5u);
+
+    /* 7g. Monster occupancy blocks 2-tile crack jump landing and Warp ($20) destination */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.dungeon.rooms[0].tiles[3][5] = TILE_CRACK;
+    monster_init_slot(&m, 0u, 6u, 1u, 3u, 6u, rom, false); /* Monster on crack landing cell (3,6) */
+    game_turn_step(&m, INPUT_RIGHT, &ops); /* Arm crack jump */
+    check_eq("crack_jump_blocked_by_monster", game_turn_step(&m, INPUT_RIGHT, &ops), WORLD_EVENT_BLOCKED);
+    check_eq("crack_jump_player_stays_c4", m.dungeon.player_col, 4u);
+
+    /* Warp blocked if destination warp cell has a monster */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.dungeon.room_count = 2u;
+    m.dungeon.rooms[1] = m.dungeon.rooms[0];
+    m.dungeon.rooms[1].active = 2u;
+    m.dungeon.warp_a_room = 1u;
+    m.dungeon.warp_b_room = 2u;
+    m.dungeon.rooms[0].tiles[3][4] = TILE_WARP;
+    m.dungeon.rooms[1].tiles[3][4] = TILE_WARP;
+    monster_init_slot(&m, 0u, 6u, 2u, 3u, 4u, rom, false);
+    check_eq("warp_blocked_by_dest_monster", game_turn_step(&m, INPUT_A, &ops), WORLD_EVENT_BLOCKED);
+    check_eq("warp_player_stays_room_1", m.dungeon.active_room, 1u);
+    /* Clear monster -> warp succeeds AND sets room_entry_mercy=1! */
+    m.combat.monsters[0].class_id = 0u;
+    check_eq("warp_succeeds_when_dest_clear", game_turn_step(&m, INPUT_A, &ops), WORLD_EVENT_WARPED);
+    check_eq("warp_moved_to_room_2", m.dungeon.active_room, 2u);
+    check_eq("warp_sets_room_entry_mercy", m.combat.room_entry_mercy, 1u);
+    /* Next turn (B wait) clears room_entry_mercy back to 0! */
+    game_turn_step(&m, INPUT_B, &ops);
+    check_eq("next_turn_clears_room_entry_mercy", m.combat.room_entry_mercy, 0u);
+}
+
 int main(int argc, char **argv) {
     const char *rom_path = (argc > 1) ? argv[1] : "../src/game.gb";
     HostRom hr;
@@ -708,6 +871,7 @@ int main(int argc, char **argv) {
     test_all_items_and_status(&rom);
     test_sram_persistence();
     test_full_turn_loop_and_level_unlock(&rom);
+    test_step3_4_5c_turn_semantics(&rom);
 
     free(hr.data);
     printf("[native_c_combat_items_sram] passed=%d, failed=%d (sizeof(GameModel)=%uB)\n",

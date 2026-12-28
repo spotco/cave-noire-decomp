@@ -49,7 +49,7 @@ FAILURE_ROOT = REPO_ROOT / "scratch" / "test_failures"
 ASM_WRAM_RNG_ADDR = 0xC011
 
 LAYOUT_MAGIC = b"CNLY"
-LAYOUT_VERSION = 3
+LAYOUT_VERSION = 4
 LAYOUT_TRAILER = 0xA5
 LAYOUT_WRAM_BUDGET_MAX = 4096
 
@@ -123,7 +123,7 @@ LAYOUT_FIELDS = (
     "dungeon.rooms[0].tiles",
     "dungeon.rooms[0].dark_rows",
     "dungeon.rooms[1].active",
-    # Combat, Monsters, Items & SRAM fields (31: 67..97)
+    # Combat, Monsters, Items & SRAM fields (33: 67..99)
     "combat.sword_bonus",
     "combat.shield_bonus",
     "combat.temp_atk_bonus",
@@ -132,6 +132,8 @@ LAYOUT_FIELDS = (
     "combat.buff_turns",
     "combat.poison_turns",
     "combat.substate",
+    "combat.auto_target_pending",
+    "combat.room_entry_mercy",
     "combat.target_kind",
     "combat.target_slot",
     "combat.cursor_row",

@@ -40,10 +40,31 @@ static void unlock_next_level_on_clear(GameModel *m) {
     }
 }
 
-static void run_post_turn(GameModel *m, const GameTurnOps *ops) {
+static void tick_poison_only(GameModel *m) {
+    /* Exact Bank 0 $33B6-$33C5 + $0B46 (runs on stairs descent before $0B78). */
+    if (m->dungeon.run_outcome != RUN_ACTIVE || m->combat.poison_turns == 0u) {
+        return;
+    }
+    m->combat.poison_turns--;
+    if (m->combat.poison_turns > 0u) {
+        if (m->stats.hp > 1u) {
+            m->stats.hp--;
+        } else {
+            m->stats.hp = 0u;
+            m->dungeon.run_outcome = RUN_GAME_OVER;
+            m->dungeon.last_world_event = WORLD_EVENT_PLAYER_DIED;
+        }
+    }
+    m->dungeon.view_dirty |= VIEW_DIRTY_HUD;
+}
+
+static void run_post_turn_ex(GameModel *m, const GameTurnOps *ops, bool is_room_entry) {
     if (m->scene != SCENE_DUNGEON || m->dungeon.run_outcome != RUN_ACTIVE) {
         return;
     }
+    /* Exact Bank 0 $33AE: clear prior turn's room-entry mercy on turn completion. */
+    m->combat.room_entry_mercy = 0u;
+
     if (ops->check_quest_complete != NULL) {
         if (ops->check_quest_complete(m, ops->rom)) {
             m->dungeon.last_world_event = WORLD_EVENT_EXIT_APPEARED;
@@ -55,9 +76,19 @@ static void run_post_turn(GameModel *m, const GameTurnOps *ops) {
     if (m->dungeon.run_outcome != RUN_ACTIVE) {
         return;
     }
+    /* Exact Bank 0 $30AD: room transition & warp set $C25F=1 right before monster turn,
+     * and leave it set until the next turn completes ($33AE).
+     */
+    if (is_room_entry) {
+        m->combat.room_entry_mercy = 1u;
+    }
     if (ops->run_monster_turn != NULL) {
         (void)ops->run_monster_turn(m, ops->rom);
     }
+}
+
+static void run_post_turn(GameModel *m, const GameTurnOps *ops) {
+    run_post_turn_ex(m, ops, false);
 }
 
 static void apply_item_effect_result(
@@ -164,6 +195,68 @@ static bool probe_adjacent_target(
     return false;
 }
 
+/* Exact port of Call_000_3d8f_MonsterOrObjectOccupancyCheck ($3D8F-$3E07) +
+ * Bank1_57BB_CheckMonsterAtTarget ($57BB-$57DA):
+ * After stepping within the same room (and not cloaked), scans the 4 orthogonal
+ * neighbors in facing-dependent priority order for an auto-targetable monster
+ * (skipping class 24 and sleeping class 25 Mimics whose anim_mask == 0).
+ */
+static bool try_auto_target_adjacent_monster(GameModel *m, const GameTurnOps *ops) {
+    static const uint8_t SCAN_ORDER[4][4] = {
+        /* FACING_RIGHT (0): $3D9B -> R, D, U, L */ { 0u, 3u, 2u, 1u },
+        /* FACING_LEFT  (1): $3DAB -> L, U, D, R */ { 1u, 2u, 3u, 0u },
+        /* FACING_UP    (2): $3DBB -> U, R, L, D */ { 2u, 0u, 1u, 3u },
+        /* FACING_DOWN  (3): $3DCB -> D, L, R, U */ { 3u, 1u, 0u, 2u }
+    };
+    DungeonState *d = &m->dungeon;
+    uint8_t base_f = (uint8_t)(d->player_facing & 3u);
+    uint8_t k;
+
+    if (ops->find_monster_at == NULL || m->combat.active_buff == BUFF_CLOAK) {
+        return false;
+    }
+    if (d->active_room < 1u || d->active_room > d->room_count) {
+        return false;
+    }
+
+    for (k = 0u; k < 4u; k++) {
+        uint8_t f = SCAN_ORDER[base_f][k];
+        int16_t nr = (int16_t)d->player_row + (int16_t)TFACE_DR[f];
+        int16_t nc = (int16_t)d->player_col + (int16_t)TFACE_DC[f];
+        uint8_t mslot;
+        const MonsterSlot *ms;
+
+        if (nr < 0 || nr >= (int16_t)DUNGEON_ROOM_ROWS ||
+            nc < 0 || nc >= (int16_t)DUNGEON_ROOM_COLS) {
+            continue;
+        }
+        mslot = ops->find_monster_at(m, d->active_room, (uint8_t)nr, (uint8_t)nc);
+        if (mslot == MONSTER_SLOT_NONE || mslot >= DUNGEON_MAX_MONSTERS) {
+            continue;
+        }
+        ms = &m->combat.monsters[mslot];
+        /* Bank1_57BB ($57C9-$57DA): skip class 24 ($18) and sleeping Mimic (class 25, anim_mask==0). */
+        if (ms->class_id == 24u) {
+            continue;
+        }
+        if (ms->class_id == 25u && ms->anim_mask == 0u) {
+            continue;
+        }
+
+        d->player_facing              = f;
+        m->combat.substate            = SUBSTATE_TARGET_ADJ;
+        m->combat.auto_target_pending = 1u;
+        m->combat.target_kind         = TARGET_MONSTER;
+        m->combat.target_slot         = mslot;
+        m->combat.cursor_row          = (uint8_t)nr;
+        m->combat.cursor_col          = (uint8_t)nc;
+        d->view_dirty                |= VIEW_DIRTY_HUD;
+        d->last_world_event           = WORLD_EVENT_TARGET_SELECTED;
+        return true;
+    }
+    return false;
+}
+
 bool game_turn_enter_floor(GameModel *m, const GameTurnOps *ops) {
     if (m == NULL || ops == NULL || ops->gen_floor == NULL) {
         return false;
@@ -174,10 +267,12 @@ bool game_turn_enter_floor(GameModel *m, const GameTurnOps *ops) {
         return false;
     }
     m->scene = SCENE_DUNGEON;
-    m->combat.substate        = SUBSTATE_EXPLORE;
-    m->combat.target_kind     = TARGET_NONE;
-    m->combat.target_slot     = 0u;
-    m->combat.pending_item_id = ITEM_NONE;
+    m->combat.substate            = SUBSTATE_EXPLORE;
+    m->combat.auto_target_pending = 0u;
+    m->combat.room_entry_mercy    = 0u;
+    m->combat.target_kind         = TARGET_NONE;
+    m->combat.target_slot         = 0u;
+    m->combat.pending_item_id     = ITEM_NONE;
 
     if (ops->recalc_equipment != NULL) {
         ops->recalc_equipment(m);
@@ -210,33 +305,12 @@ WorldEvent game_turn_step(GameModel *m, uint8_t pressed_input, const GameTurnOps
 
     sub = m->combat.substate;
 
-    /* 1. Adjacent target select (melee attack / open closed chest, $C125=6) */
+    /* 1. Adjacent target select (manual $C125=6 or step auto-target lock-on $C125=7) */
     if (sub == SUBSTATE_TARGET_ADJ) {
         uint8_t f = 0u;
         m->ui.frame_ticks++;
 
-        if ((pressed_input & INPUT_B) != 0u) {
-            m->combat.substate    = SUBSTATE_EXPLORE;
-            m->combat.target_kind = TARGET_NONE;
-            d->last_world_event   = WORLD_EVENT_NONE;
-            return WORLD_EVENT_NONE;
-        }
-        if ((pressed_input & INPUT_A) != 0u) {
-            WorldEvent ev = WORLD_EVENT_NONE;
-            uint8_t kind  = m->combat.target_kind;
-            uint8_t tslot = m->combat.target_slot;
-            m->combat.substate    = SUBSTATE_EXPLORE;
-            m->combat.target_kind = TARGET_NONE;
-
-            if (kind == TARGET_MONSTER && ops->player_attack_slot != NULL) {
-                ev = ops->player_attack_slot(m, tslot, ops->rom);
-                run_post_turn(m, ops);
-            } else if (kind == TARGET_CHEST && ops->open_chest != NULL) {
-                ev = ops->open_chest(m, tslot);
-                run_post_turn(m, ops);
-            }
-            return ev;
-        }
+        /* Exact Call_000_3392 priority: R > L > U > D > A > B */
         if (extract_dir(pressed_input, &f)) {
             uint8_t kind = 0u, tslot = 0u, tr = 0u, tc = 0u;
             if (probe_adjacent_target(m, f, ops, &kind, &tslot, &tr, &tc)) {
@@ -248,6 +322,38 @@ WorldEvent game_turn_step(GameModel *m, uint8_t pressed_input, const GameTurnOps
                 d->last_world_event   = WORLD_EVENT_TARGET_SELECTED;
                 return WORLD_EVENT_TARGET_SELECTED;
             }
+            return WORLD_EVENT_NONE;
+        }
+        if ((pressed_input & INPUT_A) != 0u) {
+            WorldEvent ev = WORLD_EVENT_NONE;
+            uint8_t kind  = m->combat.target_kind;
+            uint8_t tslot = m->combat.target_slot;
+            m->combat.substate            = SUBSTATE_EXPLORE;
+            m->combat.auto_target_pending = 0u;
+            m->combat.target_kind         = TARGET_NONE;
+
+            if (kind == TARGET_MONSTER && ops->player_attack_slot != NULL) {
+                ev = ops->player_attack_slot(m, tslot, ops->rom);
+                run_post_turn(m, ops);
+            } else if (kind == TARGET_CHEST && ops->open_chest != NULL) {
+                ev = ops->open_chest(m, tslot);
+                run_post_turn(m, ops);
+            }
+            return ev;
+        }
+        if ((pressed_input & INPUT_B) != 0u) {
+            bool was_auto = (m->combat.auto_target_pending != 0u);
+            m->combat.substate            = SUBSTATE_EXPLORE;
+            m->combat.auto_target_pending = 0u;
+            m->combat.target_kind         = TARGET_NONE;
+            d->last_world_event           = WORLD_EVENT_NONE;
+            /* Exact Bank 0 $3C3E vs $3C32: cancelling $C125=7 finishes the step's turn;
+             * cancelling manual $C125=6 returns to EXPLORE without consuming a turn.
+             */
+            if (was_auto) {
+                run_post_turn(m, ops);
+            }
+            return WORLD_EVENT_NONE;
         }
         return WORLD_EVENT_NONE;
     }
@@ -318,80 +424,165 @@ WorldEvent game_turn_step(GameModel *m, uint8_t pressed_input, const GameTurnOps
         return WORLD_EVENT_NONE;
     }
 
-    /* 5. Normal Exploration (SUBSTATE_EXPLORE, $C125=1) */
+    /* 5. Normal Exploration (SUBSTATE_EXPLORE, $C125=1)
+     * Exact Call_000_3392_GetLowestNewPressedBitIndex priority:
+     *   bit 0 RIGHT > bit 1 LEFT > bit 2 UP > bit 3 DOWN > bit 4 A > bit 5 B.
+     * Simultaneous B+Dir or A+Dir therefore always resolves as Direction first,
+     * never bypassing monster/chest checks.
+     */
     {
         uint8_t f = 0u;
         uint16_t prev_turns = d->turn_count;
         uint8_t prev_floor  = m->current_floor;
         WorldEvent ev;
 
-        /* B alone opens inventory/item-use menu ($C125=2). */
-        if (pressed_input == INPUT_B) {
-            m->ui.frame_ticks++;
-            m->combat.substate         = SUBSTATE_ITEM_MENU;
-            m->combat.item_menu_cursor = 0u;
-            return WORLD_EVENT_NONE;
-        }
-
-        /* A on exposed floor item or gold pile picks it up ($36E0/$371A). */
-        if ((pressed_input & INPUT_A) != 0u &&
-            (pressed_input & (INPUT_RIGHT | INPUT_LEFT | INPUT_UP | INPUT_DOWN)) == 0u &&
-            ops->pickup_at_player != NULL) {
-            WorldEvent p_ev = ops->pickup_at_player(m);
-            if (p_ev != WORLD_EVENT_NONE) {
-                m->ui.frame_ticks++;
-                run_post_turn(m, ops);
-                return p_ev;
-            }
-        }
-
-        /* Directional press toward adjacent monster or closed chest enters TARGET_ADJ. */
-        if ((pressed_input & INPUT_B) == 0u && extract_dir(pressed_input, &f)) {
+        /* 5a. Directional press (R/L/U/D): probe adjacent monster/chest FIRST, else world move */
+        if (extract_dir(pressed_input, &f)) {
             uint8_t kind = 0u, tslot = 0u, tr = 0u, tc = 0u;
             if (probe_adjacent_target(m, f, ops, &kind, &tslot, &tr, &tc)) {
                 m->ui.frame_ticks++;
                 d->player_facing = f;
                 if (m->combat.active_buff == BUFF_CLOAK) {
-                    /* Cloak ($0A): cannot attack monsters or open chests ($3467/$34DD) */
+                    /* Exact Bank 0 $34DD -> $34FF: Cloak bumping monster/chest passes 1 turn */
+                    d->turn_count++;
                     d->last_world_event = WORLD_EVENT_BLOCKED;
+                    run_post_turn(m, ops);
                     return WORLD_EVENT_BLOCKED;
                 }
-                m->combat.substate    = SUBSTATE_TARGET_ADJ;
-                m->combat.target_kind = kind;
-                m->combat.target_slot = tslot;
-                m->combat.cursor_row  = tr;
-                m->combat.cursor_col  = tc;
-                d->last_world_event   = WORLD_EVENT_TARGET_SELECTED;
+                m->combat.substate            = SUBSTATE_TARGET_ADJ;
+                m->combat.auto_target_pending = 0u;
+                m->combat.target_kind         = kind;
+                m->combat.target_slot         = tslot;
+                m->combat.cursor_row          = tr;
+                m->combat.cursor_col          = tc;
+                d->last_world_event           = WORLD_EVENT_TARGET_SELECTED;
                 return WORLD_EVENT_TARGET_SELECTED;
             }
-        }
 
-        /* Standard movement, secret carving, warp, stairs, hazards, exit door (Bank 11). */
-        ev = (ops->world_step != NULL)
-            ? ops->world_step(m, pressed_input, ops->rom)
-            : WORLD_EVENT_NONE;
+            /* Pass ONLY the resolved directional bit (plus no B-jump confusion unless crack jump
+             * is handled via double-tap inside world_step).
+             */
+            ev = (ops->world_step != NULL)
+                ? ops->world_step(m, (uint8_t)(1u << f), ops->rom)
+                : WORLD_EVENT_NONE;
 
-        if (m->scene != SCENE_DUNGEON) {
-            return ev;
-        }
+            if (m->scene != SCENE_DUNGEON) {
+                return ev;
+            }
 
-        /* Floor changed (stairs or hole fall): spawn new floor's monsters! */
-        if (m->current_floor != prev_floor && d->run_outcome == RUN_ACTIVE) {
-            if (ops->spawn_monsters != NULL) {
-                ops->spawn_monsters(m, ops->rom);
+            /* Hole fall descended floor: clear mercy and spawn new floor's monsters */
+            if (m->current_floor != prev_floor && d->run_outcome == RUN_ACTIVE) {
+                m->combat.room_entry_mercy = 0u;
+                if (ops->spawn_monsters != NULL) {
+                    ops->spawn_monsters(m, ops->rom);
+                }
+                return ev;
+            }
+
+            /* Exact Bank 0 $3467-$348B: same-room move checks auto-target lock-on ($C125=7)
+             * BEFORE running the monster turn so the player gets first strike!
+             */
+            if (ev == WORLD_EVENT_MOVED && d->run_outcome == RUN_ACTIVE) {
+                if (try_auto_target_adjacent_monster(m, ops)) {
+                    return WORLD_EVENT_TARGET_SELECTED;
+                }
+                run_post_turn(m, ops);
+                return ev;
+            }
+
+            /* Exact Bank 0 $3497 -> $0B62 -> $30AD -> $0BBF: cross-room transition sets
+             * room_entry_mercy ($C25F=1) right before the new room's monster turn!
+             */
+            if (ev == WORLD_EVENT_ROOM_CHANGED && d->run_outcome == RUN_ACTIVE) {
+                run_post_turn_ex(m, ops, true);
+                return ev;
+            }
+
+            /* Exact Bank 0 $3644 -> $3505 -> $3E3F ($C126=7): bumping a solid wall
+             * updates facing AND consumes a turn (ticks poison/buffs & runs monsters).
+             */
+            if (ev == WORLD_EVENT_BLOCKED && d->run_outcome == RUN_ACTIVE) {
+                d->turn_count++;
+                run_post_turn(m, ops);
+                return ev;
+            }
+
+            if (d->turn_count != prev_turns && d->run_outcome == RUN_ACTIVE) {
+                run_post_turn(m, ops);
             }
             return ev;
         }
 
-        if (ev == WORLD_EVENT_QUEST_CLEARED) {
-            unlock_next_level_on_clear(m);
+        /* 5b. A button ($369A-$3719): pickup exposed item/gold, else stairs/warp/exit,
+         * else open Inventory / Item-Use Menu ($C125=2, $36B9).
+         */
+        if ((pressed_input & INPUT_A) != 0u) {
+            if (ops->pickup_at_player != NULL) {
+                WorldEvent p_ev = ops->pickup_at_player(m);
+                if (p_ev != WORLD_EVENT_NONE) {
+                    m->ui.frame_ticks++;
+                    d->turn_count++;
+                    run_post_turn(m, ops);
+                    return p_ev;
+                }
+            }
+
+            ev = (ops->world_step != NULL)
+                ? ops->world_step(m, INPUT_A, ops->rom)
+                : WORLD_EVENT_NONE;
+
+            if (m->scene != SCENE_DUNGEON) {
+                return ev;
+            }
+
+            if (ev == WORLD_EVENT_QUEST_CLEARED) {
+                unlock_next_level_on_clear(m);
+                return ev;
+            }
+
+            /* Stairs descent ($C10A=1): ASM runs $0B46 poison tick BEFORE $0B78 floor transition,
+             * and does NOT tick buff_turns ($0DB5).
+             */
+            if (m->current_floor != prev_floor && d->run_outcome == RUN_ACTIVE) {
+                m->combat.room_entry_mercy = 0u;
+                tick_poison_only(m);
+                if (d->run_outcome == RUN_ACTIVE && ops->spawn_monsters != NULL) {
+                    ops->spawn_monsters(m, ops->rom);
+                }
+                return ev;
+            }
+
+            /* Warp ($C10A=6 -> $0C55 -> $30AD): sets room_entry_mercy ($C25F=1) before monster turn */
+            if (ev == WORLD_EVENT_WARPED && d->run_outcome == RUN_ACTIVE) {
+                run_post_turn_ex(m, ops, true);
+                return ev;
+            }
+
+            /* Plain floor or locked exit door ($36B9 / $36D3): open Item Menu ($C125=2)! */
+            if (ev == WORLD_EVENT_NONE && d->run_outcome == RUN_ACTIVE) {
+                m->combat.substate         = SUBSTATE_ITEM_MENU;
+                m->combat.item_menu_cursor = 0u;
+                return WORLD_EVENT_NONE;
+            }
+
+            if (d->turn_count != prev_turns && d->run_outcome == RUN_ACTIVE) {
+                run_post_turn(m, ops);
+            }
             return ev;
         }
 
-        /* Any turn-consuming world action advances poison/buffs and runs monster AI. */
-        if (d->turn_count != prev_turns && d->run_outcome == RUN_ACTIVE) {
+        /* 5c. B button ($372E -> $C126=6 -> $34FF): Wait / Pass 1 turn (advances poison/buffs/monsters). */
+        if ((pressed_input & INPUT_B) != 0u) {
+            m->ui.frame_ticks++;
+            d->turn_count++;
+            d->last_world_event = WORLD_EVENT_WAITED;
             run_post_turn(m, ops);
+            return WORLD_EVENT_WAITED;
         }
-        return ev;
+
+        /* 5d. Start / other buttons delegate to world_step (Start->Guild quick exit). */
+        return (ops->world_step != NULL)
+            ? ops->world_step(m, pressed_input, ops->rom)
+            : WORLD_EVENT_NONE;
     }
 }

@@ -67,8 +67,8 @@ FIELD_COMPARABILITY: dict[str, dict[str, Any]] = {
         "note": "Remaining buff turns (ASM $C14C vs C combat.buff_turns).",
     },
     "status.room_entry_mercy": {
-        "pairs": [],
-        "note": "UNAVAILABLE on GB_C & NATIVE_C until Step 3.4.5C ports ASM $C25F room-entry anti-ambush mercy flag.",
+        "pairs": [("ASM", "GB_C"), ("GB_C", "NATIVE_C"), ("ASM", "NATIVE_C")],
+        "note": "Room-entry anti-ambush mercy flag (ASM $C25F vs C combat.room_entry_mercy): set on room cross/warp, cleared on next turn completion.",
     },
     "quest": {
         "pairs": [("ASM", "GB_C"), ("GB_C", "NATIVE_C"), ("ASM", "NATIVE_C")],
@@ -157,7 +157,7 @@ def _asm_turn_phase(session: th.RomSession) -> tuple[str, int]:
         return "GAME_OVER", c125
     if c125 == 1:
         return "EXPLORE", c125
-    if c125 == 7:
+    if c125 in (6, 7):
         return "TARGET_ADJ", c125
     if c125 == 2:
         return "ITEM_MENU", c125
@@ -347,7 +347,7 @@ def extract_gb_c_normalized(
             "poison_turns": session.read_u8(layout.addr("combat.poison_turns")),
             "active_buff": session.read_u8(layout.addr("combat.active_buff")),
             "buff_turns": session.read_u8(layout.addr("combat.buff_turns")),
-            "room_entry_mercy": None,
+            "room_entry_mercy": session.read_u8(layout.addr("combat.room_entry_mercy")),
         },
         quest={
             "quest_type": session.read_u8(layout.addr("quest.quest_type")),
@@ -412,6 +412,7 @@ def compare_snapshots(
     chk("status.poison_turns", left.status["poison_turns"], right.status["poison_turns"])
     chk("status.active_buff", left.status["active_buff"], right.status["active_buff"])
     chk("status.buff_turns", left.status["buff_turns"], right.status["buff_turns"])
+    chk("status.room_entry_mercy", left.status["room_entry_mercy"], right.status["room_entry_mercy"])
     chk("quest", left.quest, right.quest)
 
     inv_allow = _pair_allowed("inventory", li, ri) or (
@@ -445,8 +446,10 @@ class TraceScenario:
     actions: tuple[str, ...]
     initial_inventory: tuple[int, ...] | None = None
     initial_hp: int | None = None
+    initial_poison: int | None = None
+    step_rng_seeds: dict[int, dict[str, tuple[int, str]]] | None = None
     compare_inventory_with_asm: bool = False
-    asm_acceptable_states: tuple[int, ...] = (1, 7)
+    asm_acceptable_states: tuple[int, ...] = (1, 6, 7)
     c_acceptable_substates: tuple[int, ...] = (0, 1, 2, 3, 4)
     repro_cmd: str = ""
 
@@ -478,11 +481,16 @@ class DiffTraceResult:
     bundle_dir: Path | None = None
 
 
-def _run_native_trace(scenario: TraceScenario) -> tuple[list[NormalizedSnapshot], str]:
+def _run_native_trace(scenario: TraceScenario) -> tuple[list[NormalizedSnapshot], str, list[dict[str, Any]]]:
     if not NATIVE_RUNNER_EXE.exists():
         raise FileNotFoundError(
             f"Native trace runner not built: {NATIVE_RUNNER_EXE} (run `cd c_src && make test-native`)"
         )
+    has_fixture = (
+        scenario.initial_inventory is not None
+        or scenario.initial_hp is not None
+        or scenario.initial_poison is not None
+    )
     lines = [
         f"init_floor {scenario.quest_type} {scenario.quest_level} {scenario.floor} 0x{scenario.seed:04X}",
     ]
@@ -491,14 +499,27 @@ def _run_native_trace(scenario: TraceScenario) -> tuple[list[NormalizedSnapshot]
         lines.append(f"set_inv {inv_hex}")
     if scenario.initial_hp is not None:
         lines.append(f"set_hp {scenario.initial_hp}")
-    if scenario.initial_inventory is not None or scenario.initial_hp is not None:
+    if scenario.initial_poison is not None:
+        lines.append(f"set_poison {scenario.initial_poison}")
+    if has_fixture:
         # Re-emit step 0 snapshot after pre-window symmetric fixture setup
         lines = [
             f"# pre-window floor + fixture setup for {scenario.name}",
             *lines,
             "snapshot init_fixture",
         ]
-    for act in scenario.actions:
+    nat_rng_log: list[dict[str, Any]] = [
+        {
+            "op": "init_floor",
+            "seed": f"0x{scenario.seed:04X}",
+            "reason": "pre-window floor generation seed",
+        }
+    ]
+    for idx, act in enumerate(scenario.actions, 1):
+        if scenario.step_rng_seeds and idx in scenario.step_rng_seeds and "NATIVE_C" in scenario.step_rng_seeds[idx]:
+            rseed, rreason = scenario.step_rng_seeds[idx]["NATIVE_C"]
+            lines.append(f"seed_rng 0x{rseed:04X} {rreason}")
+            nat_rng_log.append({"op": "seed_rng", "step": idx, "seed": f"0x{rseed:04X}", "reason": rreason})
         lines.append(f"step {act}")
     script = "\n".join(lines) + "\n"
 
@@ -521,10 +542,126 @@ def _run_native_trace(scenario: TraceScenario) -> tuple[list[NormalizedSnapshot]
             f"native_trace_runner failed (rc={proc.returncode}): {proc.stderr.strip()}"
         )
     snaps = [parse_native_normalized(json.loads(ln)) for ln in proc.stdout.splitlines() if ln.strip()]
-    if scenario.initial_inventory is not None or scenario.initial_hp is not None:
+    if has_fixture:
         # Drop the pre-fixture init snapshot and keep post-fixture step 0
         snaps = [snaps[1], *snaps[2:]]
-    return snaps, script
+    return snaps, script, nat_rng_log
+
+
+def compare_snapshot_sequences(
+    left_impl: str,
+    right_impl: str,
+    ls: list[NormalizedSnapshot],
+    rs: list[NormalizedSnapshot],
+    compare_inventory_with_asm: bool = False,
+) -> PairDivergence | None:
+    """Compare two snapshot sequences boundary-by-boundary.
+    Fails explicitly (never silently truncates) if snapshot counts differ.
+    """
+    for step_i in range(min(len(ls), len(rs))):
+        diffs = compare_snapshots(
+            ls[step_i],
+            rs[step_i],
+            compare_inventory_with_asm=compare_inventory_with_asm,
+        )
+        if diffs:
+            return PairDivergence(
+                left_impl=left_impl,
+                right_impl=right_impl,
+                step_index=step_i,
+                action=ls[step_i].action,
+                before_left=ls[step_i - 1].compact_summary() if step_i > 0 else None,
+                before_right=rs[step_i - 1].compact_summary() if step_i > 0 else None,
+                after_left=ls[step_i].compact_summary(),
+                after_right=rs[step_i].compact_summary(),
+                field_diffs=diffs,
+            )
+    if len(ls) != len(rs):
+        common = min(len(ls), len(rs))
+        return PairDivergence(
+            left_impl=left_impl,
+            right_impl=right_impl,
+            step_index=common,
+            action="snapshot_count_mismatch",
+            before_left=ls[common - 1].compact_summary() if common > 0 else None,
+            before_right=rs[common - 1].compact_summary() if common > 0 else None,
+            after_left=ls[-1].compact_summary() if ls else {},
+            after_right=rs[-1].compact_summary() if rs else {},
+            field_diffs={"snapshot_count": {left_impl: len(ls), right_impl: len(rs)}},
+        )
+    return None
+
+
+def replay_divergence_bundle(
+    bundle_dir: Path,
+    layout: th.GameModelLayout | None = None,
+) -> dict[str, Any]:
+    """Replay a captured `diff_engine` schema v3 divergence bundle from scratch across
+    its recorded PyBoy `event_log`s (ASM / GB_C) and `native_script` (NATIVE_C),
+    returning frame/screen parity and re-extracted terminal snapshots.
+    """
+    repro_path = bundle_dir / "repro.json"
+    if not repro_path.exists():
+        raise FileNotFoundError(f"Bundle repro.json not found: {repro_path}")
+    payload = json.loads(repro_path.read_text(encoding="utf-8"))
+    if layout is None:
+        layout = th.GameModelLayout.load()
+
+    replayed_snaps: dict[str, NormalizedSnapshot] = {}
+    session_checks: dict[str, dict[str, Any]] = {}
+    actions = payload.get("extra", {}).get("actions", [])
+    last_step = len(actions)
+    last_action = actions[-1] if actions else "init"
+
+    for smeta in payload.get("sessions", []):
+        sname = smeta["name"]
+        rom_path = Path(smeta["rom"])
+        is_asm = sname.startswith("ASM_") or rom_path.resolve() == th.ASM_ROM_PATH.resolve()
+        impl = "ASM" if is_asm else "GB_C"
+        with th.RomSession(rom_path, f"replay_{sname}") as sess:
+            sess.replay_event_log(smeta["event_log"])
+            shash, _ = sess.capture_screen()
+            snap = (
+                extract_asm_normalized(sess, last_step, last_action)
+                if is_asm
+                else extract_gb_c_normalized(sess, layout, last_step, last_action)
+            )
+            replayed_snaps[impl] = snap
+            session_checks[impl] = {
+                "frames_match": sess.frames_elapsed == smeta["frames_elapsed"],
+                "frames": sess.frames_elapsed,
+                "expected_frames": smeta["frames_elapsed"],
+                "screen_match": shash == smeta["screen_hash"],
+                "screen_hash": shash,
+                "expected_screen_hash": smeta["screen_hash"],
+            }
+
+    nat_script = payload.get("extra", {}).get("native_script", "")
+    if nat_script:
+        env = dict(os.environ)
+        msys_bin = "C:/msys64/ucrt64/bin"
+        if os.name == "nt" and Path(msys_bin).exists():
+            env["PATH"] = msys_bin + os.pathsep + env.get("PATH", "")
+        proc = subprocess.run(
+            [str(NATIVE_RUNNER_EXE), str(th.ASM_ROM_PATH)],
+            input=nat_script,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=env,
+            check=False,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"native_trace_runner replay failed: {proc.stderr}")
+        n_snaps = [parse_native_normalized(json.loads(ln)) for ln in proc.stdout.splitlines() if ln.strip()]
+        replayed_snaps["NATIVE_C"] = n_snaps[-1]
+
+    return {
+        "bundle_dir": str(bundle_dir),
+        "session_checks": session_checks,
+        "replayed_snaps": replayed_snaps,
+        "original_first_divergence": payload.get("first_divergence"),
+    }
 
 
 def run_differential_trace(
@@ -569,16 +706,36 @@ def run_differential_trace(
             if scenario.initial_hp is not None:
                 bcd_hp = ((scenario.initial_hp // 10) << 4) | (scenario.initial_hp % 10)
                 asm_sess.write_u8(0xC120, bcd_hp)
+            if scenario.initial_poison is not None:
+                asm_sess.write_u8(0xC131, scenario.initial_poison)
 
             asm_snaps = [extract_asm_normalized(asm_sess, 0, "init")]
             for idx, act in enumerate(scenario.actions, 1):
-                th.tap_asm(
-                    asm_sess,
-                    act,
-                    acceptable_states=scenario.asm_acceptable_states,
-                    max_wait=240,
-                    label=f"{scenario.name}_asm_step{idx}_{act}",
-                )
+                if scenario.step_rng_seeds and idx in scenario.step_rng_seeds and "ASM" in scenario.step_rng_seeds[idx]:
+                    rseed, rreason = scenario.step_rng_seeds[idx]["ASM"]
+                    th.seed_asm_rng(asm_sess, rseed, reason=rreason)
+                if "+" in act:
+                    btns = [b.strip() for b in act.split("+") if b.strip()]
+                    for b in btns:
+                        asm_sess.button_press(b)
+                    asm_sess.tick(6)
+                    for b in btns:
+                        asm_sess.button_release(b)
+                    asm_sess.tick(10)
+                    th.wait_asm_ready(
+                        asm_sess,
+                        acceptable_states=scenario.asm_acceptable_states,
+                        max_frames=240,
+                        label=f"{scenario.name}_asm_step{idx}_{act}",
+                    )
+                else:
+                    th.tap_asm(
+                        asm_sess,
+                        act,
+                        acceptable_states=scenario.asm_acceptable_states,
+                        max_wait=240,
+                        label=f"{scenario.name}_asm_step{idx}_{act}",
+                    )
                 asm_snaps.append(extract_asm_normalized(asm_sess, idx, act))
             snapshots["ASM"] = asm_snaps
             rng_interventions["ASM"] = list(asm_sess.rng_interventions)
@@ -600,17 +757,38 @@ def run_differential_trace(
                 c_sess.write_bytes(layout.addr("inventory"), bytes(scenario.initial_inventory[:8]))
             if scenario.initial_hp is not None:
                 c_sess.write_u8(layout.addr("stats.hp"), scenario.initial_hp)
+            if scenario.initial_poison is not None:
+                c_sess.write_u8(layout.addr("combat.poison_turns"), scenario.initial_poison)
 
             c_snaps = [extract_gb_c_normalized(c_sess, layout, 0, "init")]
             for idx, act in enumerate(scenario.actions, 1):
-                th.tap_c(
-                    c_sess,
-                    layout,
-                    act,
-                    acceptable_scenes=(1, 10),
-                    acceptable_substates=scenario.c_acceptable_substates,
-                    label=f"{scenario.name}_gbc_step{idx}_{act}",
-                )
+                if scenario.step_rng_seeds and idx in scenario.step_rng_seeds and "GB_C" in scenario.step_rng_seeds[idx]:
+                    rseed, rreason = scenario.step_rng_seeds[idx]["GB_C"]
+                    th.seed_c_rng(c_sess, layout, rseed, reason=rreason)
+                if "+" in act:
+                    btns = [b.strip() for b in act.split("+") if b.strip()]
+                    for b in btns:
+                        c_sess.button_press(b)
+                    c_sess.tick(6)
+                    for b in btns:
+                        c_sess.button_release(b)
+                    c_sess.tick(10)
+                    th.wait_c_ready(
+                        c_sess,
+                        layout,
+                        acceptable_scenes=(1, 10),
+                        acceptable_substates=scenario.c_acceptable_substates,
+                        label=f"{scenario.name}_gbc_step{idx}_{act}",
+                    )
+                else:
+                    th.tap_c(
+                        c_sess,
+                        layout,
+                        act,
+                        acceptable_scenes=(1, 10),
+                        acceptable_substates=scenario.c_acceptable_substates,
+                        label=f"{scenario.name}_gbc_step{idx}_{act}",
+                    )
                 c_snaps.append(extract_gb_c_normalized(c_sess, layout, idx, act))
             snapshots["GB_C"] = c_snaps
             rng_interventions["GB_C"] = list(c_sess.rng_interventions)
@@ -629,22 +807,26 @@ def run_differential_trace(
                     actions=scenario.actions,
                     initial_inventory=snapshots["GB_C"][0].inventory,
                     initial_hp=scenario.initial_hp,
+                    initial_poison=scenario.initial_poison,
+                    step_rng_seeds=scenario.step_rng_seeds,
                     compare_inventory_with_asm=scenario.compare_inventory_with_asm,
                     asm_acceptable_states=scenario.asm_acceptable_states,
                     c_acceptable_substates=scenario.c_acceptable_substates,
                     repro_cmd=scenario.repro_cmd,
                 )
-            nat_snaps, native_script = _run_native_trace(eff_scen)
+            nat_snaps, native_script, nat_rng_log = _run_native_trace(eff_scen)
             snapshots["NATIVE_C"] = nat_snaps
-            rng_interventions["NATIVE_C"] = [
-                {
-                    "op": "init_floor",
-                    "seed": f"0x{scenario.seed:04X}",
-                    "reason": "pre-window floor generation seed",
-                }
-            ]
+            rng_interventions["NATIVE_C"] = nat_rng_log
 
-        # 4. Pairwise comparison at every action boundary (recording exact first divergence)
+        # 4. Pairwise comparison at every action boundary (failing loudly on unequal snapshot counts!)
+        expected_snaps = len(scenario.actions) + 1
+        for im, snaps in snapshots.items():
+            if len(snaps) != expected_snaps:
+                raise RuntimeError(
+                    f"{scenario.name}: implementation {im} produced {len(snaps)} snapshot(s), "
+                    f"expected {expected_snaps} (init + {len(scenario.actions)} actions)"
+                )
+
         first_divergences: dict[str, PairDivergence | None] = {}
         pairs: list[tuple[str, str]] = []
         for i in range(len(impls)):
@@ -653,29 +835,13 @@ def run_differential_trace(
 
         for li, ri in pairs:
             pkey = f"{li}_vs_{ri}"
-            ls = snapshots[li]
-            rs = snapshots[ri]
-            found: PairDivergence | None = None
-            for step_i in range(min(len(ls), len(rs))):
-                diffs = compare_snapshots(
-                    ls[step_i],
-                    rs[step_i],
-                    compare_inventory_with_asm=scenario.compare_inventory_with_asm,
-                )
-                if diffs:
-                    found = PairDivergence(
-                        left_impl=li,
-                        right_impl=ri,
-                        step_index=step_i,
-                        action=ls[step_i].action,
-                        before_left=ls[step_i - 1].compact_summary() if step_i > 0 else None,
-                        before_right=rs[step_i - 1].compact_summary() if step_i > 0 else None,
-                        after_left=ls[step_i].compact_summary(),
-                        after_right=rs[step_i].compact_summary(),
-                        field_diffs=diffs,
-                    )
-                    break
-            first_divergences[pkey] = found
+            first_divergences[pkey] = compare_snapshot_sequences(
+                li,
+                ri,
+                snapshots[li],
+                snapshots[ri],
+                compare_inventory_with_asm=scenario.compare_inventory_with_asm,
+            )
 
         # 5. Capture reproducible artifact bundle if any pair diverged
         bundle_dir: Path | None = None

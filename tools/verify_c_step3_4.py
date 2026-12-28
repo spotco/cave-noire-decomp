@@ -168,7 +168,7 @@ def scenario_2_monster_spawn_equiv(
 def scenario_3_live_melee_combat_equiv(
     layout: th.GameModelLayout, seed: int, out_dir: Path, rec: th.CheckRecorder, repro_cmd: str
 ) -> None:
-    print("\n=== Scenario 3: Live Approach (Known Auto-Target Divergence) & Melee Damage Formula ===")
+    print("\n=== Scenario 3: Live Approach (Auto-Target Lock-On) & Melee Damage Formula ===")
     # Deterministic seed 0x0105 on Q1 L1 F1 spawns Tarantulas at (3,3) and (3,5) with player at (6,4).
     # No mid-scenario WRAM teleportation is permitted.
     lcg_seed = 0x0105
@@ -206,45 +206,33 @@ def scenario_3_live_melee_combat_equiv(
             )
 
             # Step 2 ("up"): player (5,4)->(4,4) adjacent to slot 0 Tarantula at (3,4).
-            # ASM enters auto-target lock-on ($C125=7, hp=10, slot 1 stays at (3,6));
-            # C currently skips auto-target (substate=0, runs monster turn, hp drops, slot 1 moves to (3,7)).
-            a_st2 = th.tap_asm(asm, "up", acceptable_states=(1, 7), label="s3_step2_up")
-            _, c_sub2 = th.tap_c(c, layout, "up", acceptable_substates=(0, 1), label="s3_step2_up")
+            # Both ASM ($C125=7) and C (SUBSTATE_TARGET_ADJ, auto_target_pending=1) MUST enter
+            # auto-target lock-on WITHOUT running the monster turn (hp=10, slot 1 held at (3,6))!
+            a_st2 = th.tap_asm(asm, "up", acceptable_states=(7,), label="s3_step2_up")
+            _, c_sub2 = th.tap_c(c, layout, "up", acceptable_substates=(SUBSTATE_TARGET_ADJ,), label="s3_step2_up")
             a2 = th.extract_asm_dungeon_state(asm)
             c2 = th.extract_c_dungeon_state(c, layout)
             a_m2 = tuple((m.slot, m.class_id, m.row, m.col, m.hp) for m in th.extract_asm_monsters(asm) if m.room_id == a2.active_room)
             c_m2 = tuple((m.slot, m.class_id, m.row, m.col, m.hp) for m in th.extract_c_monsters(c, layout) if m.room_id == c2.active_room)
 
-            step2_asm = {"c125": a_st2, "phase": "TARGET_ADJ" if a_st2 == 7 else "EXPLORE", "pos": (a2.player_row, a2.player_col), "hp": a2.hp, "monsters": a_m2}
-            step2_c   = {"substate": c_sub2, "phase": "TARGET_ADJ" if c_sub2 == 1 else "EXPLORE", "pos": (c2.player_row, c2.player_col), "hp": c2.hp, "monsters": c_m2}
-            step2_diverged = (
-                step2_asm["phase"] != step2_c["phase"]
-                or step2_asm["hp"] != step2_c["hp"]
-                or step2_asm["monsters"] != step2_c["monsters"]
+            rec.equiv(
+                "Step 2 ('up') seed 0x0105 auto-target lock-on parity (TARGET_ADJ, pos=(4,4), hp=10, monsters held)",
+                ("TARGET_ADJ" if c_sub2 == SUBSTATE_TARGET_ADJ else f"SUB({c_sub2})", c2.player_row, c2.player_col, c2.hp, c_m2),
+                ("TARGET_ADJ" if a_st2 == 7 else f"C125({a_st2})", a2.player_row, a2.player_col, a2.hp, a_m2),
             )
-            rec.expect_divergence(
-                "Step 2 ('up') seed 0x0105 auto-target lock-on & free-hit divergence",
-                diverged=step2_diverged,
-                detail=f"ASM={step2_asm} vs C={step2_c}",
-                state_diff={"ASM": step2_asm, "C": step2_c},
-                first_divergence={
-                    "step_index": 2,
-                    "action": "up",
-                    "before": {"ASM": {"hp": a1.hp, "phase": "EXPLORE", "monsters": a_m1}, "C": {"hp": c1.hp, "phase": "EXPLORE", "monsters": c_m1}},
-                    "after": {"ASM": step2_asm, "C": step2_c},
-                },
-                bug_id="3.4.5C-auto-target",
-            )
+            rec.exact("C auto_target_pending == 1 after step lock-on", c.read_u8(layout.addr("combat.auto_target_pending")), 1)
+            rec.exact("target_kind == TARGET_MONSTER", c.read_u8(layout.addr("combat.target_kind")), TARGET_MONSTER)
+            _, shades = c.capture_screen(out_dir / "01_c_target_monster.png")
+            rec.smoke("targeting screen non-blank", shades >= 3, f"shades={shades}")
 
-            # Both ASM and C naturally have slot 0 Tarantula (class 3, hp=6, def=3) directly above at (3,4) —
-            # verify live CalculateDamage formula parity without ANY WRAM monster teleportation.
+            # Both ASM ($C125=7) and C (SUBSTATE_TARGET_ADJ) are now locked onto slot 0 Tarantula at (3,4) —
+            # confirm A directly on both builds to verify live first-strike CalculateDamage formula parity!
             a_slot0 = next((m for m in th.extract_asm_monsters(asm) if m.room_id == a2.active_room and m.row == a2.player_row - 1 and m.col == a2.player_col), None)
             c_slot0 = next((m for m in th.extract_c_monsters(c, layout) if m.room_id == c2.active_room and m.row == c2.player_row - 1 and m.col == c2.player_col), None)
             rec.require_fixture(a_slot0 is not None, "asm_adjacent_tarantula", f"expected Tarantula at ({a2.player_row - 1},{a2.player_col}) in ASM")
             rec.require_fixture(c_slot0 is not None, "c_adjacent_tarantula", f"expected Tarantula at ({c2.player_row - 1},{c2.player_col}) in C")
             assert a_slot0 is not None and c_slot0 is not None
 
-            # ASM is already in $C125=7 targeting slot 0; confirm A with pre-press RNG seeding.
             # On frames 1 & 3 before Call_001_5c00_CalculateDamage runs, ASM runs 2 VBlank LCG
             # ticks (0x0042 -> 0x0F17 -> 0x1145), so seeding ASM with 0x0042 before pressing A
             # and C with 0x1145 before pressing A feeds the exact same RNG state (0x1145 -> 0x0DE2,
@@ -257,13 +245,6 @@ def scenario_3_live_melee_combat_equiv(
             a_post_hp = th.bcd_to_int(asm.read_u8(0xC5C0 + a_slot0.slot * 16 + 6))
             a_dmg = a_pre_hp - a_post_hp
 
-            # C enters TARGET_ADJ via "up" toward slot 0, then confirms A with exact matching calc_rng (0x1145).
-            th.tap_c(c, layout, "up", acceptable_substates=(SUBSTATE_TARGET_ADJ,), label="s3_c_select_target")
-            rec.exact("direction toward monster enters SUBSTATE_TARGET_ADJ", c.read_u8(layout.addr("combat.substate")), SUBSTATE_TARGET_ADJ)
-            rec.exact("target_kind == TARGET_MONSTER", c.read_u8(layout.addr("combat.target_kind")), TARGET_MONSTER)
-            _, shades = c.capture_screen(out_dir / "01_c_target_monster.png")
-            rec.smoke("targeting screen non-blank", shades >= 3, f"shades={shades}")
-
             c_pre_hp = c.read_u8(layout.monster_field_addr(c_slot0.slot, "hp"))
             th.seed_c_rng(c, layout, calc_rng, reason="pre-press seed matching ASM RNG entering CalculateDamage (0x1145)")
             th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_EXPLORE,), label="s3_c_confirm_attack")
@@ -271,7 +252,7 @@ def scenario_3_live_melee_combat_equiv(
             c_dmg = c_pre_hp - c_post_hp
             rec.exact("returned to SUBSTATE_EXPLORE after attack", c.read_u8(layout.addr("combat.substate")), SUBSTATE_EXPLORE)
             rec.equiv(
-                "live melee damage matches ASM CalculateDamage for identical seed & stats (no teleport)",
+                "live first-strike melee damage matches ASM CalculateDamage for identical seed & stats (no teleport)",
                 (c_dmg, c_post_hp),
                 (a_dmg, a_post_hp),
                 f"pre_hp=({c_pre_hp},{a_pre_hp}), dmg=({c_dmg},{a_dmg}), post_hp=({c_post_hp},{a_post_hp})",
@@ -300,29 +281,29 @@ def scenario_4_items_menu_spells_and_buffs(
             # Damage player to 4/10 HP (Lucky=4)
             c.write_u8(layout.addr("stats.hp"), 4)
 
-            # 4a. Open item menu (B) -> slot 0 is Heal -> press A -> HP 4 + 4 = 8!
-            th.tap_c(c, layout, "b", acceptable_substates=(SUBSTATE_ITEM_MENU,), label="s4_open_menu_heal")
-            rec.exact("B opens SUBSTATE_ITEM_MENU", c.read_u8(layout.addr("combat.substate")), SUBSTATE_ITEM_MENU)
+            # 4a. Open item menu (A on plain floor, matching ASM $36B9) -> slot 0 is Heal -> press A -> HP 4 + 4 = 8!
+            th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_ITEM_MENU,), label="s4_open_menu_heal")
+            rec.exact("A on plain floor opens SUBSTATE_ITEM_MENU", c.read_u8(layout.addr("combat.substate")), SUBSTATE_ITEM_MENU)
             th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_EXPLORE,), label="s4_use_heal")
             rec.exact("Heal ($01) restores HP by Lucky (4 -> 8)", c.read_u8(layout.addr("stats.hp")), 8)
             rec.exact("Item menu closes after use", c.read_u8(layout.addr("combat.substate")), SUBSTATE_EXPLORE)
             rec.exact("Inventory compacts (Attack now slot 0)", c.read_u8(inv_addr + 0), ITEM_ATTACK)
 
             # 4b. Use Attack ($08) -> temp_atk_bonus=4, buff_turns=4 (5 set, then post-turn ticks to 4!)
-            th.tap_c(c, layout, "b", acceptable_substates=(SUBSTATE_ITEM_MENU,), label="s4_open_menu_atk")
+            th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_ITEM_MENU,), label="s4_open_menu_atk")
             th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_EXPLORE,), label="s4_use_atk")
             rec.exact("Attack ($08) sets active_buff=0x08", c.read_u8(layout.addr("combat.active_buff")), ITEM_ATTACK)
             rec.exact("Attack ($08) sets temp_atk_bonus=4", c.read_u8(layout.addr("combat.temp_atk_bonus")), 4)
             rec.exact("Attack ($08) buff_turns=4 after post-turn tick", c.read_u8(layout.addr("combat.buff_turns")), 4)
 
             # 4c. Use Cloak ($0A) (now slot 0) -> clears temp_atk_bonus, sets active_buff=0x0A
-            th.tap_c(c, layout, "b", acceptable_substates=(SUBSTATE_ITEM_MENU,), label="s4_open_menu_cloak")
+            th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_ITEM_MENU,), label="s4_open_menu_cloak")
             th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_EXPLORE,), label="s4_use_cloak")
             rec.exact("Cloak ($0A) sets active_buff=0x0A", c.read_u8(layout.addr("combat.active_buff")), ITEM_CLOAK)
             rec.exact("Cloak ($0A) clears temp_atk_bonus to 0", c.read_u8(layout.addr("combat.temp_atk_bonus")), 0)
 
             # 4d. Use Lamplit ($0D) (now slot 0) -> illuminates entire dark room!
-            th.tap_c(c, layout, "b", acceptable_substates=(SUBSTATE_ITEM_MENU,), label="s4_open_menu_lamplit")
+            th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_ITEM_MENU,), label="s4_open_menu_lamplit")
             th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_EXPLORE,), label="s4_use_lamplit")
             snap_lit = th.extract_c_dungeon_state(c, layout)
             rm_lit = snap_lit.rooms[snap_lit.active_room - 1]
@@ -337,7 +318,7 @@ def scenario_4_items_menu_spells_and_buffs(
             c.write_u8(layout.monster_field_addr(34, "col"), 2)
             c.write_u8(layout.monster_field_addr(34, "hp"), 5)
             rep_a = c.read_u8(layout.addr("combat.replace_class_a"))
-            th.tap_c(c, layout, "b", acceptable_substates=(SUBSTATE_ITEM_MENU,), label="s4_open_menu_change")
+            th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_ITEM_MENU,), label="s4_open_menu_change")
             th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_EXPLORE,), label="s4_use_change")
             rec.exact("Change ($13) transforms room Crab to replace_class_a", c.read_u8(layout.monster_field_addr(34, "class_id")), rep_a)
 
@@ -362,7 +343,7 @@ def scenario_4_items_menu_spells_and_buffs(
             c.write_u8(layout.monster_field_addr(33, "row"), fr)
             c.write_u8(layout.monster_field_addr(33, "col"), fc)
             c.write_u8(layout.monster_field_addr(33, "hp"), 6)
-            th.tap_c(c, layout, "b", acceptable_substates=(SUBSTATE_ITEM_MENU,), label="s4_open_menu_fire")
+            th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_ITEM_MENU,), label="s4_open_menu_fire")
             th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_AIM_CURSOR,), label="s4_enter_aim_fire")
             rec.exact("Fire ($03) enters SUBSTATE_AIM_CURSOR", c.read_u8(layout.addr("combat.substate")), SUBSTATE_AIM_CURSOR)
             th.tap_c(c, layout, fire_btn, acceptable_substates=(SUBSTATE_AIM_CURSOR,), label="s4_move_aim_fire")

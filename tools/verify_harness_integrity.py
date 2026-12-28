@@ -31,6 +31,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import diff_engine as de  # noqa: E402
 import test_harness as th  # noqa: E402
 import verify_c_step3_2 as s32  # noqa: E402
 
@@ -245,6 +246,85 @@ def test_no_raw_pyboy_bypasses(rec: th.CheckRecorder) -> None:
         )
 
 
+def test_diff_snapshot_count_and_bundle_replay(
+    layout: th.GameModelLayout, tmp_root: Path, rec: th.CheckRecorder
+) -> None:
+    print("\n=== Harness Test 6: Unequal Snapshot Count Rejection & 3-Way Divergence Bundle Replay ===")
+    with rec.scenario("harness_diff_count_and_bundle_replay", mandatory=True, min_assertions=8):
+        # 6a. Unequal snapshot counts MUST produce an explicit PairDivergence (never silently truncate)
+        dummy_snap = de.NormalizedSnapshot(
+            impl="ASM", step_index=0, action="init", turn_phase="EXPLORE", raw_phase=1,
+            target={"kind": "NONE", "slot": 0, "row": 0, "col": 0},
+            player={"active_room": 1, "row": 3, "col": 4, "facing": 3, "hp": 10, "max_hp": 10,
+                    "attack": 4, "defense": 4, "lucky": 4, "eff_attack": 4, "eff_defense": 4, "run_outcome": 0},
+            status={"poison_turns": 0, "active_buff": 0, "buff_turns": 0, "room_entry_mercy": 0},
+            quest={"quest_type": 1, "quest_level": 1, "quest_target": 3, "quest_progress": 0,
+                   "quest_complete": 0, "floor": 1, "room_count": 1, "is_dark_floor": 0},
+            inventory=(1, 0, 0, 0, 0, 0, 0, 0),
+            active_room_tiles=(), active_room_dark_rows=(), monsters=(), rng_state=0x0105,
+        )
+        dummy_c = de.NormalizedSnapshot(**{**dummy_snap.to_dict(), "impl": "GB_C", "raw_phase": 0})
+        div_cnt = de.compare_snapshot_sequences("ASM", "GB_C", [dummy_snap, dummy_snap], [dummy_c])
+        rec.exact("unequal snapshot counts produce non-None PairDivergence", div_cnt is not None, True)
+        assert div_cnt is not None
+        rec.exact(
+            "unequal snapshot count diff reports exact counts",
+            div_cnt.field_diffs.get("snapshot_count"),
+            {"ASM": 2, "GB_C": 1},
+        )
+
+        # 6b. Capture a real 3-way divergence bundle via synthetic initial_hp mismatch (ASM=10, GB_C/NATIVE_C=7)
+        #     and verify `replay_divergence_bundle()` reproduces frames, screens, and exact divergence from scratch!
+        scen_asm_ok = de.TraceScenario(
+            name="synthetic_3way_bundle_replay",
+            quest_type=1,
+            quest_level=1,
+            floor=2,
+            seed=0x0C00,
+            actions=("left",),
+            repro_cmd="python tools/verify_harness_integrity.py",
+        )
+        # Force a clean controlled divergence by capturing ASM vs GB_C/NATIVE_C with synthetic HP write
+        with th.RomSession(th.ASM_ROM_PATH, "ASM_syn_div") as asm, th.RomSession(th.C_ROM_PATH, "GB_C_syn_div") as c:
+            s32.enter_asm_dungeon(asm, quest_type=1, floor=2, seed=0x0C00, quest_level=1)
+            th.wait_asm_ready(asm, acceptable_states=(1,), max_frames=120)
+            s32.enter_c_dungeon(c, layout, quest_type=1, floor=2, seed=0x0C00, quest_level=1)
+            c.write_u8(layout.addr("stats.hp"), 7)  # deliberate synthetic divergence (ASM=10 vs C=7)
+            th.tap_asm(asm, "left", acceptable_states=(1, 7))
+            th.tap_c(c, layout, "left", acceptable_substates=(0, 1))
+            a_snap = de.extract_asm_normalized(asm, 1, "left")
+            c_snap = de.extract_gb_c_normalized(c, layout, 1, "left")
+            nat_snaps, nat_script, _ = de._run_native_trace(
+                de.TraceScenario(
+                    name="synthetic_3way_bundle_replay",
+                    quest_type=1, quest_level=1, floor=2, seed=0x0C00,
+                    actions=("left",), initial_inventory=c_snap.inventory, initial_hp=7,
+                )
+            )
+            diffs = de.compare_snapshots(a_snap, c_snap)
+            bdir = th.capture_failure_bundle(
+                suite_name="selftest_diff_bundle",
+                label="syn_hp_div",
+                detail="synthetic HP divergence for verbatim 3-way bundle replay verification",
+                seed=0x0C00,
+                repro_cmd=scen_asm_ok.repro_cmd,
+                state_diff={"ASM_vs_GB_C": diffs},
+                sessions=(asm, c),
+                out_root=tmp_root,
+                outcome="DIVERGENCE",
+                first_divergence={"step_index": 1, "action": "left", "field_diffs": diffs},
+                extra={"implementations": ["ASM", "GB_C", "NATIVE_C"], "actions": ["left"], "native_script": nat_script},
+            )
+
+        rep = de.replay_divergence_bundle(bdir, layout=layout)
+        rec.repro("replayed ASM frames & screen hash match bundle", (rep["session_checks"]["ASM"]["frames_match"], rep["session_checks"]["ASM"]["screen_match"]), (True, True))
+        rec.repro("replayed GB_C frames & screen hash match bundle", (rep["session_checks"]["GB_C"]["frames_match"], rep["session_checks"]["GB_C"]["screen_match"]), (True, True))
+        rec.repro("replayed ASM vs GB_C divergence reproduces exact HP diff (10 vs 7)", (rep["replayed_snaps"]["ASM"].player["hp"], rep["replayed_snaps"]["GB_C"].player["hp"]), (10, 7))
+        rec.repro("replayed NATIVE_C matches GB_C (HOST-PARITY)", de.compare_snapshots(rep["replayed_snaps"]["GB_C"], rep["replayed_snaps"]["NATIVE_C"]), {})
+        rec.exact("replayed ASM vs NATIVE_C reproduces exact HP diff", rep["replayed_snaps"]["NATIVE_C"].player["hp"], 7)
+        rec.exact("bundle repro.json includes native_script", bool(nat_script), True)
+
+
 def main() -> int:
     layout = th.GameModelLayout.load()
     tmp_root = th.FAILURE_ROOT / "_selftest_harness_integrity"
@@ -258,6 +338,7 @@ def main() -> int:
         test_failed_assertion_and_xfail_distinction(layout, tmp_root, rec)
         test_full_event_log_replay_all_ops(layout, tmp_root, rec)
         test_no_raw_pyboy_bypasses(rec)
+        test_diff_snapshot_count_and_bundle_replay(layout, tmp_root, rec)
     finally:
         if tmp_root.exists():
             shutil.rmtree(tmp_root)

@@ -889,16 +889,22 @@ void status_tick_turn(GameModel *m) {
         return;
     }
 
-    /* 1. Poison tick (Call_000_3734 + $33B6): -1 HP/turn, then decrement timer */
+    /* 1. Poison tick (exact Bank 0 $33B6-$33C5 + $0B46 Call_000_3734):
+     *    Decrement poison_turns FIRST; only if still > 0 after decrement, deal 1 HP
+     *    damage (so initial poison_turns=5 deals 4 HP total across turns 1..4 and cures
+     *    cleanly with 0 damage on turn 5).
+     */
     if (m->combat.poison_turns > 0u) {
-        if (m->stats.hp > 1u) {
-            m->stats.hp--;
-        } else {
-            m->stats.hp = 0u;
-            m->dungeon.run_outcome      = RUN_GAME_OVER;
-            m->dungeon.last_world_event = WORLD_EVENT_PLAYER_DIED;
-        }
         m->combat.poison_turns--;
+        if (m->combat.poison_turns > 0u) {
+            if (m->stats.hp > 1u) {
+                m->stats.hp--;
+            } else {
+                m->stats.hp = 0u;
+                m->dungeon.run_outcome      = RUN_GAME_OVER;
+                m->dungeon.last_world_event = WORLD_EVENT_PLAYER_DIED;
+            }
+        }
         m->dungeon.view_dirty |= VIEW_DIRTY_HUD;
         if (m->dungeon.run_outcome != RUN_ACTIVE) {
             return;

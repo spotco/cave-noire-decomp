@@ -16,6 +16,7 @@
  *   init_floor <quest_type> <quest_level> <floor> <seed_hex>
  *   set_inv <i0> <i1> <i2> <i3> <i4> <i5> <i6> <i7>
  *   set_hp <hp>
+ *   set_poison <turns>
  *   seed_rng <seed_hex> [reason...]
  *   step <action>       (up|down|left|right|a|b|start|select|b+right|...)
  *   snapshot [label]
@@ -178,11 +179,12 @@ static void emit_snapshot(const GameModel *m, int step_index, const char *action
            (unsigned)cn_effective_defense(m),
            (unsigned)m->dungeon.run_outcome);
 
-    /* Status state (room_entry_mercy unavailable in C until Step 3.4.5C) */
-    printf("\"status\":{\"poison_turns\":%u,\"active_buff\":%u,\"buff_turns\":%u,\"room_entry_mercy\":null},",
+    /* Status state (including ASM $C25F room_entry_mercy) */
+    printf("\"status\":{\"poison_turns\":%u,\"active_buff\":%u,\"buff_turns\":%u,\"room_entry_mercy\":%u},",
            (unsigned)m->combat.poison_turns,
            (unsigned)m->combat.active_buff,
-           (unsigned)m->combat.buff_turns);
+           (unsigned)m->combat.buff_turns,
+           (unsigned)m->combat.room_entry_mercy);
 
     /* Quest & floor */
     printf("\"quest\":{\"quest_type\":%u,\"quest_level\":%u,\"quest_target\":%u,"
@@ -322,6 +324,11 @@ int main(int argc, char **argv) {
             unsigned hp = 10u;
             if (sscanf(line, "%*s %u", &hp) == 1) {
                 m.stats.hp = (uint8_t)hp;
+            }
+        } else if (strcmp(cmd, "set_poison") == 0) {
+            unsigned pt = 0u;
+            if (sscanf(line, "%*s %u", &pt) == 1) {
+                m.combat.poison_turns = (uint8_t)pt;
             }
         } else if (strcmp(cmd, "seed_rng") == 0) {
             unsigned seed = 0u;

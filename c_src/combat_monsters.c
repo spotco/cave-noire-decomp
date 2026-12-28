@@ -290,6 +290,15 @@ uint8_t combat_calculate_damage(
         /* Exact Bank1_5D22_CheckLowPlayerHP: HP < 3 switches to desperate table 1 */
         tbl_idx = (m->stats.hp < 3u) ? 1u : 0u;
     } else {
+        /* Exact Bank 1 $5C14-$5C2B: room-entry anti-ambush mercy ($C25F != 0)
+         * bypasses the combat table completely: 0 dmg if player HP < 2, else rng(2) (0 or 1).
+         */
+        if (m->combat.room_entry_mercy != 0u) {
+            if (m->stats.hp < 2u) {
+                return 0u;
+            }
+            return cn_rng_next(&m->rng_state, 2u);
+        }
         atk     = ms->attack;
         def     = cn_effective_defense(m);
         def_hp  = m->stats.hp;
