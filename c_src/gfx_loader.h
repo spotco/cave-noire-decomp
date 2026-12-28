@@ -32,6 +32,7 @@ void gfx_load_name_entry_screen(void);
 void gfx_load_character_sheet_screen(uint8_t avatar);
 void gfx_load_item_loadout_screen(void);
 void gfx_load_dungeon_item_menu_bg(void);
+void gfx_load_pause_menu_bg(void);
 void gfx_load_pickup_gold_bg(void);
 void gfx_load_pickup_item_bg(uint8_t item_id);
 void gfx_load_floor_map_bg(void);

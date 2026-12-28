@@ -1115,6 +1115,7 @@ CnStatus cn_view_ui(const CnGame *g, CnUiView *out) {
     out->loadout_revealed    = m->ui.loadout_revealed;
     out->loadout_timer       = m->ui.loadout_timer;
     out->frame_ticks         = m->ui.frame_ticks;
+    out->bgm_muted           = m->ui.bgm_muted;
     out->target_kind         = m->combat.target_kind;
     out->target_slot         = m->combat.target_slot;
     out->auto_target_pending = m->combat.auto_target_pending;
@@ -1149,6 +1150,7 @@ CnStatus cn_view_dungeon(const CnGame *g, CnDungeonView *out) {
     out->warp_a_room     = d->warp_a_room;
     out->warp_b_room     = d->warp_b_room;
     out->overlay_count   = d->overlay_count;
+    out->visited_rooms   = d->visited_rooms;
     memcpy(out->floor_grid, d->floor_grid, DUNGEON_GRID_CELLS);
     return CN_OK;
 }

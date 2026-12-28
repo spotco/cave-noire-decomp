@@ -165,6 +165,8 @@ def _asm_turn_phase(session: th.RomSession) -> tuple[str, int]:
     c008 = session.read_u8(0xC008)
     c125 = session.read_u8(0xC125)
     hp = th.bcd_to_int(session.read_u8(0xC120))
+    if c008 == 0:
+        return "TITLE", c125
     if c008 == 4:
         return "GUILD", c125
     if hp == 0:
@@ -183,6 +185,12 @@ def _asm_turn_phase(session: th.RomSession) -> tuple[str, int]:
         return "POPUP_ITEM", c125
     if c125 == 0x0E:
         return "POPUP_STAT", c125
+    if c125 == 0x0F:
+        return "PAUSE_MENU", c125
+    if c125 == 0x10:
+        return "PAUSE_STATUS", c125
+    if c125 == 0x11:
+        return "PAUSE_MAP", c125
     if c125 == 0x18:
         return "POPUP_ORB", c125
     if c125 in (8, 0x0B):
@@ -295,6 +303,8 @@ def extract_asm_normalized(
 
 
 def _c_turn_phase(scene: int, substate: int, run_outcome: int, popup_kind: int = 0) -> str:
+    if scene == 0:
+        return "TITLE"
     if scene == 1:
         return "GUILD"
     if run_outcome == 1:
@@ -315,6 +325,9 @@ def _c_turn_phase(scene: int, substate: int, run_outcome: int, popup_kind: int =
         3: "AIM_CURSOR",
         4: "ADJ_ITEM",
         5: "ITEM_SLOT",
+        7: "PAUSE_MENU",
+        8: "PAUSE_STATUS",
+        9: "PAUSE_MAP",
     }.get(substate, f"OTHER({substate})")
 
 
@@ -500,7 +513,7 @@ class TraceScenario:
     compare_inventory_with_asm: bool = False
     asm_acceptable_states: tuple[int, ...] = (1, 6, 7)
     asm_max_wait: int = 240
-    c_acceptable_substates: tuple[int, ...] = (0, 1, 2, 3, 4, 5, 6)
+    c_acceptable_substates: tuple[int, ...] = (0, 1, 2, 3, 4, 5, 6, 7, 8, 9)
     repro_cmd: str = ""
 
 
@@ -1102,7 +1115,7 @@ def run_differential_trace(
                     th.wait_c_ready(
                         c_sess,
                         layout,
-                        acceptable_scenes=(1, 10),
+                        acceptable_scenes=(0, 1, 10),
                         acceptable_substates=scenario.c_acceptable_substates,
                         label=f"{scenario.name}_gbc_step{idx}_{act}",
                     )
@@ -1111,7 +1124,7 @@ def run_differential_trace(
                         c_sess,
                         layout,
                         act,
-                        acceptable_scenes=(1, 10),
+                        acceptable_scenes=(0, 1, 10),
                         acceptable_substates=scenario.c_acceptable_substates,
                         label=f"{scenario.name}_gbc_step{idx}_{act}",
                     )

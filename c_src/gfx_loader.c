@@ -448,10 +448,12 @@ void gfx_load_guild_stats_screen(void) {
     gfx_execute_command_stream(ASSET_BANK_6, 0x400Bu);
 }
 
-/* Quest / Level Select Map (Bank1_5F7D -> Call_000_1bc5) */
+/* Quest / Level Select Map (Bank1_5F7D -> Call_000_1bc5).
+ * Note: ASM Call_000_1bc5 preserves VRAM from Guild (including tile $7F byte 15
+ * at $97FF = 0x8F), which carries through to Quest Confirm (Call_000_1bd7).
+ */
 void gfx_load_quest_select_screen(void) {
     core_lcd_off();
-    core_clear_vram();
     core_clear_oam();
     core_set_scroll(0u, 0u, 7u, 0x90u);
     core_set_palettes(0xE4u, 0xE4u, 0xD0u);
@@ -460,10 +462,13 @@ void gfx_load_quest_select_screen(void) {
     core_lcd_on();
 }
 
-/* Quest Confirmation Scroll + Mission Text (Bank1_60FB -> Call_000_1bd7) */
+/* Quest Confirmation Scroll + Mission Text (Bank1_60FB -> Call_000_1bd7).
+ * Note: ASM Call_000_1bd7 intentionally does NOT clear VRAM between Quest Select
+ * and Quest Confirm; Bank 6 $701A decompresses 2,047 bytes ($9000..$97FE),
+ * preserving tile $7F byte 15 ($97FF = 0x8F) from Quest Select.
+ */
 void gfx_load_quest_confirm_screen_for(uint8_t quest_type) {
     core_lcd_off();
-    core_clear_vram();
     core_clear_oam();
     core_set_scroll(0u, 0u, 7u, 0x90u);
     core_set_palettes(0xE4u, 0xE4u, 0xD0u);
@@ -530,6 +535,20 @@ void gfx_load_dungeon_item_menu_bg(void) {
     core_set_palettes(0xE4u, 0xE4u, 0xD0u);
     gfx_execute_command_stream(ASSET_BANK_6, 0x4A94u);
     gfx_decompress_rle_with_dest_banked(ASSET_BANK_6, 0x4D97u);
+}
+
+/* Dungeon Pause Menu BG (Bank1_650F -> Call_000_1c22_LoadTilePatterns). */
+void gfx_load_pause_menu_bg(void) {
+    core_lcd_off();
+    core_clear_vram();
+    core_clear_oam();
+    core_set_scroll(0u, 0u, 7u, 0x90u);
+    core_set_palettes(0xE4u, 0xE4u, 0xD0u);
+    gfx_decompress_rle_banked(ASSET_BANK_6, 0x8000u, 0x45C4u);
+    gfx_decompress_rle_banked(ASSET_BANK_6, 0x8040u, 0x448Eu);
+    gfx_execute_command_stream(ASSET_BANK_5, 0x6170u);
+    gfx_decompress_rle_with_dest_banked(ASSET_BANK_5, 0x6534u);
+    core_lcd_on();
 }
 
 /* Gold Pickup Popup BG (Jump_001_5003 -> Call_000_1af2). */

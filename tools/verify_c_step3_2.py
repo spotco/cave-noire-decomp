@@ -352,8 +352,27 @@ def scenario_1_c_entry_repro_and_themes(
         d1, s1 = c1.capture_screen(out_dir / "01_dungeon_monster_b1f.png")
         rec.smoke("Monster B1F rendered non-blank", s1 >= 3, f"shades={s1}, hash={d1}")
 
-        c1.tap("start", 6, 30)
-        rec.exact("START exits SCENE_DUNGEON -> SCENE_GUILD (1)", c1.read_u8(layout.addr("scene")), 1, "GUILD")
+        turns_before = c1.read_u16_le(layout.addr("dungeon.turn_count"))
+        c1.tap("start", 6, 20)
+        rec.exact("START enters SUBSTATE_PAUSE_MENU (7)", c1.read_u8(layout.addr("combat.substate")), 7, "PAUSE_MENU")
+        rec.exact("START keeps SCENE_DUNGEON (10)", c1.read_u8(layout.addr("scene")), 10, "DUNGEON")
+        c1.tap("b", 6, 20)
+        rec.exact("B exits Pause Menu -> SUBSTATE_EXPLORE (0)", c1.read_u8(layout.addr("combat.substate")), 0, "EXPLORE")
+        rec.exact("Pause open+close consumes 0 turns", c1.read_u16_le(layout.addr("dungeon.turn_count")), turns_before)
+
+        # Navigate Pause -> Retire (option 3) and confirm with START+A+B -> SCENE_TITLE (0)
+        c1.tap("start", 6, 15)
+        for _ in range(3):
+            c1.tap("down", 6, 10)
+        c1.button_press("start")
+        c1.button_press("a")
+        c1.button_press("b")
+        c1.tick(8)
+        c1.button_release("b")
+        c1.button_release("a")
+        c1.button_release("start")
+        c1.tick(20)
+        rec.exact("Pause Retire (START+A+B) exits -> SCENE_TITLE (0)", c1.read_u8(layout.addr("scene")), 0, "TITLE")
 
     with th.RomSession(th.C_ROM_PATH, "C_run2") as c2:
         rec.set_repro_context(sessions=(c2,), seed=seed, repro_cmd=repro_cmd)

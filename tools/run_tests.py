@@ -195,6 +195,7 @@ def main() -> int:
         ("step3_4_5g_stress_edges", "3-WAY EDGES+4Q"),
         ("step3_4_7_alt_frontend", "4-WAY TUI+SRAM"),
         ("step3_5_visual", "TIER1-3+APU"),
+        ("step3_5_1_hardening", "PAUSE+AUD-NEG+E2E"),
     ]
     if args.fast:
         for sname, stier in pyboy_suites:
@@ -302,6 +303,13 @@ def main() -> int:
                 "step3_5_visual",
                 "TIER1-3+APU",
                 sub([sys.executable, str(TOOLS_DIR / "verify_c_step3_5_visual.py")], REPO_ROOT),
+            )
+        )
+        results.append(
+            run_suite(
+                "step3_5_1_hardening",
+                "PAUSE+AUD-NEG+E2E",
+                sub([sys.executable, str(TOOLS_DIR / "verify_c_step3_5_1.py")], REPO_ROOT),
             )
         )
 

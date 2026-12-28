@@ -32,6 +32,25 @@ static const uint16_t ITEM_SLOT_BG_ADDR[8] = {
     0x9943u, 0x9947u, 0x994Bu, 0x994Fu
 };
 
+/* Exact Bank 1 $6770 16x4 Floor Map room metatile table indexed by (open_exits & 0x0F). */
+static const uint8_t FLOOR_MAP_EXITS_TILES[16][4] = {
+    { 0x01u, 0x03u, 0x02u, 0x04u }, { 0x05u, 0x06u, 0x02u, 0x04u },
+    { 0x01u, 0x0Bu, 0x02u, 0x0Cu }, { 0x05u, 0x0Fu, 0x02u, 0x0Cu },
+    { 0x01u, 0x03u, 0x09u, 0x0Au }, { 0x05u, 0x06u, 0x09u, 0x0Au },
+    { 0x01u, 0x0Bu, 0x09u, 0x0Eu }, { 0x05u, 0x0Fu, 0x09u, 0x0Eu },
+    { 0x07u, 0x03u, 0x08u, 0x04u }, { 0x10u, 0x06u, 0x08u, 0x04u },
+    { 0x07u, 0x0Bu, 0x08u, 0x0Cu }, { 0x10u, 0x0Fu, 0x08u, 0x0Cu },
+    { 0x07u, 0x03u, 0x0Du, 0x0Au }, { 0x10u, 0x06u, 0x0Du, 0x0Au },
+    { 0x07u, 0x0Bu, 0x0Du, 0x0Eu }, { 0x10u, 0x0Fu, 0x0Du, 0x0Eu }
+};
+
+/* Exact Bank 1 $654D Pause Menu cursor Y coordinates for Map / Status / BGM / Retire. */
+static const uint8_t PAUSE_MENU_CURSOR_Y[4] = { 0x28u, 0x40u, 0x58u, 0x78u };
+
+/* Cached Pause Floor Map active-room marker screen coordinates (Call_001_6737). */
+static uint8_t g_pause_map_marker_y;
+static uint8_t g_pause_map_marker_x;
+
 /* Exact Bank 0 $3A4D X positions for Use / Drop / Close action hand. */
 static const uint8_t ITEM_ACTION_X[3] = { 0x18u, 0x40u, 0x68u };
 
@@ -111,62 +130,66 @@ static void ov_write_item_slots_vram(const GameModel *m) {
     }
 }
 
-static void ov_draw_stat_name_bg(const GameModel *m) {
-    uint8_t *row_top = (uint8_t *)0x9842u;
-    uint8_t *row_bot = (uint8_t *)0x9862u;
-    uint8_t i;
-    for (i = 0u; i < MODEL_NAME_LEN; i++) {
-        uint8_t ch = m->profile.name[i];
-        if (ch == MODEL_NAME_CHAR_SPACE) {
-            row_top[i] = 0x00u;
-            row_bot[i] = 0x00u;
-        } else {
-            uint8_t tile = (uint8_t)(0x80u + (ch << 1));
-            row_top[i] = tile;
-            row_bot[i] = (uint8_t)(tile + 1u);
-        }
-    }
-}
-
-/* Port of Call_001_6637_DrawCenteredMetatileGrid for Floor Map / Orb Scan. */
-static void ov_draw_floor_map_grid(const GameModel *m) {
+/* Exact port of Call_001_6637_DrawCenteredMetatileGrid ($6637-$675F):
+ *   - Computes min/max row & col over VISITED rooms only (visited_only=true), or all rooms.
+ *   - Center offsets: off_r = 3 - ((min_r + max_r) >> 1), off_c = 3 - ((min_c + max_c) >> 1).
+ *   - Writes exact Bank 1 $6770 2x2 open_exits tiles at 0x9820 + (dr << 6) + (dc << 1) + 2.
+ *   - Caches active-room marker position ((dr << 4) + 0x18, (dc << 4) + 0x18) for OAM.
+ */
+static void ov_draw_floor_map_grid(const GameModel *m, bool visited_only) {
     const DungeonState *d = &m->dungeon;
     uint8_t min_r = 7u, max_r = 0u, min_c = 7u, max_c = 0u;
     uint8_t r, c;
-    uint8_t off_r, off_c;
+    int8_t off_r, off_c;
+
+    g_pause_map_marker_y = 0u;
+    g_pause_map_marker_x = 0u;
 
     for (r = 0u; r < DUNGEON_GRID_DIM; r++) {
         for (c = 0u; c < DUNGEON_GRID_DIM; c++) {
-            if (d->floor_grid[r * DUNGEON_GRID_DIM + c] != 0u) {
-                if (r < min_r) min_r = r;
-                if (r > max_r) max_r = r;
-                if (c < min_c) min_c = c;
-                if (c > max_c) max_c = c;
+            uint8_t rid = d->floor_grid[r * DUNGEON_GRID_DIM + c];
+            if (rid == 0u || rid > d->room_count) {
+                continue;
             }
+            if (visited_only && ((d->visited_rooms & (uint16_t)(1u << (rid - 1u))) == 0u)) {
+                continue;
+            }
+            if (r < min_r) min_r = r;
+            if (r > max_r) max_r = r;
+            if (c < min_c) min_c = c;
+            if (c > max_c) max_c = c;
         }
     }
     if (min_r > max_r) {
         return;
     }
-    off_r = (uint8_t)(8u - (uint8_t)((max_r - min_r + 1u)));
-    off_c = (uint8_t)(10u - (uint8_t)((max_c - min_c + 1u)));
+    off_r = (int8_t)(3 - (int8_t)((min_r + max_r) >> 1));
+    off_c = (int8_t)(3 - (int8_t)((min_c + max_c) >> 1));
 
-    for (r = min_r; r <= max_r; r++) {
-        for (c = min_c; c <= max_c; c++) {
+    for (r = 0u; r < DUNGEON_GRID_DIM; r++) {
+        for (c = 0u; c < DUNGEON_GRID_DIM; c++) {
             uint8_t rid = d->floor_grid[r * DUNGEON_GRID_DIM + c];
-            if (rid == 0u) {
+            if (rid == 0u || rid > d->room_count) {
+                continue;
+            }
+            if (visited_only && ((d->visited_rooms & (uint16_t)(1u << (rid - 1u))) == 0u)) {
                 continue;
             }
             {
-                uint8_t ty = (uint8_t)(off_r + (uint8_t)((r - min_r) << 1));
-                uint8_t tx = (uint8_t)(off_c + (uint8_t)((c - min_c) << 1));
-                uint8_t *bg0 = (uint8_t *)(0x9800u + ((uint16_t)ty << 5) + tx);
+                uint8_t dr = (uint8_t)((int8_t)r + off_r);
+                uint8_t dc = (uint8_t)((int8_t)c + off_c);
+                uint8_t exits = d->rooms[rid - 1u].open_exits & 0x0Fu;
+                const uint8_t *t4 = FLOOR_MAP_EXITS_TILES[exits];
+                uint8_t *bg0 = (uint8_t *)(0x9820u + ((uint16_t)dr << 6) + ((uint16_t)dc << 1) + 2u);
                 uint8_t *bg1 = bg0 + 32;
-                uint8_t base = (rid == d->active_room) ? 0x0Cu : 0x08u;
-                bg0[0] = base;
-                bg0[1] = (uint8_t)(base + 1u);
-                bg1[0] = (uint8_t)(base + 2u);
-                bg1[1] = (uint8_t)(base + 3u);
+                bg0[0] = t4[0];
+                bg0[1] = t4[1];
+                bg1[0] = t4[2];
+                bg1[1] = t4[3];
+                if (rid == d->active_room) {
+                    g_pause_map_marker_y = (uint8_t)((dr << 4) + 0x18u);
+                    g_pause_map_marker_x = (uint8_t)((dc << 4) + 0x18u);
+                }
             }
         }
     }
@@ -180,6 +203,15 @@ uint8_t dungeon_overlay_mode_for(const GameModel *m) {
     if (m->dungeon.run_outcome == RUN_GAME_OVER) {
         return DUNGEON_OV_OUTCOME_OVER;
     }
+    if (sub == SUBSTATE_PAUSE_MENU) {
+        return DUNGEON_OV_PAUSE_MENU;
+    }
+    if (sub == SUBSTATE_PAUSE_STATUS) {
+        return DUNGEON_OV_POPUP_STAT;
+    }
+    if (sub == SUBSTATE_PAUSE_MAP) {
+        return DUNGEON_OV_PAUSE_MAP;
+    }
     if (sub == SUBSTATE_ITEM_MENU || sub == SUBSTATE_ITEM_SLOT) {
         return DUNGEON_OV_ITEM_MENU;
     }
@@ -188,7 +220,8 @@ uint8_t dungeon_overlay_mode_for(const GameModel *m) {
             case POPUP_PICKUP_GOLD: return DUNGEON_OV_POPUP_GOLD;
             case POPUP_PICKUP_ITEM: return DUNGEON_OV_POPUP_ITEM;
             case POPUP_STAT:        return DUNGEON_OV_POPUP_STAT;
-            case POPUP_ORB_SCAN:    return DUNGEON_OV_POPUP_SCAN;
+            /* Orb Scan ($C125=$18) stays in the live dungeon room in ASM (no screen switch). */
+            case POPUP_ORB_SCAN:    return DUNGEON_OV_NONE;
             default:                return DUNGEON_OV_NONE;
         }
     }
@@ -202,6 +235,14 @@ void dungeon_overlay_enter(const GameModel *m, uint8_t ov_mode) {
             ov_write_item_slots_vram(m);
             core_lcd_on();
             break;
+        case DUNGEON_OV_PAUSE_MENU:
+            gfx_load_pause_menu_bg();
+            break;
+        case DUNGEON_OV_PAUSE_MAP:
+            gfx_load_floor_map_bg();
+            ov_draw_floor_map_grid(m, true);
+            core_lcd_on();
+            break;
         case DUNGEON_OV_POPUP_GOLD:
             gfx_load_pickup_gold_bg();
             break;
@@ -209,14 +250,12 @@ void dungeon_overlay_enter(const GameModel *m, uint8_t ov_mode) {
             gfx_load_pickup_item_bg(m->combat.pending_pickup_id);
             break;
         case DUNGEON_OV_POPUP_STAT:
+            /* Exact Bank 1 Call_001_5d75: name is rendered via OAM sprites (Y=32, X=24+i*8), not BG. */
             gfx_load_character_sheet_screen(m->profile.avatar);
-            core_lcd_off();
-            ov_draw_stat_name_bg(m);
-            core_lcd_on();
             break;
         case DUNGEON_OV_POPUP_SCAN:
             gfx_load_floor_map_bg();
-            ov_draw_floor_map_grid(m);
+            ov_draw_floor_map_grid(m, false);
             core_lcd_on();
             break;
         case DUNGEON_OV_OUTCOME_CLEAR:
@@ -325,6 +364,7 @@ void dungeon_overlay_update_sprites(const GameModel *m, uint8_t ov_mode, uint8_t
     } else if (ov_mode == DUNGEON_OV_POPUP_STAT) {
         uint16_t atk = (uint16_t)m->stats.attack + (uint16_t)m->combat.sword_bonus + (uint16_t)m->combat.temp_atk_bonus;
         uint16_t def = (uint16_t)m->stats.defense + (uint16_t)m->combat.shield_bonus + (uint16_t)m->combat.temp_def_bonus;
+        uint8_t sidx = 14u;
         if (atk > 99u) atk = 99u;
         if (def > 99u) def = 99u;
         ov_draw_two_digits(0u, 0x40u, 0x30u, 0x38u, m->stats.hp,     0x10u);
@@ -332,11 +372,56 @@ void dungeon_overlay_update_sprites(const GameModel *m, uint8_t ov_mode, uint8_t
         ov_draw_two_digits(4u, 0x60u, 0x40u, 0x48u, (uint8_t)atk,    0x10u);
         ov_draw_two_digits(6u, 0x80u, 0x40u, 0x48u, (uint8_t)def,    0x10u);
         ov_draw_two_digits(8u, 0x60u, 0x88u, 0x90u, m->stats.lucky,  0x10u);
-        for (i = 10u; i < 40u; i++) {
+        /* Status footer icon (128, 136/144, tiles 0x16/0x18) & portrait eye (44, 124/132, 0x70/0x72) */
+        ov_set_oam(10u, 0x80u, 0x88u, 0x16u, 0x00u);
+        ov_set_oam(11u, 0x80u, 0x90u, 0x18u, 0x00u);
+        ov_set_oam(12u, 0x2Cu, 0x7Cu, 0x70u, 0x00u);
+        ov_set_oam(13u, 0x2Cu, 0x84u, 0x72u, 0x00u);
+        /* Player name OAM sprites at Y=32, X=24 + i*8 (exact Call_001_5d75) */
+        for (i = 0u; i < MODEL_NAME_LEN; i++) {
+            uint8_t ch = m->profile.name[i];
+            if (ch != MODEL_NAME_CHAR_SPACE) {
+                ov_set_oam(sidx++, 0x20u, (uint8_t)(0x18u + (uint8_t)(i << 3)), (uint8_t)(0x80u + (ch << 1)), 0x00u);
+            }
+        }
+        for (i = sidx; i < 40u; i++) {
+            move_sprite(i, 0u, 0u);
+        }
+    } else if (ov_mode == DUNGEON_OV_PAUSE_MENU) {
+        /* Exact Bank 1 Call_001_6535: hand cursor (slots 0..1) + BGM ON/OFF (slots 2..4). */
+        uint8_t opt = m->combat.item_menu_action;
+        uint8_t cy;
+        if (opt > PAUSE_OPT_RETIRE) {
+            opt = PAUSE_OPT_RETIRE;
+        }
+        cy = PAUSE_MENU_CURSOR_Y[opt];
+        ov_set_oam(0u, cy, 0x38u, 0x00u, 0x00u);
+        ov_set_oam(1u, cy, 0x40u, 0x02u, 0x00u);
+        ov_set_oam(2u, 0x58u, 0x60u, 0x26u, 0x00u);
+        if (m->ui.bgm_muted == 0u) {
+            ov_set_oam(3u, 0x58u, 0x68u, 0x28u, 0x00u);
+            ov_set_oam(4u, 0x58u, 0x70u, 0x2Au, 0x00u);
+        } else {
+            ov_set_oam(3u, 0x58u, 0x68u, 0x2Cu, 0x00u);
+            ov_set_oam(4u, 0x58u, 0x70u, 0x2Eu, 0x00u);
+        }
+        for (i = 5u; i < 40u; i++) {
+            move_sprite(i, 0u, 0u);
+        }
+    } else if (ov_mode == DUNGEON_OV_PAUSE_MAP) {
+        /* Exact Bank 1 Call_001_6737: active-room player marker sprite pair (slots 0..1). */
+        if (g_pause_map_marker_y != 0u) {
+            ov_set_oam(0u, g_pause_map_marker_y, g_pause_map_marker_x, 0x00u, 0x10u);
+            ov_set_oam(1u, g_pause_map_marker_y, (uint8_t)(g_pause_map_marker_x + 8u), 0x02u, 0x10u);
+        } else {
+            move_sprite(0u, 0u, 0u);
+            move_sprite(1u, 0u, 0u);
+        }
+        for (i = 2u; i < 40u; i++) {
             move_sprite(i, 0u, 0u);
         }
     } else {
-        /* DUNGEON_OV_POPUP_SCAN: no extra OAM needed */
+        /* DUNGEON_OV_POPUP_SCAN / OUTCOME: clear OAM */
         for (i = 0u; i < 40u; i++) {
             move_sprite(i, 0u, 0u);
         }

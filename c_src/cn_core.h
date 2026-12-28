@@ -417,6 +417,7 @@ typedef struct {
     uint8_t loadout_revealed;
     uint8_t loadout_timer;
     uint8_t frame_ticks;
+    uint8_t bgm_muted;
     uint8_t target_kind;
     uint8_t target_slot;
     uint8_t auto_target_pending;
@@ -439,9 +440,10 @@ typedef struct {
     uint8_t key_room;
     uint8_t fairy_room;
     uint8_t warp_a_room;
-    uint8_t warp_b_room;
-    uint8_t overlay_count;
-    uint8_t floor_grid[DUNGEON_GRID_CELLS];
+    uint8_t  warp_b_room;
+    uint8_t  overlay_count;
+    uint16_t visited_rooms;
+    uint8_t  floor_grid[DUNGEON_GRID_CELLS];
 } CnDungeonView;
 
 typedef struct {

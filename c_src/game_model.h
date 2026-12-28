@@ -124,14 +124,25 @@ typedef enum {
 
 /* In-dungeon interactive substate (provenance: WRAM $C125). */
 typedef enum {
-    SUBSTATE_EXPLORE    = 0u, /* Normal exploration ($C125=1) */
-    SUBSTATE_TARGET_ADJ = 1u, /* Adjacent monster attack / closed chest open ($C125=6/7) */
-    SUBSTATE_ITEM_MENU  = 2u, /* Action selector: Use / Drop / Close ($C125=2, $C02B) */
-    SUBSTATE_AIM_CURSOR = 3u, /* Free-moving aim cursor: Fire/Boulder/Flight/Faigaa ($C125=8/11) */
-    SUBSTATE_ADJ_ITEM   = 4u, /* Adjacent tile confirm: Stairs ($04) / Key ($14) ($C125=9/10) */
-    SUBSTATE_ITEM_SLOT  = 5u, /* 2x4 inventory slot grid for Use or Drop ($C125=3, $C031) */
-    SUBSTATE_POPUP      = 6u  /* Dismissible pickup/stat/orb-scan dialog ($C125=4/5/$0E/$18) */
+    SUBSTATE_EXPLORE      = 0u, /* Normal exploration ($C125=1) */
+    SUBSTATE_TARGET_ADJ   = 1u, /* Adjacent monster attack / closed chest open ($C125=6/7) */
+    SUBSTATE_ITEM_MENU    = 2u, /* Action selector: Use / Drop / Close ($C125=2, $C02B) */
+    SUBSTATE_AIM_CURSOR   = 3u, /* Free-moving aim cursor: Fire/Boulder/Flight/Faigaa ($C125=8/11) */
+    SUBSTATE_ADJ_ITEM     = 4u, /* Adjacent tile confirm: Stairs ($04) / Key ($14) ($C125=9/10) */
+    SUBSTATE_ITEM_SLOT    = 5u, /* 2x4 inventory slot grid for Use or Drop ($C125=3, $C031) */
+    SUBSTATE_POPUP        = 6u, /* Dismissible pickup/stat/orb-scan dialog ($C125=4/5/$0E/$18) */
+    SUBSTATE_PAUSE_MENU   = 7u, /* START pause menu: Map / Status / BGM / Retire ($C125=$0F) */
+    SUBSTATE_PAUSE_STATUS = 8u, /* Pause -> Character Sheet status view ($C125=$10) */
+    SUBSTATE_PAUSE_MAP    = 9u  /* Pause -> Visited Floor Map view ($C125=$11) */
 } DungeonSubstate;
+
+/* Pause Menu option cursor (provenance: Bank 1 $650F-$65E8, WRAM $C02B). */
+typedef enum {
+    PAUSE_OPT_MAP    = 0u,
+    PAUSE_OPT_STATUS = 1u,
+    PAUSE_OPT_BGM    = 2u,
+    PAUSE_OPT_RETIRE = 3u
+} PauseMenuOption;
 
 /* Item Menu top-level action selector (provenance: WRAM $C02B). */
 typedef enum {
@@ -323,6 +334,7 @@ typedef struct {
     uint8_t loadout_revealed;                 /* 0..4 items revealed on loadout screen */
     uint8_t loadout_timer;                    /* Countdown ticks until next item reveal */
     uint8_t frame_ticks;                      /* Wrapping frame counter for cursor blink */
+    uint8_t bgm_muted;                        /* $C112: 0=BGM ON, 1=BGM OFF (Pause opt 2) */
 } MenuUiState;
 
 /* Single generated room on the current dungeon floor (provenance: $C300/$C800/$C460). */
@@ -371,6 +383,7 @@ typedef struct {
     uint8_t     overlay_count;                /* Number of populated overlay slots (0..63) */
     uint8_t     quest_complete;               /* 0=in progress, 1=exit door open ($C103>=2) */
     uint8_t     quest_progress;               /* Binary quest objective progress */
+    uint16_t    visited_rooms;                /* Bit (room_id-1) set when room entered (+$12) */
     uint8_t     floor_grid[DUNGEON_GRID_CELLS]; /* 8x8 grid: 0=empty, 1..9=room_id ($C4C0) */
     uint8_t     item_pool[DUNGEON_ITEM_POOL_SIZE]; /* Depleting 32-entry weight pool ($C190) */
     uint8_t     overlay_item[DUNGEON_MAX_OVERLAYS]; /* $D500: bit7=closed chest, low7=ItemId */

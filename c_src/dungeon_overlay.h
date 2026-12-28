@@ -22,6 +22,8 @@
 #define DUNGEON_OV_POPUP_SCAN    5u
 #define DUNGEON_OV_OUTCOME_CLEAR 6u
 #define DUNGEON_OV_OUTCOME_OVER  7u
+#define DUNGEON_OV_PAUSE_MENU    8u
+#define DUNGEON_OV_PAUSE_MAP     9u
 
 /* Compute target DUNGEON_OV_* mode for the current GameModel state. */
 uint8_t dungeon_overlay_mode_for(const GameModel *m);

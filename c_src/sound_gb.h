@@ -48,7 +48,7 @@
 #define SND_SFX_HOLE         0x45u
 #define SND_SFX_GOLD         0x48u
 #define SND_SFX_WARP         0x4Au
-#define SND_SFX_ATTACK       0x4Bu
+#define SND_SFX_ATTACK       0x3Bu /* Exact Bank 1 $5A21 melee hit (CH4 noise) */
 #define SND_SFX_CHEST_OPEN   0x4Cu
 #define SND_SFX_CONFIG_OK    0x59u
 #define SND_SFX_PLAYER_HIT   0x63u

@@ -205,10 +205,10 @@ static void check_model_invariants(const GameModel *m, uint32_t step, uint32_t s
     if (m->dungeon.quest_progress > 99u) {
         inv_fail(step, seed, "quest_progress > 99");
     }
-    if (m->combat.substate > SUBSTATE_POPUP) {
+    if (m->combat.substate > SUBSTATE_PAUSE_MAP) {
         inv_fail(step, seed, "invalid dungeon substate");
     }
-    if (m->combat.item_menu_action > ITEM_ACTION_CLOSE) {
+    if (m->combat.item_menu_action > PAUSE_OPT_RETIRE) {
         inv_fail(step, seed, "invalid item_menu_action");
     }
     if (m->combat.item_menu_cursor >= MODEL_INVENTORY_SIZE) {
@@ -268,8 +268,14 @@ static uint8_t pick_fuzz_input(uint32_t *rng, uint8_t substate) {
     uint32_t r = xorshift32(rng);
     uint8_t p = (uint8_t)(r % 100u);
 
-    if (substate == SUBSTATE_POPUP) {
+    if (substate == SUBSTATE_POPUP || substate == SUBSTATE_PAUSE_STATUS || substate == SUBSTATE_PAUSE_MAP) {
         return (p < 70u) ? INPUT_A : INPUT_B;
+    }
+    if (substate == SUBSTATE_PAUSE_MENU) {
+        if (p < 35u) return (p < 18u) ? INPUT_UP : INPUT_DOWN;
+        if (p < 70u) return INPUT_A;
+        if (p < 95u) return INPUT_B;
+        return (uint8_t)(INPUT_START | INPUT_A | INPUT_B);
     }
     if (substate == SUBSTATE_ITEM_MENU || substate == SUBSTATE_ITEM_SLOT) {
         if (p < 40u) return DIRS[(r >> 8) & 3u];
@@ -281,11 +287,12 @@ static uint8_t pick_fuzz_input(uint32_t *rng, uint8_t substate) {
         if (p < 85u) return INPUT_A;
         return INPUT_B;
     }
-    if (p < 58u) return DIRS[(r >> 8) & 3u];
-    if (p < 74u) return INPUT_A;
-    if (p < 86u) return INPUT_B;
-    if (p < 93u) return (uint8_t)(INPUT_B | DIRS[(r >> 8) & 3u]); /* Simultaneous B+Dir */
-    if (p < 98u) return (uint8_t)(INPUT_A | DIRS[(r >> 8) & 3u]); /* Simultaneous A+Dir */
+    if (p < 56u) return DIRS[(r >> 8) & 3u];
+    if (p < 72u) return INPUT_A;
+    if (p < 84u) return INPUT_B;
+    if (p < 91u) return (uint8_t)(INPUT_B | DIRS[(r >> 8) & 3u]); /* Simultaneous B+Dir */
+    if (p < 96u) return (uint8_t)(INPUT_A | DIRS[(r >> 8) & 3u]); /* Simultaneous A+Dir */
+    if (p < 99u) return INPUT_START;
     return INPUT_NONE;
 }
 

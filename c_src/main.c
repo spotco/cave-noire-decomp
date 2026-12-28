@@ -20,7 +20,7 @@
 #include "sound_gb.h"
 
 /* Global game state (exported symbol `_g_game` for deterministic oracle checks
- * via `_g_model_layout` v6). Bound into `g_cn_game` without duplicating WRAM.
+ * via `_g_model_layout` v7). Bound into `g_cn_game` without duplicating WRAM.
  */
 GameModel g_game;
 
@@ -52,7 +52,8 @@ static const uint8_t DUNGEON_THEME_BGM[4] = {
 static void dispatch_step_audio(
     const CnStepResult *res,
     const CnEventBuffer *ebuf,
-    uint8_t input
+    uint8_t input,
+    uint8_t prev_bgm_muted
 ) {
     uint8_t i;
 
@@ -60,7 +61,11 @@ static void dispatch_step_audio(
         if (res->scene == SCENE_GUILD) {
             gb_sound_play(SND_BGM_GUILD);
         } else if (res->scene == SCENE_DUNGEON) {
-            gb_sound_play(DUNGEON_THEME_BGM[g_game.dungeon.theme_id & 3u]);
+            if (g_game.ui.bgm_muted == 0u) {
+                gb_sound_play(DUNGEON_THEME_BGM[g_game.dungeon.theme_id & 3u]);
+            } else {
+                gb_sound_play(SND_STOP_ALL);
+            }
         } else if (res->scene == SCENE_TITLE) {
             gb_sound_play(SND_BGM_TITLE);
         } else if (res->prev_scene == SCENE_QUEST_CONFIRM && res->scene == SCENE_CHARACTER_SHEET) {
@@ -71,6 +76,13 @@ static void dispatch_step_audio(
             gb_sound_play(SND_SFX_CONFIG_OK);
         } else {
             gb_sound_play(SND_SFX_CONFIRM);
+        }
+    } else if (res->scene == SCENE_DUNGEON && g_game.ui.bgm_muted != prev_bgm_muted) {
+        /* Pause Menu Option 2 BGM toggle (exact Bank 1 $65C9 / $C112). */
+        if (g_game.ui.bgm_muted != 0u) {
+            gb_sound_play(SND_STOP_ALL);
+        } else {
+            gb_sound_play(DUNGEON_THEME_BGM[g_game.dungeon.theme_id & 3u]);
         }
     } else if (res->scene != SCENE_DUNGEON && input != INPUT_NONE) {
         if (res->scene == SCENE_LEVEL_SELECT && (input & (INPUT_UP | INPUT_DOWN)) != 0u) {
@@ -88,8 +100,9 @@ static void dispatch_step_audio(
         const CnEvent *ev = &ebuf->items[i];
         switch (ev->type) {
             case CN_EV_QUEST_CLEARED:
+                /* Exact Bank 1 $6C13 (Call_000_1566): stop BGM, play Bank 2 PCM voice, then Quest Clear BGM. */
                 gb_sound_play(SND_STOP_ALL);
-                gb_sound_play(SND_SFX_VICTORY);
+                gb_sound_play_pcm_bank2();
                 gb_sound_play(SND_BGM_QUEST_CLEAR);
                 break;
             case CN_EV_PLAYER_DIED:
@@ -183,18 +196,12 @@ void main(void) {
 
         while (1) {
             uint8_t input;
+            uint8_t prev_bgm_muted;
             CnStepResult res;
 
             wait_vbl_done();
             gb_sound_update();
             core_poll_joypad();
-
-            /* Bank 2 PCM voice playback on Title SELECT (PlayPcmVoiceSample $792B) */
-            if (g_game.scene == SCENE_TITLE && (g_joy_pressed & J_SELECT) != 0u) {
-                gb_sound_play_pcm_bank2();
-                gb_sound_play(SND_BGM_TITLE);
-                continue;
-            }
 
             /* Guild Stats Overlay (Bank1_7812: START+LEFT+B in Guild) */
             if (guild_stats_page != 0u) {
@@ -224,10 +231,19 @@ void main(void) {
             }
 
             input = map_gbdk_joypad(g_joy_pressed);
+            /* Exact Bank 0 Call_000_0322 ($65CB): Pause Menu Retire checks HELD START+A+B. */
+            if (g_game.scene == SCENE_DUNGEON &&
+                g_game.combat.substate == SUBSTATE_PAUSE_MENU &&
+                g_game.combat.item_menu_action == PAUSE_OPT_RETIRE &&
+                (g_joy_held & (J_START | J_A | J_B)) == (J_START | J_A | J_B) &&
+                (g_joy_pressed & (J_START | J_A | J_B)) != 0u) {
+                input = (uint8_t)(INPUT_START | INPUT_A | INPUT_B);
+            }
 
+            prev_bgm_muted = g_game.ui.bgm_muted;
             gb_core_event_buffer_clear(&g_event_buf);
             (void)gb_core_step(&g_cn_game, input, &g_event_buf, &res);
-            dispatch_step_audio(&res, &g_event_buf, input);
+            dispatch_step_audio(&res, &g_event_buf, input, prev_bgm_muted);
 
             if (res.prev_scene == SCENE_DUNGEON) {
                 if (res.scene != SCENE_DUNGEON) {

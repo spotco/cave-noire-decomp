@@ -652,6 +652,69 @@ WorldEvent game_turn_step(GameModel *m, uint8_t pressed_input, const GameTurnOps
         return WORLD_EVENT_NONE;
     }
 
+    /* 4b. START Pause Menu ($C125=$0F; exact Bank 1 $650F-$661D):
+     *   0 = Map ($C125=$11), 1 = Status ($C125=$10), 2 = BGM ON/OFF ($C112),
+     *   3 = Retire (requires START+A+B -> SCENE_TITLE; B alone is a no-op!).
+     *   Zero turns consumed; all player/dungeon/monster/status state preserved.
+     */
+    if (sub == SUBSTATE_PAUSE_MENU) {
+        m->ui.frame_ticks++;
+
+        if (m->combat.item_menu_action == PAUSE_OPT_RETIRE &&
+            (pressed_input & (INPUT_START | INPUT_A | INPUT_B)) == (INPUT_START | INPUT_A | INPUT_B)) {
+            m->combat.substate  = SUBSTATE_EXPLORE;
+            d->run_outcome      = RUN_ACTIVE;
+            d->last_world_event = WORLD_EVENT_RETURNED_TO_GUILD;
+            m->ui.guild_cursor  = GUILD_OPTION_QUEST;
+            m->scene            = SCENE_TITLE;
+            return WORLD_EVENT_RETURNED_TO_GUILD;
+        }
+
+        if ((pressed_input & INPUT_UP) != 0u) {
+            if (m->combat.item_menu_action > PAUSE_OPT_MAP) {
+                m->combat.item_menu_action--;
+            }
+            return WORLD_EVENT_NONE;
+        }
+        if ((pressed_input & INPUT_DOWN) != 0u) {
+            if (m->combat.item_menu_action < PAUSE_OPT_RETIRE) {
+                m->combat.item_menu_action++;
+            }
+            return WORLD_EVENT_NONE;
+        }
+        if ((pressed_input & INPUT_A) != 0u) {
+            if (m->combat.item_menu_action == PAUSE_OPT_MAP) {
+                m->combat.substate = SUBSTATE_PAUSE_MAP;
+            } else if (m->combat.item_menu_action == PAUSE_OPT_STATUS) {
+                m->combat.substate = SUBSTATE_PAUSE_STATUS;
+            } else if (m->combat.item_menu_action == PAUSE_OPT_BGM) {
+                m->ui.bgm_muted = (uint8_t)(m->ui.bgm_muted ^ 1u);
+            }
+            return WORLD_EVENT_NONE;
+        }
+        if ((pressed_input & INPUT_B) != 0u) {
+            /* Exact Bank 1 $65DD: B on option 3 (Retire) is a no-op! */
+            if (m->combat.item_menu_action != PAUSE_OPT_RETIRE) {
+                m->combat.substate  = SUBSTATE_EXPLORE;
+                d->last_world_event = WORLD_EVENT_NONE;
+            }
+            return WORLD_EVENT_NONE;
+        }
+        return WORLD_EVENT_NONE;
+    }
+
+    /* 4c. Pause -> Character Sheet ($C125=$10) or Floor Map ($C125=$11):
+     *   A or B returns directly to SUBSTATE_EXPLORE with 0 turns consumed ($660F / $6761).
+     */
+    if (sub == SUBSTATE_PAUSE_STATUS || sub == SUBSTATE_PAUSE_MAP) {
+        m->ui.frame_ticks++;
+        if ((pressed_input & (INPUT_A | INPUT_B)) != 0u) {
+            m->combat.substate  = SUBSTATE_EXPLORE;
+            d->last_world_event = WORLD_EVENT_NONE;
+        }
+        return WORLD_EVENT_NONE;
+    }
+
     /* 5. Normal Exploration (SUBSTATE_EXPLORE, $C125=1)
      * Exact Call_000_3392_GetLowestNewPressedBitIndex priority:
      *   bit 0 RIGHT > bit 1 LEFT > bit 2 UP > bit 3 DOWN > bit 4 A > bit 5 B.
@@ -821,7 +884,16 @@ WorldEvent game_turn_step(GameModel *m, uint8_t pressed_input, const GameTurnOps
             return WORLD_EVENT_WAITED;
         }
 
-        /* 5d. Start / other buttons delegate to world_step (Start->Guild quick exit). */
+        /* 5d. START button ($3415 -> $C125=$0F): enter Pause Menu (0 turns consumed). */
+        if ((pressed_input & INPUT_START) != 0u) {
+            m->ui.frame_ticks++;
+            m->combat.substate         = SUBSTATE_PAUSE_MENU;
+            m->combat.item_menu_action = PAUSE_OPT_MAP;
+            d->last_world_event        = WORLD_EVENT_NONE;
+            return WORLD_EVENT_NONE;
+        }
+
+        /* Other unused inputs (e.g. INPUT_NONE / INPUT_SELECT) delegate safely. */
         return (ops->world_step != NULL)
             ? ops->world_step(m, pressed_input, ops->rom)
             : WORLD_EVENT_NONE;

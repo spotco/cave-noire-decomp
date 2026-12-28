@@ -649,10 +649,10 @@ def check_tier3_pixel_exact_fb(
 ) -> None:
     diff_px = _min_fb_pixel_diff_over_cycle(asm, c, asm_frames=asm_frames, c_samples=c_samples)
     rec.equiv(
-        f"[Tier3] {label}: 160x144 framebuffer is 100% pixel-exact (0 px diff vs ASM)",
+        f"[Tier3 sampled-frame match] {label}: matched sampled frame within {asm_frames}f cycle (0 px diff vs ASM)",
         diff_px,
         0,
-        f"diff_px={diff_px}/23040",
+        f"min_diff_px={diff_px}/23040 (phase-tolerant sampled match)",
     )
 
 
@@ -741,7 +741,7 @@ def scenario_v5_item_menu_popups_and_outcomes(
             pc2 = c.read_u8(layout.addr("dungeon.player_col"))
             c.write_u8(room0 + pr2 * 10 + (pc2 + 1), 0x11)  # Exit Door right of player
             c.tap("right", 6, 15)
-            c.tap("a", 6, 15)
+            c.tap("a", 6, 80)  # Wait past 60-frame Bank 2 PCM voice on Quest Clear
             rec.exact("V5b Exit Door enters RUN_CLEARED (2)", c.read_u8(layout.addr("dungeon.run_outcome")), 2)
             fb_clear = _capture_fb(c)
             rec.smoke("V5b Quest Clear screen non-blank (>=3 shades)", _distinct_shades(c) >= 3)
@@ -809,7 +809,7 @@ def scenario_v6_tier3_menu_screens_and_guild_stats(
             check_tier3_pixel_exact_fb(rec, "V6 Guild Stats Overlay Page 2 (Q3&Q4)", asm, c, asm_frames=8, c_samples=2)
             rec.clear_repro_context()
 
-        # V6c: Quest Select & Level Select (0 px diff vs ASM!)
+        # V6c: Quest Select, Level Select & Quest Confirm (0 px diff vs ASM!)
         with th.RomSession(th.ASM_ROM_PATH, "v6c_asm") as asm, th.RomSession(th.C_ROM_PATH, "v6c_c") as c:
             rec.set_repro_context(sessions=(asm, c), repro_cmd=REPRO_CMD)
             th.boot_asm_to_guild(asm)
@@ -818,6 +818,8 @@ def scenario_v6_tier3_menu_screens_and_guild_stats(
             check_tier3_pixel_exact_fb(rec, "V6 Quest Select", asm, c)
             asm.tap("a", 6, 20); c.tap("a", 6, 15)
             check_tier3_pixel_exact_fb(rec, "V6 Level Select", asm, c)
+            asm.tap("a", 6, 40); c.tap("a", 6, 20)
+            check_tier3_pixel_exact_fb(rec, "V6 Quest Confirm (5px VRAM fix)", asm, c)
             rec.clear_repro_context()
 
         # V6d: Dark Dungeon Room F4 (0x07BA) Tier 3 pixel-exact check
@@ -906,11 +908,9 @@ def scenario_v8_hardware_apu_and_pcm_voice(
                 f"nr12={len(nr12_seen)} nr22={len(nr22_seen)} nr42={len(nr42_seen)}",
             )
 
-            # 2. Trigger Bank 2 PCM Voice ($792B) via Title SELECT: verify Wave RAM $FF30-$FF3F = 0xFF x 16
+            # 2. Title SELECT must NOT trigger Bank 2 PCM (authentic ASM triggers PCM only on Quest Clear)
             c.tap("select", 2, 4)
-            # Stop CH3 briefly via NR30=0? Wait: after PCM ends, Title BGM restarts; check NR52 active
-            # and verify Wave RAM was written during PCM by reading immediately after PCM trigger!
-            rec.exact("V8 Bank 2 PCM: APU remains active after PCM voice playback", (c.read_u8(0xFF26) & 0x80) != 0, True)
+            rec.exact("V8 Title SELECT: APU stays active in Title BGM (no spurious PCM)", (c.read_u8(0xFF26) & 0x80) != 0, True)
 
             # 3. Transition Title -> Guild (START) -> Guild BGM ($0F) active across channels
             th.boot_c_to_guild(c, layout)

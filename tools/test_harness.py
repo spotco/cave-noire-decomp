@@ -49,7 +49,7 @@ FAILURE_ROOT = REPO_ROOT / "scratch" / "test_failures"
 ASM_WRAM_RNG_ADDR = 0xC011
 
 LAYOUT_MAGIC = b"CNLY"
-LAYOUT_VERSION = 6
+LAYOUT_VERSION = 7
 LAYOUT_TRAILER = 0xA5
 LAYOUT_WRAM_BUDGET_MAX = 4096
 
@@ -83,6 +83,7 @@ LAYOUT_FIELDS = (
     "ui.loadout_revealed",
     "ui.loadout_timer",
     "ui.frame_ticks",
+    "ui.bgm_muted",
     # Dungeon & Player/World state fields (41: 26..66)
     "dungeon.active_room",
     "dungeon.room_count",
@@ -109,6 +110,7 @@ LAYOUT_FIELDS = (
     "dungeon.overlay_count",
     "dungeon.quest_complete",
     "dungeon.quest_progress",
+    "dungeon.visited_rooms",
     "dungeon.floor_grid",
     "dungeon.item_pool",
     "dungeon.overlay_item",

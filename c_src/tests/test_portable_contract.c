@@ -720,6 +720,76 @@ static void assert_trace_matches_direct(
     }
 }
 
+static void test_pause_menu_contract(const CnGameData *data) {
+    CnNativeInstance inst;
+    CnEvent ev_store[16];
+    CnEventBuffer evb;
+    CnSessionView sv;
+    CnPlayerView pv, pv0;
+    CnUiView uv;
+    CnDungeonView dv;
+    CnStepResult r;
+
+    cn_event_buffer_init(&evb, ev_store, 16u);
+    check_eq("pause_init", cn_native_init(&inst, data, NULL, 0x0C00u, NULL), CN_OK);
+    check_eq("pause_enter_f2", cn_game_enter_dungeon_floor(&inst.game, QUEST_MONSTER, 1u, 2u, 0x0C00u, NULL), CN_OK);
+    check_eq("pause_pv0", cn_view_player(&inst.game, &pv0), CN_OK);
+    check_eq("pause_dv0", cn_view_dungeon(&inst.game, &dv), CN_OK);
+    check_eq("pause_visited_start", dv.visited_rooms, (uint16_t)(1u << (pv0.active_room - 1u)));
+
+    /* START enters SUBSTATE_PAUSE_MENU (7), stays in SCENE_DUNGEON, consumes 0 turns */
+    cn_event_buffer_clear(&evb);
+    check_eq("pause_open", cn_game_step(&inst.game, INPUT_START, &evb, &r), CN_OK);
+    check_eq("pause_open_scene", r.scene, SCENE_DUNGEON);
+    check_eq("pause_open_turn_adv", r.turn_advanced, 0u);
+    check_eq("pause_sv_open", cn_view_session(&inst.game, &sv), CN_OK);
+    check_eq("pause_sub_menu", sv.substate, SUBSTATE_PAUSE_MENU);
+
+    /* Option 0 (Map) -> A enters SUBSTATE_PAUSE_MAP (9), B returns to EXPLORE (0), 0 turns */
+    (void)cn_game_step(&inst.game, INPUT_A, NULL, &r);
+    check_eq("pause_map_sub", (cn_view_session(&inst.game, &sv), sv.substate), SUBSTATE_PAUSE_MAP);
+    (void)cn_game_step(&inst.game, INPUT_B, NULL, &r);
+    check_eq("pause_map_exit_sub", (cn_view_session(&inst.game, &sv), sv.substate), SUBSTATE_EXPLORE);
+    check_eq("pause_map_turns_0", sv.turn_count, 0u);
+
+    /* Option 1 (Status) -> A enters SUBSTATE_PAUSE_STATUS (8), A returns to EXPLORE, 0 turns */
+    (void)cn_game_step(&inst.game, INPUT_START, NULL, NULL);
+    (void)cn_game_step(&inst.game, INPUT_DOWN, NULL, NULL);
+    (void)cn_game_step(&inst.game, INPUT_A, NULL, NULL);
+    check_eq("pause_status_sub", (cn_view_session(&inst.game, &sv), sv.substate), SUBSTATE_PAUSE_STATUS);
+    (void)cn_game_step(&inst.game, INPUT_A, NULL, NULL);
+    check_eq("pause_status_exit_sub", (cn_view_session(&inst.game, &sv), sv.substate), SUBSTATE_EXPLORE);
+    check_eq("pause_status_turns_0", sv.turn_count, 0u);
+
+    /* Option 2 (BGM) -> A toggles bgm_muted 0 -> 1 -> 0 while staying in PAUSE_MENU */
+    (void)cn_game_step(&inst.game, INPUT_START, NULL, NULL);
+    (void)cn_game_step(&inst.game, INPUT_DOWN, NULL, NULL);
+    (void)cn_game_step(&inst.game, INPUT_DOWN, NULL, NULL);
+    check_eq("pause_bgm_init_0", (cn_view_ui(&inst.game, &uv), uv.bgm_muted), 0u);
+    (void)cn_game_step(&inst.game, INPUT_A, NULL, NULL);
+    check_eq("pause_bgm_off", (cn_view_ui(&inst.game, &uv), uv.bgm_muted), 1u);
+    check_eq("pause_bgm_still_menu", (cn_view_session(&inst.game, &sv), sv.substate), SUBSTATE_PAUSE_MENU);
+    (void)cn_game_step(&inst.game, INPUT_A, NULL, NULL);
+    check_eq("pause_bgm_on_again", (cn_view_ui(&inst.game, &uv), uv.bgm_muted), 0u);
+
+    /* State preservation check: HP, pos, room, turns unchanged */
+    check_eq("pause_pv_after", cn_view_player(&inst.game, &pv), CN_OK);
+    check_eq("pause_hp_preserved", pv.hp, pv0.hp);
+    check_eq("pause_row_preserved", pv.row, pv0.row);
+    check_eq("pause_col_preserved", pv.col, pv0.col);
+
+    /* Option 3 (Retire): A alone & B alone are no-ops; START+A+B exits to SCENE_TITLE */
+    (void)cn_game_step(&inst.game, INPUT_DOWN, NULL, NULL);
+    (void)cn_game_step(&inst.game, INPUT_A, NULL, &r);
+    check_eq("pause_retire_a_noop", (cn_view_session(&inst.game, &sv), sv.substate), SUBSTATE_PAUSE_MENU);
+    (void)cn_game_step(&inst.game, INPUT_B, NULL, &r);
+    check_eq("pause_retire_b_noop", (cn_view_session(&inst.game, &sv), sv.substate), SUBSTATE_PAUSE_MENU);
+    cn_event_buffer_clear(&evb);
+    (void)cn_game_step(&inst.game, (uint8_t)(INPUT_START | INPUT_A | INPUT_B), &evb, &r);
+    check_eq("pause_retire_scene_title", r.scene, SCENE_TITLE);
+    check_eq("pause_retire_scene_changed", r.scene_changed, 1u);
+}
+
 static void test_trace_parity(const CnGameData *data) {
     static const uint8_t trace_0105[] = {
         INPUT_UP, INPUT_UP, INPUT_B, INPUT_A, INPUT_RIGHT, INPUT_B, INPUT_DOWN
@@ -764,6 +834,7 @@ int main(int argc, char **argv) {
     test_events_overflow_sink_and_reentrancy(&data);
     test_combat_gold_and_outcome_events(&data);
     test_persistence_contract(&data);
+    test_pause_menu_contract(&data);
     test_trace_parity(&data);
 
     free(rom.bytes);

@@ -154,6 +154,9 @@ void world_on_floor_entered(GameModel *m) {
     m->dungeon.crack_tap_dir   = WORLD_FACING_NONE;
     m->dungeon.crack_tap_timer = 0u;
     m->dungeon.view_dirty      = VIEW_DIRTY_ALL;
+    m->dungeon.visited_rooms   = is_valid_room_id(&m->dungeon, m->dungeon.active_room)
+        ? (uint16_t)(1u << (m->dungeon.active_room - 1u))
+        : 0u;
     world_update_warnings(&m->dungeon);
 }
 
@@ -504,9 +507,10 @@ static WorldEvent world_try_move_internal(
             if (!tile_blocks_movement(land_raw, d) &&
                 !cell_has_monster(m, j_room, j_row, j_col)) {
                 room_changed = (j_room != d->active_room);
-                d->active_room = j_room;
-                d->player_row  = j_row;
-                d->player_col  = j_col;
+                d->active_room    = j_room;
+                d->visited_rooms |= (uint16_t)(1u << (j_room - 1u));
+                d->player_row     = j_row;
+                d->player_col     = j_col;
                 cn_reveal_around(land_rm, j_row, j_col);
                 d->turn_count++;
                 if (room_changed || d->is_dark_floor) {
@@ -531,9 +535,10 @@ static WorldEvent world_try_move_internal(
      * active room BEFORE applying landing terrain (exact Bank 0 $0B9B -> $0BAD).
      */
     room_changed = (t_room != d->active_room);
-    d->active_room = t_room;
-    d->player_row  = t_row;
-    d->player_col  = t_col;
+    d->active_room    = t_room;
+    d->visited_rooms |= (uint16_t)(1u << (t_room - 1u));
+    d->player_row     = t_row;
+    d->player_col     = t_col;
     cn_reveal_around(target_rm, t_row, t_col);
     d->turn_count++;
     if (room_changed || d->is_dark_floor) {
@@ -622,9 +627,10 @@ static WorldEvent world_try_interact_a_internal(
                     d->last_world_event = WORLD_EVENT_BLOCKED;
                     return WORLD_EVENT_BLOCKED;
                 }
-                d->active_room = dest_room;
-                d->player_row  = wr;
-                d->player_col  = wc;
+                d->active_room    = dest_room;
+                d->visited_rooms |= (uint16_t)(1u << (dest_room - 1u));
+                d->player_row     = wr;
+                d->player_col     = wc;
                 cn_reveal_around(dest_rm, wr, wc);
                 d->turn_count++;
                 d->view_dirty |= VIEW_DIRTY_ROOM;
@@ -704,15 +710,6 @@ WorldEvent world_step_ex(
         if (d->crack_tap_timer == 0u) {
             d->crack_tap_dir = WORLD_FACING_NONE;
         }
-    }
-
-    /* Explicit return-to-Guild shortcut (Start) while Step 3.4 pause menu is out of scope. */
-    if (pressed_input & INPUT_START) {
-        call_state_clear(d, state_clear_fn);
-        d->last_world_event = WORLD_EVENT_RETURNED_TO_GUILD;
-        m->ui.guild_cursor = GUILD_OPTION_QUEST;
-        m->scene = SCENE_GUILD;
-        return WORLD_EVENT_RETURNED_TO_GUILD;
     }
 
     /* Directional input (exact ASM Bank 0 $3392 + $357D + $3622: direct 1-tile move

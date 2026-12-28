@@ -137,16 +137,20 @@ static uint8_t parse_action_mask(const char *action) {
 }
 
 static const char *turn_phase_name(const GameModel *m) {
+    if (m->scene == SCENE_TITLE) return "TITLE";
     if (m->scene == SCENE_GUILD) return "GUILD";
     if (m->dungeon.run_outcome == RUN_GAME_OVER) return "GAME_OVER";
     if (m->dungeon.run_outcome == RUN_CLEARED) return "CLEARED";
     switch (m->combat.substate) {
-        case SUBSTATE_EXPLORE:    return "EXPLORE";
-        case SUBSTATE_TARGET_ADJ: return "TARGET_ADJ";
-        case SUBSTATE_ITEM_MENU:  return "ITEM_MENU";
-        case SUBSTATE_ITEM_SLOT:  return "ITEM_SLOT";
-        case SUBSTATE_AIM_CURSOR: return "AIM_CURSOR";
-        case SUBSTATE_ADJ_ITEM:   return "ADJ_ITEM";
+        case SUBSTATE_EXPLORE:      return "EXPLORE";
+        case SUBSTATE_TARGET_ADJ:   return "TARGET_ADJ";
+        case SUBSTATE_ITEM_MENU:    return "ITEM_MENU";
+        case SUBSTATE_ITEM_SLOT:    return "ITEM_SLOT";
+        case SUBSTATE_AIM_CURSOR:   return "AIM_CURSOR";
+        case SUBSTATE_ADJ_ITEM:     return "ADJ_ITEM";
+        case SUBSTATE_PAUSE_MENU:   return "PAUSE_MENU";
+        case SUBSTATE_PAUSE_STATUS: return "PAUSE_STATUS";
+        case SUBSTATE_PAUSE_MAP:    return "PAUSE_MAP";
         case SUBSTATE_POPUP:
             switch (m->combat.popup_kind) {
                 case POPUP_PICKUP_GOLD: return "POPUP_GOLD";

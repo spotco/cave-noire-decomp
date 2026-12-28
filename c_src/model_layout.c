@@ -23,9 +23,9 @@
 #include <stdint.h>
 #include "game_model.h"
 
-#define MODEL_LAYOUT_VERSION  6u
+#define MODEL_LAYOUT_VERSION  7u
 #define MODEL_LAYOUT_TRAILER  0xA5u
-#define MODEL_LAYOUT_FIELDS   105u
+#define MODEL_LAYOUT_FIELDS   107u
 #define MODEL_WRAM_BUDGET_MAX 4096u /* Conservative SM83 WRAM ceiling (out of 8 KB) */
 
 #define U16_LO(v) ((uint8_t)((uint16_t)(v) & 0xFFu))
@@ -72,6 +72,7 @@ const uint8_t g_model_layout[] = {
     U16_LE(offsetof(GameModel, ui.loadout_revealed)),             /* 23 */
     U16_LE(offsetof(GameModel, ui.loadout_timer)),                /* 24 */
     U16_LE(offsetof(GameModel, ui.frame_ticks)),                  /* 25 */
+    U16_LE(offsetof(GameModel, ui.bgm_muted)),                    /* 26 */
 
     /* Dungeon & Player/World state fields (41: 26..66) */
     U16_LE(offsetof(GameModel, dungeon.active_room)),             /* 26 */
@@ -99,6 +100,7 @@ const uint8_t g_model_layout[] = {
     U16_LE(offsetof(GameModel, dungeon.overlay_count)),           /* 48 */
     U16_LE(offsetof(GameModel, dungeon.quest_complete)),          /* 49 */
     U16_LE(offsetof(GameModel, dungeon.quest_progress)),          /* 50 */
+    U16_LE(offsetof(GameModel, dungeon.visited_rooms)),           /* 51 */
     U16_LE(offsetof(GameModel, dungeon.floor_grid)),              /* 51 */
     U16_LE(offsetof(GameModel, dungeon.item_pool)),               /* 52 */
     U16_LE(offsetof(GameModel, dungeon.overlay_item)),            /* 53 */

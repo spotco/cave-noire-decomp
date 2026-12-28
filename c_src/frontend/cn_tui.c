@@ -401,16 +401,20 @@ static void ingest_events(EventLog *log, const CnEventBuffer *evb, const CnStepR
  * ------------------------------------------------------------------------- */
 
 static const char *turn_phase_from_view(const CnSessionView *sv) {
+    if (sv->scene == SCENE_TITLE) return "TITLE";
     if (sv->scene == SCENE_GUILD) return "GUILD";
     if (sv->run_outcome == RUN_GAME_OVER) return "GAME_OVER";
     if (sv->run_outcome == RUN_CLEARED) return "CLEARED";
     switch (sv->substate) {
-        case SUBSTATE_EXPLORE:    return "EXPLORE";
-        case SUBSTATE_TARGET_ADJ: return "TARGET_ADJ";
-        case SUBSTATE_ITEM_MENU:  return "ITEM_MENU";
-        case SUBSTATE_ITEM_SLOT:  return "ITEM_SLOT";
-        case SUBSTATE_AIM_CURSOR: return "AIM_CURSOR";
-        case SUBSTATE_ADJ_ITEM:   return "ADJ_ITEM";
+        case SUBSTATE_EXPLORE:      return "EXPLORE";
+        case SUBSTATE_TARGET_ADJ:   return "TARGET_ADJ";
+        case SUBSTATE_ITEM_MENU:    return "ITEM_MENU";
+        case SUBSTATE_ITEM_SLOT:    return "ITEM_SLOT";
+        case SUBSTATE_AIM_CURSOR:   return "AIM_CURSOR";
+        case SUBSTATE_ADJ_ITEM:     return "ADJ_ITEM";
+        case SUBSTATE_PAUSE_MENU:   return "PAUSE_MENU";
+        case SUBSTATE_PAUSE_STATUS: return "PAUSE_STATUS";
+        case SUBSTATE_PAUSE_MAP:    return "PAUSE_MAP";
         case SUBSTATE_POPUP:
             switch (sv->popup_kind) {
                 case POPUP_PICKUP_GOLD: return "POPUP_GOLD";
@@ -745,8 +749,25 @@ static void render_dungeon(
     }
     printf("+------------------------------+  +------------------+%s", eol);
 
-    /* Active substate / popup / item menu */
-    if (sv->substate == SUBSTATE_ITEM_MENU) {
+    /* Active substate / popup / item menu / pause menu */
+    if (sv->substate == SUBSTATE_PAUSE_MENU) {
+        printf("[PAUSE] %sMap   %sStatus   %sBGM:%s   %sRetire   (Up/Down, A=Act, B=Resume, !=Retire)%s",
+               (iv->menu_action == PAUSE_OPT_MAP)    ? ">" : " ",
+               (iv->menu_action == PAUSE_OPT_STATUS) ? ">" : " ",
+               (iv->menu_action == PAUSE_OPT_BGM)    ? ">" : " ",
+               (uv->bgm_muted == 0u) ? "ON" : "OFF",
+               (iv->menu_action == PAUSE_OPT_RETIRE) ? ">" : " ", eol);
+    } else if (sv->substate == SUBSTATE_PAUSE_STATUS) {
+        printf("[PAUSE STATUS] %s HP:%u/%u ATK:%u(%u) DEF:%u(%u) LCK:%u (A/B=Resume)%s",
+               pname, (unsigned)pv->hp, (unsigned)pv->max_hp,
+               (unsigned)pv->attack, (unsigned)pv->eff_attack,
+               (unsigned)pv->defense, (unsigned)pv->eff_defense,
+               (unsigned)pv->lucky, eol);
+    } else if (sv->substate == SUBSTATE_PAUSE_MAP) {
+        printf("[PAUSE MAP] Visited mask=0x%03X Active Room %u/%u (A/B=Resume)%s",
+               (unsigned)dv->visited_rooms, (unsigned)pv->active_room,
+               (unsigned)dv->room_count, eol);
+    } else if (sv->substate == SUBSTATE_ITEM_MENU) {
         printf("[ITEM MENU] %sUse   %sDrop   %sClose   (A=Select, B=Cancel)%s",
                (iv->menu_action == ITEM_ACTION_USE) ? ">" : " ",
                (iv->menu_action == ITEM_ACTION_DROP) ? ">" : " ",
@@ -807,7 +828,7 @@ static void render_dungeon(
         }
     }
     printf("Legend: @=You w=Water ^=Lava O=Hole ~=Crumble >=Stairs E=Exit $=Chest A-Z=Monsters%s", eol);
-    printf("Keys: WASD/Arrows=Move  Z/Enter=A(Menu/Act)  X/Esc=B(Wait/Cancel)  Q=Quit%s", eol);
+    printf("Keys: WASD/Arrows=Move  Z/Enter=A(Menu/Act)  X/Esc=B(Wait/Cancel)  P=Pause  Q=Quit%s", eol);
 }
 
 static void render_screen(const CnGame *g, const CnGameData *data, const EventLog *log, bool use_ansi) {
@@ -1112,6 +1133,7 @@ static int read_interactive_key(uint8_t *out_input, bool *out_force_save) {
         case 'z': case 'Z': case '\r': case '\n': case ' ': *out_input = INPUT_A; break;
         case 'x': case 'X': case 8: case 127: case 27: *out_input = INPUT_B; break;
         case 'p': case 'P': *out_input = INPUT_START;  break;
+        case '!':           *out_input = (uint8_t)(INPUT_START | INPUT_A | INPUT_B); break;
         case '\t':          *out_input = INPUT_SELECT; break;
         case 'r': case 'R': *out_force_save = true;    break;
         default: break;
