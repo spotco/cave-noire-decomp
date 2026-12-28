@@ -71,27 +71,41 @@ static bool load_rom(const char *path, HostRom *out) {
     return true;
 }
 
+static WorldEvent native_apply_landing(GameModel *m, bool room_changed, const DungeonRomSource *rom) {
+    return world_apply_landing_terrain_ex(m, room_changed, rom, NULL, NULL);
+}
+
+static WorldEvent native_collapse_crumbled(GameModel *m, const DungeonRomSource *rom) {
+    return world_collapse_crumbled_ex(m, rom, NULL, NULL);
+}
+
 static GameTurnOps make_native_ops(const DungeonRomSource *rom) {
     GameTurnOps ops;
-    ops.rom                  = rom;
-    ops.gen_floor            = dungeon_generate_floor;
-    ops.spawn_monsters       = monsters_spawn_floor;
-    ops.on_floor_entered     = world_on_floor_entered;
-    ops.find_monster_at      = monsters_find_at;
-    ops.player_attack_slot   = combat_player_attack_slot;
-    ops.damage_monster_slot  = combat_damage_monster_slot;
-    ops.check_quest_complete = combat_check_quest_complete;
-    ops.run_monster_turn     = monsters_run_turn;
-    ops.change_monsters_room = monsters_change_in_active_room;
-    ops.recalc_equipment     = inv_recalc_equipment;
-    ops.open_chest           = item_open_chest;
-    ops.pickup_at_player     = item_pickup_at_player;
-    ops.drop_slot            = item_drop_slot;
-    ops.use_slot             = item_use_slot;
-    ops.step_aim             = item_step_aim_cursor;
-    ops.step_adj             = item_step_adj_item;
-    ops.tick_status          = status_tick_turn;
-    ops.world_step           = world_step;
+    ops.rom                   = rom;
+    ops.gen_floor             = dungeon_generate_floor;
+    ops.spawn_monsters        = monsters_spawn_floor;
+    ops.on_floor_entered      = world_on_floor_entered;
+    ops.find_monster_at       = monsters_find_at;
+    ops.player_attack_slot    = combat_player_attack_slot;
+    ops.damage_monster_slot   = combat_damage_monster_slot;
+    ops.check_quest_complete  = combat_check_quest_complete;
+    ops.run_monster_turn      = monsters_run_turn;
+    ops.change_monsters_room  = monsters_change_in_active_room;
+    ops.clear_monsters_room   = monsters_clear_active_room;
+    ops.recalc_equipment      = inv_recalc_equipment;
+    ops.compact_inventory     = inv_compact;
+    ops.open_chest            = item_open_chest;
+    ops.pickup_at_player      = item_pickup_at_player;
+    ops.begin_pickup          = item_begin_pickup_at_player;
+    ops.confirm_pickup        = item_confirm_pickup;
+    ops.drop_slot             = item_drop_slot;
+    ops.use_slot              = item_use_slot;
+    ops.step_aim              = item_step_aim_cursor;
+    ops.step_adj              = item_step_adj_item;
+    ops.tick_status           = status_tick_turn;
+    ops.world_step            = world_step;
+    ops.apply_landing_terrain = native_apply_landing;
+    ops.collapse_crumbled     = native_collapse_crumbled;
     return ops;
 }
 
@@ -130,8 +144,17 @@ static const char *turn_phase_name(const GameModel *m) {
         case SUBSTATE_EXPLORE:    return "EXPLORE";
         case SUBSTATE_TARGET_ADJ: return "TARGET_ADJ";
         case SUBSTATE_ITEM_MENU:  return "ITEM_MENU";
+        case SUBSTATE_ITEM_SLOT:  return "ITEM_SLOT";
         case SUBSTATE_AIM_CURSOR: return "AIM_CURSOR";
         case SUBSTATE_ADJ_ITEM:   return "ADJ_ITEM";
+        case SUBSTATE_POPUP:
+            switch (m->combat.popup_kind) {
+                case POPUP_PICKUP_GOLD: return "POPUP_GOLD";
+                case POPUP_PICKUP_ITEM: return "POPUP_ITEM";
+                case POPUP_STAT:        return "POPUP_STAT";
+                case POPUP_ORB_SCAN:    return "POPUP_ORB";
+                default:                return "POPUP";
+            }
         default:                  return "OTHER";
     }
 }
@@ -153,10 +176,12 @@ static void emit_snapshot(const GameModel *m, int step_index, const char *action
     printf("\"turn_phase\":\"%s\",\"raw_phase\":%u,", turn_phase_name(m), (unsigned)m->combat.substate);
 
     /* Target state */
-    if (m->combat.substate == SUBSTATE_TARGET_ADJ || m->combat.substate == SUBSTATE_AIM_CURSOR) {
+    if (m->combat.substate == SUBSTATE_TARGET_ADJ || m->combat.substate == SUBSTATE_AIM_CURSOR ||
+        m->combat.substate == SUBSTATE_ADJ_ITEM) {
+        uint8_t norm_slot = (m->combat.target_kind == TARGET_CHEST) ? 0u : m->combat.target_slot;
         printf("\"target\":{\"kind\":\"%s\",\"slot\":%u,\"row\":%u,\"col\":%u},",
                target_kind_name(m->combat.target_kind),
-               (unsigned)m->combat.target_slot,
+               (unsigned)norm_slot,
                (unsigned)m->combat.cursor_row,
                (unsigned)m->combat.cursor_col);
     } else {
@@ -330,6 +355,69 @@ int main(int argc, char **argv) {
             unsigned pt = 0u;
             if (sscanf(line, "%*s %u", &pt) == 1) {
                 m.combat.poison_turns = (uint8_t)pt;
+            }
+        } else if (strcmp(cmd, "set_buff") == 0) {
+            unsigned btype = 0u, bturns = 0u, mag = 0u;
+            int got = sscanf(line, "%*s %x %u %u", &btype, &bturns, &mag);
+            if (got >= 2) {
+                m.combat.active_buff = (uint8_t)btype;
+                m.combat.buff_turns  = (uint8_t)bturns;
+                m.combat.temp_atk_bonus = (btype == BUFF_ATTACK) ? (uint8_t)(got >= 3 ? mag : 4u) : 0u;
+                m.combat.temp_def_bonus = (btype == BUFF_DEFENSE) ? (uint8_t)(got >= 3 ? mag : 4u) : 0u;
+            }
+        } else if (strcmp(cmd, "clear_monsters") == 0) {
+            memset(m.combat.monsters, 0, sizeof(m.combat.monsters));
+            memset(m.combat.room_monster_budget, 0, sizeof(m.combat.room_monster_budget));
+        } else if (strcmp(cmd, "set_monster") == 0) {
+            unsigned sl = 0u, cls = 0u, rid = 1u, rr = 1u, cc = 1u;
+            if (sscanf(line, "%*s %u %u %u %u %u", &sl, &cls, &rid, &rr, &cc) == 5 && sl < DUNGEON_MAX_MONSTERS) {
+                monster_init_slot(&m, (uint8_t)sl, (uint8_t)cls, (uint8_t)rid, (uint8_t)rr, (uint8_t)cc, &rom, false);
+            }
+        } else if (strcmp(cmd, "set_tile") == 0) {
+            unsigned rid = 1u, rr = 0u, cc = 0u, tid = 9u;
+            if (sscanf(line, "%*s %u %u %u %x", &rid, &rr, &cc, &tid) == 4 &&
+                rid >= 1u && rid <= DUNGEON_MAX_ROOMS && rr < DUNGEON_ROOM_ROWS && cc < DUNGEON_ROOM_COLS) {
+                m.dungeon.rooms[rid - 1u].tiles[rr][cc] = (uint8_t)tid;
+                world_update_warnings(&m.dungeon);
+            }
+        } else if (strcmp(cmd, "set_overlay") == 0) {
+            unsigned rid = 1u, rr = 0u, cc = 0u, osl = 50u, oitem = 1u, ounder = 9u;
+            if (sscanf(line, "%*s %u %u %u %u %x %x", &rid, &rr, &cc, &osl, &oitem, &ounder) == 6 &&
+                rid >= 1u && rid <= DUNGEON_MAX_ROOMS && rr < DUNGEON_ROOM_ROWS && cc < DUNGEON_ROOM_COLS &&
+                osl >= 1u && osl < DUNGEON_MAX_OVERLAYS) {
+                m.dungeon.overlay_item[osl]       = (uint8_t)oitem;
+                m.dungeon.overlay_under_tile[osl] = (uint8_t)ounder;
+                m.dungeon.rooms[rid - 1u].tiles[rr][cc] = (uint8_t)(DUNGEON_OVERLAY_FLAG | osl);
+                if (osl > m.dungeon.overlay_count) m.dungeon.overlay_count = (uint8_t)osl;
+            }
+        } else if (strcmp(cmd, "set_player_pos") == 0) {
+            unsigned rid = 1u, rr = 0u, cc = 0u;
+            if (sscanf(line, "%*s %u %u %u", &rid, &rr, &cc) == 3 &&
+                rid >= 1u && rid <= DUNGEON_MAX_ROOMS && rr < DUNGEON_ROOM_ROWS && cc < DUNGEON_ROOM_COLS) {
+                m.dungeon.active_room = (uint8_t)rid;
+                m.dungeon.player_row  = (uint8_t)rr;
+                m.dungeon.player_col  = (uint8_t)cc;
+                world_update_warnings(&m.dungeon);
+            }
+        } else if (strcmp(cmd, "set_quest_flags") == 0) {
+            unsigned qcomp = 0u, qprog = 0u, qtgt = 3u;
+            if (sscanf(line, "%*s %u %u %u", &qcomp, &qprog, &qtgt) == 3) {
+                m.dungeon.quest_complete = (uint8_t)qcomp;
+                m.dungeon.quest_progress = (uint8_t)qprog;
+                m.quest.quest_target     = (uint8_t)qtgt;
+            }
+        } else if (strcmp(cmd, "set_fairy_under") == 0) {
+            unsigned u = 9u;
+            if (sscanf(line, "%*s %x", &u) == 1) {
+                m.combat.fairy_cage_under_tile = (uint8_t)u;
+            }
+        } else if (strcmp(cmd, "set_dark_all") == 0) {
+            unsigned rid = 1u;
+            if (sscanf(line, "%*s %u", &rid) == 1 && rid >= 1u && rid <= DUNGEON_MAX_ROOMS) {
+                m.dungeon.is_dark_floor = 1u;
+                for (uint8_t r = 0u; r < DUNGEON_ROOM_ROWS; r++) {
+                    m.dungeon.rooms[rid - 1u].dark_rows[r] = 0x03FFu;
+                }
             }
         } else if (strcmp(cmd, "set_stats") == 0) {
             unsigned hp = 10u, mhp = 10u, atk = 4u, dfn = 4u, lck = 4u, qt = 3u;

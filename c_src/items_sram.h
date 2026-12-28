@@ -21,13 +21,17 @@
  * dispatch monster damage/transform into Bank 9 without cross-bank direct calls.
  */
 typedef enum {
-    ITEM_RES_NONE        = 0u,
-    ITEM_RES_DONE        = 1u, /* Effect applied & turn consumed */
-    ITEM_RES_NEED_AIM    = 2u, /* Entered SUBSTATE_AIM_CURSOR ($03/$05/$0C/$0E) */
-    ITEM_RES_NEED_ADJ    = 3u, /* Entered SUBSTATE_ADJ_ITEM ($04/$14) */
-    ITEM_RES_FIRE_HIT    = 4u, /* Apply targets[0] <- target_dmg[0] (allow death fx) */
-    ITEM_RES_FAIGAA_HIT  = 5u, /* Apply targets[0..target_count-1] <- target_dmg[] */
-    ITEM_RES_CHANGE_ROOM = 6u  /* Transform all monsters in active_room */
+    ITEM_RES_NONE          = 0u,
+    ITEM_RES_DONE          = 1u,  /* Effect applied & turn consumed (no stat popup) */
+    ITEM_RES_NEED_AIM      = 2u,  /* Entered SUBSTATE_AIM_CURSOR ($03/$05/$0C/$0E) */
+    ITEM_RES_NEED_ADJ      = 3u,  /* Entered SUBSTATE_ADJ_ITEM ($04/$14) */
+    ITEM_RES_FIRE_HIT      = 4u,  /* Apply targets[0] <- target_dmg[0] (allow death fx) */
+    ITEM_RES_FAIGAA_HIT    = 5u,  /* Apply targets[0..target_count-1] <- target_dmg[] */
+    ITEM_RES_CHANGE_ROOM   = 6u,  /* Transform all monsters in active_room */
+    ITEM_RES_STAT_POPUP    = 7u,  /* Stat applied; enter SUBSTATE_POPUP (POPUP_STAT, $C125=$0E) */
+    ITEM_RES_ORB_SCAN      = 8u,  /* Orb scan ready; enter SUBSTATE_POPUP (POPUP_ORB_SCAN, $C125=$18, 0 turns) */
+    ITEM_RES_FLIGHT_LANDED = 9u,  /* Flight teleported player; run landing terrain hazards + post-turn */
+    ITEM_RES_FAIRY_RESCUE  = 10u  /* Fairy unlocked; clear active-room monsters + post-turn */
 } ItemEffectCode;
 
 typedef struct {
@@ -50,8 +54,16 @@ bool    inv_consume_type(GameModel *m, uint8_t item_id);
 /* Open closed chest at overlay `slot` (1..63), revealing its item on the floor ($4F3D). */
 WorldEvent item_open_chest(GameModel *m, uint8_t overlay_slot);
 
-/* Pick up exposed item or gold pile under the player's feet ($36E0/$50AC/$50DF). */
+/* Pick up exposed item or gold pile under the player's feet immediately (unit helper). */
 WorldEvent item_pickup_at_player(GameModel *m);
+
+/* ASM-exact two-stage pickup ($36E0 -> $C125=4/5 -> $50AC -> $C125=$0E):
+ *   - item_begin_pickup_at_player: stages Gold ($C125=4) or Item ($C125=5) popup.
+ *   - item_confirm_pickup: applies $06/$12/Sword/Shield ($C125=$0E -> returns true)
+ *     or recounts Orbs and finishes pickup (returns false).
+ */
+WorldEvent item_begin_pickup_at_player(GameModel *m);
+bool       item_confirm_pickup(GameModel *m);
 
 /* Drop item in inventory `slot` (0..7) onto the player's current cell ($4EC8). */
 WorldEvent item_drop_slot(GameModel *m, uint8_t slot);

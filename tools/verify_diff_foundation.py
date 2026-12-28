@@ -32,10 +32,11 @@ Scenarios (ALL resolved Step 3.4.5C XFAILs replaced by mandatory positive 3-way 
   6. [3-way EQUIV] Seed `0x0105` simultaneous `B+Up` input priority (`up`, `b+up`):
      - Verifies `Call_000_3392` lowest-bit priority (`R>L>U>D>A>B`): simultaneous `B+Up`
        resolves as `Up` (not `B` Wait), entering `TARGET_ADJ` identically across all three.
-  7. [2-way Subset HOST-PARITY] Explicit subset comparison (`GB_C` vs `NATIVE_C` only —
-     documenting that ASM's `$C125=2` Item Menu opens a two-step Use/Drop sub-dialog
-     deferred to Step 3.4.5E) across dark-floor Heal, Attack, Cloak, and Lamplit using
-     the aligned `A` (open Item Menu) -> `A` (use item) binding.
+  7. [3-way EQUIV, Step 3.4.5E] Upgraded from Step 3.4.5B/C's host-only subset into full
+     3-way `ASM == GB_C == NATIVE_C` parity (including slot-for-slot `inventory`!) across
+     dark-floor Heal ($01), Attack ($08), Cloak ($0A), and Lamplit ($0D) through ASM's exact
+     two-stage Item Menu (`$C125=2` Use/Drop/Close -> `$C125=3` slot grid -> `$C125=$0E`
+     stat popup dismiss).
 
 Usage:
     python tools/verify_diff_foundation.py [--seed 0x1991]
@@ -313,35 +314,49 @@ def scenario_6_simultaneous_input_priority_equiv(
         )
 
 
-def scenario_7_two_way_host_sm83_item_parity(
+def scenario_7_three_way_dark_floor_items_equiv(
     layout: th.GameModelLayout, rec: th.CheckRecorder
 ) -> None:
-    print("\n=== Diff Scenario 7: Explicit 2-Way Subset Comparison (GB_C vs NATIVE_C, Dark Floor + Items) ===")
-    # ASM is intentionally excluded from this 2-way subset because ASM's $C125=2 Item Menu
-    # opens a two-step Use/Drop sub-dialog before executing an item (deferred to Step 3.4.5E).
+    print("\n=== Diff Scenario 7: 3-Way Dark Floor Two-Stage Item Menu & Items (Heal, Attack, Cloak, Lamplit, EQUIV) ===")
+    # Converted in Step 3.4.5E from 2-way host-only subset to FULL 3-way ASM == GB_C == NATIVE_C
+    # equivalence (including slot-for-slot inventory and $C125=2 -> $C125=3 -> $C125=$0E popups!).
+    # Sequence:
+    #   Heal ($01):    a (menu) -> a (slot) -> a (POPUP_STAT, HP 4->8) -> a (dismiss -> EXPLORE)
+    #   Attack ($08):  a (menu, compacts) -> a (slot) -> a (POPUP_STAT, ATK+4, 5t) -> a (dismiss -> 4t)
+    #   Cloak ($0A):   a (menu, compacts) -> a (slot) -> a (EXPLORE, Cloak active, ATK+0)
+    #   Lamplit ($0D): a (menu, compacts) -> a (slot) -> a (EXPLORE, dark_rows == 0)
     scen = de.TraceScenario(
-        name="two_way_gbc_vs_native_items_dark_floor",
+        name="three_way_items_dark_floor_equiv",
         quest_type=1,
         quest_level=1,
         floor=4,
         seed=0x07BA,
         initial_inventory=(0x01, 0x08, 0x0A, 0x0D, 0, 0, 0, 0),
         initial_hp=4,
-        actions=("a", "a", "a", "a", "a", "a", "a", "a"),
+        actions=(
+            "a", "a", "a", "a",  # Heal
+            "a", "a", "a", "a",  # Attack
+            "a", "a", "a",       # Cloak
+            "a", "a", "a",       # Lamplit
+        ),
+        compare_inventory_with_asm=True,
+        asm_acceptable_states=(1, 2, 3, 0x0E, 6, 7),
+        asm_max_wait=400,
+        c_acceptable_substates=(0, 1, 2, 3, 4, 5, 6),
         repro_cmd="python tools/verify_diff_foundation.py",
     )
-    with rec.scenario("diff_2way_host_sm83_items", mandatory=True, min_assertions=5):
-        res = de.run_differential_trace(scen, layout=layout, impls=("GB_C", "NATIVE_C"))
-        rec.exact("explicitly recorded 2-way subset ('GB_C', 'NATIVE_C')", res.implementations, ("GB_C", "NATIVE_C"))
-        rec.equiv(
-            "GB_C vs NATIVE_C zero divergences across Heal, Attack, Cloak & Lamplit (including dark_rows & rng_state)",
-            res.first_divergences["GB_C_vs_NATIVE_C"],
-            None,
+    with rec.scenario("diff_3way_dark_floor_items", mandatory=True, min_assertions=9):
+        res = de.run_differential_trace(scen, layout=layout, impls=("ASM", "GB_C", "NATIVE_C"))
+        _assert_three_way_clean(rec, res, "0x07BA dark-floor items", expected_steps=15)
+        rec.exact(
+            "Step 2 enters ITEM_SLOT ($C125=3) and Step 3 enters POPUP_STAT ($C125=$0E) on all 3 impls",
+            tuple((res.snapshots[im][2].turn_phase, res.snapshots[im][3].turn_phase) for im in res.implementations),
+            (("ITEM_SLOT", "POPUP_STAT"), ("ITEM_SLOT", "POPUP_STAT"), ("ITEM_SLOT", "POPUP_STAT")),
         )
-        final_c = res.snapshots["GB_C"][-1]
-        rec.exact("final HP == 8 after Heal", final_c.player["hp"], 8)
-        rec.exact("final active_buff == Cloak (0x0A)", final_c.status["active_buff"], 0x0A)
-        rec.exact("final dark_rows all illuminated after Lamplit", sum(final_c.active_room_dark_rows), 0)
+        final_a = res.snapshots["ASM"][-1]
+        rec.exact("final HP == 8 after Heal on all 3 impls", final_a.player["hp"], 8)
+        rec.exact("final active_buff == Cloak (0x0A) on all 3 impls", final_a.status["active_buff"], 0x0A)
+        rec.exact("final dark_rows all illuminated after Lamplit on all 3 impls", sum(final_a.active_room_dark_rows), 0)
 
 
 def main() -> int:
@@ -362,7 +377,7 @@ def main() -> int:
     scenario_4_room_entry_mercy_equiv(layout, rec)
     scenario_5_poison_5turn_4hp_equiv(layout, rec)
     scenario_6_simultaneous_input_priority_equiv(layout, rec)
-    scenario_7_two_way_host_sm83_item_parity(layout, rec)
+    scenario_7_three_way_dark_floor_items_equiv(layout, rec)
     return rec.finish()
 
 

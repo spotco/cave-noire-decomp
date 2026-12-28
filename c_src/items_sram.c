@@ -158,8 +158,10 @@ bool inv_consume_slot(GameModel *m, uint8_t slot) {
     if (m == NULL || slot >= MODEL_INVENTORY_SIZE || m->inventory[slot] == ITEM_NONE) {
         return false;
     }
+    /* Exact ASM Bank 1 $4EBC/$4EC8: zeroes the slot WITHOUT compacting immediately;
+     * compaction happens on next Item Menu open ($4DE9) or pickup ($36F4).
+     */
     m->inventory[slot] = ITEM_NONE;
-    inv_compact(m);
     inv_recalc_equipment(m);
     return true;
 }
@@ -270,6 +272,133 @@ WorldEvent item_pickup_at_player(GameModel *m) {
     d->view_dirty |= (VIEW_DIRTY_ROOM | VIEW_DIRTY_HUD);
     d->last_world_event = WORLD_EVENT_ITEM_PICKED_UP;
     return WORLD_EVENT_ITEM_PICKED_UP;
+}
+
+WorldEvent item_begin_pickup_at_player(GameModel *m) {
+    DungeonState *d;
+    DungeonRoom *rm;
+    uint8_t raw, slot, ov, item_id, cnt;
+
+    if (m == NULL || m->scene != SCENE_DUNGEON) {
+        return WORLD_EVENT_NONE;
+    }
+    d = &m->dungeon;
+    if (!is_valid_room(d, d->active_room)) {
+        return WORLD_EVENT_NONE;
+    }
+    rm  = &d->rooms[d->active_room - 1u];
+    raw = rm->tiles[d->player_row][d->player_col];
+    if ((raw & DUNGEON_OVERLAY_FLAG) == 0u) {
+        return WORLD_EVENT_NONE;
+    }
+    slot = (uint8_t)(raw & 0x7Fu);
+    if (slot == 0u || slot >= DUNGEON_MAX_OVERLAYS) {
+        return WORLD_EVENT_NONE;
+    }
+    ov = d->overlay_item[slot];
+    if (ov == 0u || (ov & DUNGEON_CHEST_CLOSED_BIT) != 0u) {
+        return WORLD_EVENT_NONE;
+    }
+    item_id = (uint8_t)(ov & 0x7Fu);
+
+    /* Gold piles ($10 / $11): jr_000_371a -> $C125=4 popup (POPUP_PICKUP_GOLD) */
+    if (item_id == ITEM_GOLD_A || item_id == ITEM_GOLD_B) {
+        uint8_t bound, rolled;
+        d->overlay_item[slot] = 0u;
+        rm->tiles[d->player_row][d->player_col] = d->overlay_under_tile[slot];
+
+        if (item_id == ITEM_GOLD_A) {
+            bound = (uint8_t)((m->current_floor >> 1) + 1u);
+        } else {
+            bound = (uint8_t)(m->stats.lucky >> 1);
+        }
+        rolled = cn_clamp_99((uint16_t)cn_rng_next(&m->rng_state, bound) + 1u);
+        if (m->quest.quest_type == QUEST_GOLD) {
+            d->quest_progress = cn_clamp_99((uint16_t)d->quest_progress + (uint16_t)rolled);
+        }
+        m->combat.last_damage       = rolled;
+        m->combat.substate          = SUBSTATE_POPUP;
+        m->combat.popup_kind        = POPUP_PICKUP_GOLD;
+        m->combat.pending_pickup_id = ITEM_NONE;
+        d->turn_count++;
+        d->view_dirty |= (VIEW_DIRTY_ROOM | VIEW_DIRTY_HUD);
+        d->last_world_event = WORLD_EVENT_GOLD_PICKED_UP;
+        return WORLD_EVENT_GOLD_PICKED_UP;
+    }
+
+    /* Regular item: jr_000_36f3 compacts inventory & checks count < 8; full falls through to menu! */
+    inv_compact(m);
+    cnt = inv_count(m);
+    if (cnt >= MODEL_INVENTORY_SIZE) {
+        return WORLD_EVENT_NONE;
+    }
+
+    m->inventory[cnt]           = item_id;
+    m->combat.pending_pickup_id = item_id;
+    /* Exact ASM Bank1_503F: Orb count ($C16C) updates immediately on pickup popup entry! */
+    if (m->quest.quest_type == QUEST_ORB) {
+        m->dungeon.quest_progress = inv_count_of_type(m, ITEM_ORB);
+    }
+    d->overlay_item[slot]       = 0u;
+    rm->tiles[d->player_row][d->player_col] = d->overlay_under_tile[slot];
+    m->combat.substate          = SUBSTATE_POPUP;
+    m->combat.popup_kind        = POPUP_PICKUP_ITEM;
+    d->view_dirty |= (VIEW_DIRTY_ROOM | VIEW_DIRTY_HUD);
+    d->last_world_event = WORLD_EVENT_ITEM_PICKED_UP;
+    return WORLD_EVENT_ITEM_PICKED_UP;
+}
+
+bool item_confirm_pickup(GameModel *m) {
+    uint8_t item_id;
+    if (m == NULL) {
+        return false;
+    }
+    item_id = m->combat.pending_pickup_id;
+    m->combat.pending_pickup_id = ITEM_NONE;
+
+    /* Exact Bank 1 $50AC dispatch:
+     *   $1C..$1F Shield -> recalc + POPUP_STAT ($C125=$0E)
+     *   $18..$1B Sword  -> recalc + POPUP_STAT ($C125=$0E)
+     *   $06 Luck        -> consume + Lucky+1 + POPUP_STAT ($C125=$0E)
+     *   $12 HP-Up       -> consume + MaxHP+1 & HP+1 + POPUP_STAT ($C125=$0E)
+     *   others          -> recount Orbs + finish turn
+     */
+    if (item_id >= ITEM_SWORD_1 && item_id <= ITEM_SHIELD_4) {
+        inv_recalc_equipment(m);
+        m->combat.substate   = SUBSTATE_POPUP;
+        m->combat.popup_kind = POPUP_STAT;
+        m->dungeon.turn_count++;
+        m->dungeon.view_dirty |= VIEW_DIRTY_HUD;
+        return true;
+    }
+    if (item_id == ITEM_LUCK) {
+        (void)inv_consume_type(m, ITEM_LUCK);
+        m->stats.lucky = cn_clamp_99((uint16_t)m->stats.lucky + 1u);
+        m->combat.substate   = SUBSTATE_POPUP;
+        m->combat.popup_kind = POPUP_STAT;
+        m->dungeon.turn_count++;
+        m->dungeon.view_dirty |= VIEW_DIRTY_HUD;
+        return true;
+    }
+    if (item_id == ITEM_HP_UP) {
+        (void)inv_consume_type(m, ITEM_HP_UP);
+        m->stats.max_hp = cn_clamp_99((uint16_t)m->stats.max_hp + 1u);
+        m->stats.hp     = cn_clamp_99((uint16_t)m->stats.hp + 1u);
+        m->combat.substate   = SUBSTATE_POPUP;
+        m->combat.popup_kind = POPUP_STAT;
+        m->dungeon.turn_count++;
+        m->dungeon.view_dirty |= VIEW_DIRTY_HUD;
+        return true;
+    }
+
+    if (m->quest.quest_type == QUEST_ORB) {
+        m->dungeon.quest_progress = inv_count_of_type(m, ITEM_ORB);
+    }
+    m->combat.substate   = SUBSTATE_EXPLORE;
+    m->combat.popup_kind = POPUP_NONE;
+    m->dungeon.turn_count++;
+    m->dungeon.view_dirty |= VIEW_DIRTY_HUD;
+    return false;
 }
 
 WorldEvent item_drop_slot(GameModel *m, uint8_t inv_slot) {
@@ -387,7 +516,7 @@ void item_use_slot(
     switch (item_id) {
         case ITEM_HEAL:
         case ITEM_HEAL_B:
-            /* $51DB / $51E4: HP = min(MaxHP, HP + Lucky) */
+            /* $51DB / $51E4: HP = min(MaxHP, HP + Lucky), enters $C125=$0E stat popup */
             {
                 uint16_t nhp = (uint16_t)m->stats.hp + (uint16_t)m->stats.lucky;
                 if (nhp > m->stats.max_hp) {
@@ -395,77 +524,56 @@ void item_use_slot(
                 }
                 m->stats.hp = (uint8_t)nhp;
             }
-            (void)inv_consume_slot(m, slot);
+            (void)inv_consume_type(m, item_id);
             m->dungeon.turn_count++;
             m->dungeon.view_dirty |= VIEW_DIRTY_HUD;
             m->dungeon.last_world_event = WORLD_EVENT_ITEM_USED;
-            out->code = ITEM_RES_DONE;
+            out->code = ITEM_RES_STAT_POPUP;
             return;
 
         case ITEM_ANTIDOTE:
-            /* $520A: cure poison */
+            /* $520A: cure poison, enters $C125=$0E stat popup */
             m->combat.poison_turns = 0u;
-            (void)inv_consume_slot(m, slot);
+            (void)inv_consume_type(m, item_id);
             m->dungeon.turn_count++;
             m->dungeon.view_dirty |= VIEW_DIRTY_HUD;
             m->dungeon.last_world_event = WORLD_EVENT_ITEM_USED;
-            out->code = ITEM_RES_DONE;
+            out->code = ITEM_RES_STAT_POPUP;
             return;
 
         case ITEM_ATTACK:
-            /* $5218: clear temp bonuses, set temp ATK bonus + level-indexed turns */
+            /* $5218: clear temp bonuses, set temp ATK bonus + level-indexed turns ($C125=$0E) */
             m->combat.temp_atk_bonus = ATK_DEF_BUFF_MAG[lidx];
             m->combat.temp_def_bonus = 0u;
             m->combat.active_buff    = BUFF_ATTACK;
             m->combat.buff_turns     = ATK_DEF_BUFF_TURNS[lidx];
-            (void)inv_consume_slot(m, slot);
+            (void)inv_consume_type(m, item_id);
             m->dungeon.turn_count++;
             m->dungeon.view_dirty |= VIEW_DIRTY_HUD;
             m->dungeon.last_world_event = WORLD_EVENT_ITEM_USED;
-            out->code = ITEM_RES_DONE;
+            out->code = ITEM_RES_STAT_POPUP;
             return;
 
         case ITEM_DEFENSE:
-            /* $5239: clear temp bonuses, set temp DEF bonus + level-indexed turns */
+            /* $5239: clear temp bonuses, set temp DEF bonus + level-indexed turns ($C125=$0E) */
             m->combat.temp_atk_bonus = 0u;
             m->combat.temp_def_bonus = ATK_DEF_BUFF_MAG[lidx];
             m->combat.active_buff    = BUFF_DEFENSE;
             m->combat.buff_turns     = ATK_DEF_BUFF_TURNS[lidx];
-            (void)inv_consume_slot(m, slot);
+            (void)inv_consume_type(m, item_id);
             m->dungeon.turn_count++;
             m->dungeon.view_dirty |= VIEW_DIRTY_HUD;
             m->dungeon.last_world_event = WORLD_EVENT_ITEM_USED;
-            out->code = ITEM_RES_DONE;
+            out->code = ITEM_RES_STAT_POPUP;
             return;
 
         case ITEM_CLOAK:
-            /* $5403: clear temp ATK/DEF bonuses, set Cloak invisibility turns */
+            /* $5403: clear temp ATK/DEF bonuses, set Cloak invisibility turns (no $0E popup) */
             m->combat.temp_atk_bonus = 0u;
             m->combat.temp_def_bonus = 0u;
             m->combat.active_buff    = BUFF_CLOAK;
             m->combat.buff_turns     = CLOAK_BUFF_TURNS[lidx];
-            (void)inv_consume_slot(m, slot);
-            m->dungeon.turn_count++;
-            m->dungeon.view_dirty |= VIEW_DIRTY_HUD;
-            m->dungeon.last_world_event = WORLD_EVENT_ITEM_USED;
-            out->code = ITEM_RES_DONE;
-            return;
-
-        case ITEM_LUCK:
-            /* Normally auto-applied on pickup ($52E7); also honor direct use */
-            m->stats.lucky = cn_clamp_99((uint16_t)m->stats.lucky + 1u);
-            (void)inv_consume_slot(m, slot);
-            m->dungeon.turn_count++;
-            m->dungeon.view_dirty |= VIEW_DIRTY_HUD;
-            m->dungeon.last_world_event = WORLD_EVENT_ITEM_USED;
-            out->code = ITEM_RES_DONE;
-            return;
-
-        case ITEM_HP_UP:
-            /* Normally auto-applied on pickup ($5307); also honor direct use */
-            m->stats.max_hp = cn_clamp_99((uint16_t)m->stats.max_hp + 1u);
-            m->stats.hp     = cn_clamp_99((uint16_t)m->stats.hp + 1u);
-            (void)inv_consume_slot(m, slot);
+            (void)inv_consume_type(m, item_id);
             m->dungeon.turn_count++;
             m->dungeon.view_dirty |= VIEW_DIRTY_HUD;
             m->dungeon.last_world_event = WORLD_EVENT_ITEM_USED;
@@ -473,7 +581,9 @@ void item_use_slot(
             return;
 
         case ITEM_ORB:
-            /* $55AC: scan floor $D500 overlays for Orb/Sword/Shield without consuming Orb */
+            /* $55AC -> $660F: scan floor $D500 overlays for Orb/Sword/Shield without
+             * consuming Orb AND without consuming a turn ($C125=$18 -> A/B -> $C125=1).
+             */
             {
                 uint8_t k, s;
                 uint8_t found_code = 0x0Bu; /* Nothing special left on floor */
@@ -489,7 +599,7 @@ void item_use_slot(
                 m->combat.last_orb_scan_result = found_code;
                 m->dungeon.turn_count++;
                 m->dungeon.last_world_event = WORLD_EVENT_ITEM_USED;
-                out->code = ITEM_RES_DONE;
+                out->code = ITEM_RES_ORB_SCAN;
                 return;
             }
 
@@ -503,7 +613,7 @@ void item_use_slot(
                 }
                 m->dungeon.view_dirty |= VIEW_DIRTY_ROOM;
             }
-            (void)inv_consume_slot(m, slot);
+            (void)inv_consume_type(m, item_id);
             m->dungeon.turn_count++;
             m->dungeon.last_world_event = WORLD_EVENT_ITEM_USED;
             out->code = ITEM_RES_DONE;
@@ -511,7 +621,7 @@ void item_use_slot(
 
         case ITEM_CHANGE:
             /* $56B3: transform all monsters in active_room via Bank 9 */
-            (void)inv_consume_slot(m, slot);
+            (void)inv_consume_type(m, item_id);
             m->dungeon.turn_count++;
             m->dungeon.last_world_event = WORLD_EVENT_ITEM_USED;
             out->code = ITEM_RES_CHANGE_ROOM;
@@ -662,7 +772,8 @@ void item_step_aim_cursor(
             d->turn_count++;
             d->view_dirty |= VIEW_DIRTY_ROOM;
             d->last_world_event = WORLD_EVENT_ITEM_USED;
-            out->code = ITEM_RES_DONE;
+            /* Signal coordinator to apply landing hazards (Hole/Lava/Crumble, Bank 1 $6902) */
+            out->code = ITEM_RES_FLIGHT_LANDED;
             return;
         }
 
@@ -763,9 +874,16 @@ void item_step_aim_cursor(
                 if ((uint8_t)(r + 1u) < DUNGEON_ROOM_ROWS) {
                     uint8_t below = rm->tiles[(uint8_t)(r + 1u)][c];
                     if ((below & DUNGEON_OVERLAY_FLAG) == 0u && below < 42u) {
-                        uint8_t b_val = (rom != NULL && rom->read_u8 != NULL)
-                            ? (uint8_t)(cn_rom_u8(rom, CN_ROM_BANK_2, (uint16_t)(0x6208u + below)) & 0x7Fu)
-                            : 0u;
+                        uint8_t b_val = 0u;
+                        if (rom != NULL && rom->read_u8 != NULL) {
+                            b_val = (uint8_t)(cn_rom_u8(rom, CN_ROM_BANK_2, (uint16_t)(0x6208u + below)) & 0x7Fu);
+                        } else if (below == TILE_HOLE || below == TILE_PILLAR_BODY) {
+                            b_val = TILE_HOLE;
+                        } else if (below == TILE_LAVA_A || below == TILE_LAVA_B || below == TILE_LAVA_PIER) {
+                            b_val = TILE_LAVA_PIER;
+                        } else if (below == TILE_CRACK || below == TILE_CRACK_RAW) {
+                            b_val = TILE_CRACK;
+                        }
                         if (b_val != 0u) {
                             rm->tiles[(uint8_t)(r + 1u)][c] = b_val;
                         }
@@ -860,12 +978,34 @@ void item_step_adj_item(
     }
 
     if (item_id == ITEM_KEY) {
-        /* Bank1_5758_ConfirmFairyCageKey: unlock Fairy Cage, restore $C266 ($09 or $10) */
+        /* Bank1_5758_ConfirmFairyCageKey + $C540=4 ($41D9-$4381):
+         *  1. Restore $C266 ($09 floor or $10 hidden stairs) at Fairy Cage cell
+         *  2. Reveal octagonal radius-3 dark fog around cage ($4211, |dr|<=3, |dc|<=3, |dr|+|dc|<=4)
+         *  3. Cure active poison (Call_000_33be at $4223)
+         *  4. Clear all active-room monsters via Bank 9 hook (Call_001_5782 at $4289)
+         *  5. Consume Key ($14) & increment Fairy quest progress ($C16F)
+         */
+        uint8_t cr = m->combat.cursor_row;
+        uint8_t cc = m->combat.cursor_col;
         uint8_t under = m->combat.fairy_cage_under_tile;
+        uint8_t r, c;
         if (under == TILE_VOID) {
             under = TILE_FLOOR;
         }
-        rm->tiles[m->combat.cursor_row][m->combat.cursor_col] = under;
+        rm->tiles[cr][cc] = under;
+
+        for (r = 0u; r < DUNGEON_ROOM_ROWS; r++) {
+            uint8_t dr = (r >= cr) ? (uint8_t)(r - cr) : (uint8_t)(cr - r);
+            if (dr > 3u) continue;
+            for (c = 0u; c < DUNGEON_ROOM_COLS; c++) {
+                uint8_t dc = (c >= cc) ? (uint8_t)(c - cc) : (uint8_t)(cc - c);
+                if (dc <= 3u && (uint8_t)(dr + dc) <= 4u) {
+                    rm->dark_rows[r] &= (uint16_t)(~(uint16_t)(1u << c));
+                }
+            }
+        }
+
+        m->combat.poison_turns = 0u;
         if (m->quest.quest_type == QUEST_FAIRY && d->quest_progress < 99u) {
             d->quest_progress++;
         }
@@ -875,7 +1015,7 @@ void item_step_adj_item(
         d->turn_count++;
         d->view_dirty |= (VIEW_DIRTY_ROOM | VIEW_DIRTY_HUD);
         d->last_world_event = WORLD_EVENT_FAIRY_RESCUED;
-        out->code = ITEM_RES_DONE;
+        out->code = ITEM_RES_FAIRY_RESCUE;
         return;
     }
 }

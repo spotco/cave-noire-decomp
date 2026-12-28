@@ -92,6 +92,27 @@ CURATED_MUTATIONS: tuple[MutationSpec, ...] = (
         replacement="static const int8_t DIAG_DC[4] = {  1, -1, -1,  1 };",
         description="Reintroduces pre-3.4.5D bug with swapped diagonal vectors for class 10 ($7B53).",
     ),
+    MutationSpec(
+        name="fairy_rescue_missing_room_clear",
+        rel_path="game_turn.c",
+        target="if (ops->clear_monsters_room != NULL) {\n                (void)ops->clear_monsters_room(m, ops->rom);\n            }",
+        replacement="if (ops->clear_monsters_room == NULL) {\n                (void)ops->clear_monsters_room(m, ops->rom);\n            }",
+        description="Reintroduces pre-3.4.5E bug where Fairy Rescue ($14 Key) fails to clear active-room monsters ($4289).",
+    ),
+    MutationSpec(
+        name="orb_exit_door_ignores_live_count",
+        rel_path="player_world.c",
+        target="if (d->quest_complete != 0u && d->quest_progress >= m->quest.quest_target) {",
+        replacement="if (d->quest_complete != 0u) {",
+        description="Reintroduces pre-3.4.5E bug where Exit Door ($11) stays unlocked after dropping Orbs below target ($36D5).",
+    ),
+    MutationSpec(
+        name="flight_skips_landing_hazards",
+        rel_path="items_sram.c",
+        target="/* Signal coordinator to apply landing hazards (Hole/Lava/Crumble, Bank 1 $6902) */\n            out->code = ITEM_RES_FLIGHT_LANDED;",
+        replacement="/* Signal coordinator to apply landing hazards (Hole/Lava/Crumble, Bank 1 $6902) */\n            out->code = ITEM_RES_DONE;",
+        description="Reintroduces pre-3.4.5E bug where Flight ($0C) ignores Lava/Hole/Crumble hazards on landing ($5399->$6902).",
+    ),
 )
 
 
@@ -209,8 +230,8 @@ def main() -> int:
             # Restrict disposable historical-control copy to pre-3.4.5B tests (exclude 3.4.5C/D additions)
             tsrc_weak = tsrc.replace(hardened_block, old_weak_block, 1)
             tsrc_weak = tsrc_weak.replace(
-                "    test_step3_4_5c_turn_semantics(&rom);\n    test_step3_4_5d_monsters_and_combat(&rom);",
-                "    /* pre-3.4.5B historical control: 3.4.5C/D tests omitted */\n    (void)test_step3_4_5c_turn_semantics;\n    (void)test_step3_4_5d_monsters_and_combat;",
+                "    test_step3_4_5c_turn_semantics(&rom);\n    test_step3_4_5d_monsters_and_combat(&rom);\n    test_step3_4_5e_items_and_world(&rom);",
+                "    /* pre-3.4.5B historical control: 3.4.5C/D/E tests omitted */\n    (void)test_step3_4_5c_turn_semantics;\n    (void)test_step3_4_5d_monsters_and_combat;\n    (void)test_step3_4_5e_items_and_world;",
                 1,
             )
             tpath.write_text(tsrc_weak, encoding="utf-8", newline="\n")

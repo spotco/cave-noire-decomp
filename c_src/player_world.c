@@ -81,10 +81,9 @@ static bool is_carve_wall_neighbor(const DungeonState *d, const DungeonRoom *rm,
 }
 
 static bool tile_blocks_movement(uint8_t raw_tile, const DungeonState *d) {
-    if (raw_tile == TILE_PILLAR_BODY) {
-        /* Confirmed live: pillar body ($1E) blocks movement without HP loss. */
-        return true;
-    }
+    /* Exact Bank 0 $2D8B/$3625: solid iff class bit 7 is set.
+     * Note: $1E has class $05 (continuation hole below $0E/$1E/$1D/$23), NOT a solid wall!
+     */
     return ((cn_tile_class(raw_tile, d) & 0x80u) != 0u);
 }
 
@@ -314,6 +313,52 @@ static bool descend_next_floor_safe(GameModel *m, const DungeonRomSource *rom) {
     return false;
 }
 
+static bool is_hole_or_crack_tile(uint8_t t) {
+    return (t == TILE_HOLE || t == TILE_PILLAR_BODY || t == TILE_CRACK || t == TILE_CRACK_RAW);
+}
+
+/* Collapse existing $0F crumbled tiles in active room into holes ($0E/$1E)
+ * (exact port of Bank 1 $6992 + $69BC + $69E9). Returns true if any collapsed.
+ */
+static bool collapse_crumbled_in_active_room(DungeonState *d) {
+    DungeonRoom *rm;
+    uint8_t r, c;
+    bool any = false;
+
+    if (d == NULL || !is_valid_room_id(d, d->active_room)) {
+        return false;
+    }
+    rm = &d->rooms[d->active_room - 1u];
+
+    for (r = 0u; r < DUNGEON_ROOM_ROWS; r++) {
+        for (c = 0u; c < DUNGEON_ROOM_COLS; c++) {
+            if (rm->tiles[r][c] != TILE_CRUMBLED) {
+                continue;
+            }
+            any = true;
+            /* Call_001_69e9_UpdateVerticalTilePair: $1E if tile above is $0E/$1E/$1D/$23, else $0E */
+            if (r > 0u && is_hole_or_crack_tile(rm->tiles[(uint8_t)(r - 1u)][c])) {
+                rm->tiles[r][c] = TILE_PILLAR_BODY; /* $1E continuation hole */
+            } else {
+                rm->tiles[r][c] = TILE_HOLE;        /* $0E top-edge hole */
+            }
+            /* Update tile directly below ($0E -> $1E, $1D -> $23) */
+            if ((uint8_t)(r + 1u) < DUNGEON_ROOM_ROWS) {
+                uint8_t below = rm->tiles[(uint8_t)(r + 1u)][c];
+                if (below == TILE_HOLE) {
+                    rm->tiles[(uint8_t)(r + 1u)][c] = TILE_PILLAR_BODY;
+                } else if (below == TILE_CRACK) {
+                    rm->tiles[(uint8_t)(r + 1u)][c] = TILE_CRACK_RAW;
+                }
+            }
+        }
+    }
+    if (any) {
+        d->view_dirty |= VIEW_DIRTY_ROOM;
+    }
+    return any;
+}
+
 /* Apply post-step terrain effect after committing player onto (active_room, row, col). */
 static WorldEvent apply_landing_terrain(
     GameModel *m,
@@ -336,8 +381,8 @@ static WorldEvent apply_landing_terrain(
         return WORLD_EVENT_LAVA_DEATH;
     }
 
-    /* 2. Hole ($0E -> class $05): 4 HP fall damage + floor descent (Bank 0 $3554 / Bank 1 $6954). */
-    if (raw == TILE_HOLE && tclass == 0x05u) {
+    /* 2. Hole ($0E / $1E -> class $05): 4 HP fall damage + floor descent (Bank 0 $3554 / Bank 1 $6954). */
+    if (tclass == 0x05u) {
         if (m->stats.hp > WORLD_HOLE_FALL_DAMAGE) {
             m->stats.hp = (uint8_t)(m->stats.hp - WORLD_HOLE_FALL_DAMAGE);
         } else {
@@ -475,7 +520,9 @@ WorldEvent world_try_move(
         return WORLD_EVENT_BLOCKED;
     }
 
-    /* Commit normal 1-tile move. */
+    /* Commit normal 1-tile move. Collapse any prior $0F crumbled tiles in the
+     * active room BEFORE applying landing terrain (exact Bank 0 $0B9B -> $0BAD).
+     */
     room_changed = (t_room != d->active_room);
     d->active_room = t_room;
     d->player_row  = t_row;
@@ -485,6 +532,7 @@ WorldEvent world_try_move(
     if (room_changed || d->is_dark_floor) {
         d->view_dirty |= VIEW_DIRTY_ROOM;
     }
+    (void)collapse_crumbled_in_active_room(d);
 
     return apply_landing_terrain(m, room_changed, false, rom);
 }
@@ -547,7 +595,9 @@ WorldEvent world_try_interact_a(GameModel *m, const DungeonRomSource *rom) {
             DungeonRoom *dest_rm = &d->rooms[dest_room - 1u];
             uint8_t wr = 0u, wc = 0u;
             if (find_warp_tile_in_room(dest_rm, &wr, &wc)) {
-                if (cell_has_monster(m, dest_room, wr, wc)) {
+                /* Exact Bank 1 $40C9-$40D8: destination must be monster-free AND class $0B */
+                if (cell_has_monster(m, dest_room, wr, wc) ||
+                    cn_tile_class(dest_rm->tiles[wr][wc], d) != 0x0Bu) {
                     d->last_world_event = WORLD_EVENT_BLOCKED;
                     return WORLD_EVENT_BLOCKED;
                 }
@@ -566,9 +616,12 @@ WorldEvent world_try_interact_a(GameModel *m, const DungeonRomSource *rom) {
         return WORLD_EVENT_NONE;
     }
 
-    /* 3. Exit door ($11 -> class $08): clear run when quest_complete != 0 (Bank 0 $36CE). */
+    /* 3. Exit door ($11 -> class $08): clear run ONLY when quest_complete != 0 AND
+     *    live quest_progress >= quest_target (exact Bank 0 $36CE-$36DF; dropping an
+     *    Orb below target re-locks the Exit Door!).
+     */
     if (tclass == 0x08u) {
-        if (d->quest_complete != 0u) {
+        if (d->quest_complete != 0u && d->quest_progress >= m->quest.quest_target) {
             d->turn_count++;
             d->run_outcome = RUN_CLEARED;
             d->view_dirty |= VIEW_DIRTY_HUD;
@@ -631,41 +684,13 @@ WorldEvent world_step(GameModel *m, uint8_t pressed_input, const DungeonRomSourc
         return WORLD_EVENT_RETURNED_TO_GUILD;
     }
 
-    /* Directional input */
+    /* Directional input (exact ASM Bank 0 $3392 + $357D + $3622: direct 1-tile move
+     * onto all walkable tiles including $1D/$23 cracks, which show '!!' warning only).
+     */
     if (extract_direction(pressed_input, &facing)) {
-        bool crack_ahead = is_crack_ahead_in_room(d, facing);
-        bool explicit_jump = ((pressed_input & INPUT_B) != 0u);
-        bool double_tap_jump = (d->crack_tap_timer > 0u && d->crack_tap_dir == facing);
-
-        if (crack_ahead && (explicit_jump || double_tap_jump)) {
-            d->crack_tap_timer = 0u;
-            d->crack_tap_dir   = WORLD_FACING_NONE;
-            return world_try_move(m, facing, true, rom);
-        }
-
-        /* Turning from another direction toward a crack faces it and opens the jump window. */
-        if (crack_ahead && d->player_facing != facing) {
-            d->player_facing    = facing;
-            d->crack_tap_dir    = facing;
-            d->crack_tap_timer  = WORLD_CRACK_JUMP_WINDOW;
-            d->last_world_event = WORLD_EVENT_NONE;
-            world_update_warnings(d);
-            return WORLD_EVENT_NONE;
-        }
-
-        /* Normal 1-tile step; if the new cell faces a crack, arm the jump window for quick tap. */
-        {
-            WorldEvent ev = world_try_move(m, facing, false, rom);
-            if ((ev == WORLD_EVENT_MOVED || ev == WORLD_EVENT_ROOM_CHANGED) &&
-                is_crack_ahead_in_room(d, facing)) {
-                d->crack_tap_dir   = facing;
-                d->crack_tap_timer = WORLD_CRACK_JUMP_WINDOW;
-            } else {
-                d->crack_tap_dir   = WORLD_FACING_NONE;
-                d->crack_tap_timer = 0u;
-            }
-            return ev;
-        }
+        d->crack_tap_dir   = WORLD_FACING_NONE;
+        d->crack_tap_timer = 0u;
+        return world_try_move(m, facing, false, rom);
     }
 
     /* A-button current-tile interaction (stairs, warp, exit door). */
@@ -692,4 +717,55 @@ WorldEvent world_step_ex(
     g_gen_floor_hook   = NULL;
     g_state_clear_hook = NULL;
     return ev;
+}
+
+WorldEvent world_apply_landing_terrain_ex(
+    GameModel *m,
+    bool room_changed,
+    const DungeonRomSource *rom,
+    WorldGenFloorFn gen_floor_fn,
+    WorldStateClearFn state_clear_fn
+) {
+    WorldEvent ev;
+    if (m == NULL || m->scene != SCENE_DUNGEON || m->dungeon.run_outcome != RUN_ACTIVE ||
+        !is_valid_room_id(&m->dungeon, m->dungeon.active_room)) {
+        return WORLD_EVENT_NONE;
+    }
+    g_gen_floor_hook   = gen_floor_fn;
+    g_state_clear_hook = state_clear_fn;
+    ev = apply_landing_terrain(m, room_changed, false, rom);
+    g_gen_floor_hook   = NULL;
+    g_state_clear_hook = NULL;
+    return ev;
+}
+
+WorldEvent world_collapse_crumbled_ex(
+    GameModel *m,
+    const DungeonRomSource *rom,
+    WorldGenFloorFn gen_floor_fn,
+    WorldStateClearFn state_clear_fn
+) {
+    WorldEvent ev = WORLD_EVENT_NONE;
+    if (m == NULL || m->scene != SCENE_DUNGEON || m->dungeon.run_outcome != RUN_ACTIVE ||
+        !is_valid_room_id(&m->dungeon, m->dungeon.active_room)) {
+        return WORLD_EVENT_NONE;
+    }
+    if (!collapse_crumbled_in_active_room(&m->dungeon)) {
+        return WORLD_EVENT_NONE;
+    }
+    /* Exact Bank 0 $0CEF: after $0F tiles collapse into $0E/$1E, check player cell! */
+    {
+        const DungeonRoom *rm = &m->dungeon.rooms[m->dungeon.active_room - 1u];
+        uint8_t raw = rm->tiles[m->dungeon.player_row][m->dungeon.player_col];
+        if (cn_tile_class(raw, &m->dungeon) == 0x05u) {
+            g_gen_floor_hook   = gen_floor_fn;
+            g_state_clear_hook = state_clear_fn;
+            ev = apply_landing_terrain(m, false, false, rom);
+            g_gen_floor_hook   = NULL;
+            g_state_clear_hook = NULL;
+            return ev;
+        }
+    }
+    world_update_warnings(&m->dungeon);
+    return WORLD_EVENT_NONE;
 }

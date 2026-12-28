@@ -161,21 +161,35 @@ def _asm_turn_phase(session: th.RomSession) -> tuple[str, int]:
         return "TARGET_ADJ", c125
     if c125 == 2:
         return "ITEM_MENU", c125
+    if c125 == 3:
+        return "ITEM_SLOT", c125
+    if c125 == 4:
+        return "POPUP_GOLD", c125
+    if c125 == 5:
+        return "POPUP_ITEM", c125
+    if c125 == 0x0E:
+        return "POPUP_STAT", c125
+    if c125 == 0x18:
+        return "POPUP_ORB", c125
     if c125 in (8, 0x0B):
         return "AIM_CURSOR", c125
+    if c125 in (9, 0x0A):
+        return "ADJ_ITEM", c125
     return f"OTHER(0x{c125:02X})", c125
 
 
 def _asm_target(session: th.RomSession, phase: str) -> dict[str, Any]:
-    if phase not in ("TARGET_ADJ", "AIM_CURSOR"):
+    if phase not in ("TARGET_ADJ", "AIM_CURSOR", "ADJ_ITEM"):
         return {"kind": "NONE", "slot": 0, "row": 0, "col": 0}
     c524 = session.read_u8(0xC524)
     row = session.read_u8(0xC521)
     col = session.read_u8(0xC522)
-    if phase == "AIM_CURSOR":
+    if phase in ("AIM_CURSOR", "ADJ_ITEM"):
         return {"kind": "NONE", "slot": 0, "row": row, "col": col}
     if c524 & 0x80:
-        return {"kind": "CHEST", "slot": c524 & 0x7F, "row": row, "col": col}
+        # Normalize CHEST slot to 0: ASM $35FA stores first-free $D500 slot in $C524
+        # (opening by row/col in $4F3D), whereas C stores the chest's own overlay slot.
+        return {"kind": "CHEST", "slot": 0, "row": row, "col": col}
     if c524 >= 2:
         return {"kind": "MONSTER", "slot": c524 - 2, "row": row, "col": col}
     return {"kind": "NONE", "slot": 0, "row": row, "col": col}
@@ -266,19 +280,27 @@ def extract_asm_normalized(
     )
 
 
-def _c_turn_phase(scene: int, substate: int, run_outcome: int) -> str:
+def _c_turn_phase(scene: int, substate: int, run_outcome: int, popup_kind: int = 0) -> str:
     if scene == 1:
         return "GUILD"
     if run_outcome == 1:
         return "GAME_OVER"
     if run_outcome == 2:
         return "CLEARED"
+    if substate == 6:
+        return {
+            1: "POPUP_GOLD",
+            2: "POPUP_ITEM",
+            3: "POPUP_STAT",
+            4: "POPUP_ORB",
+        }.get(popup_kind, f"POPUP({popup_kind})")
     return {
         0: "EXPLORE",
         1: "TARGET_ADJ",
         2: "ITEM_MENU",
         3: "AIM_CURSOR",
         4: "ADJ_ITEM",
+        5: "ITEM_SLOT",
     }.get(substate, f"OTHER({substate})")
 
 
@@ -288,14 +310,17 @@ def extract_gb_c_normalized(
     d = th.extract_c_dungeon_state(session, layout)
     scene = session.read_u8(layout.addr("scene"))
     sub = session.read_u8(layout.addr("combat.substate"))
+    pk = session.read_u8(layout.addr("combat.popup_kind"))
     run_outcome = d.run_outcome or 0
-    phase = _c_turn_phase(scene, sub, run_outcome)
+    phase = _c_turn_phase(scene, sub, run_outcome, pk)
 
     tkind_map = {0: "NONE", 1: "MONSTER", 2: "CHEST"}
-    if sub in (1, 3):
+    if sub in (1, 3, 4):
+        tk = tkind_map.get(session.read_u8(layout.addr("combat.target_kind")), "OTHER")
+        tsl = 0 if tk == "CHEST" else session.read_u8(layout.addr("combat.target_slot"))
         target = {
-            "kind": tkind_map.get(session.read_u8(layout.addr("combat.target_kind")), "OTHER"),
-            "slot": session.read_u8(layout.addr("combat.target_slot")),
+            "kind": tk,
+            "slot": tsl,
             "row": session.read_u8(layout.addr("combat.cursor_row")),
             "col": session.read_u8(layout.addr("combat.cursor_col")),
         }
@@ -447,11 +472,21 @@ class TraceScenario:
     initial_inventory: tuple[int, ...] | None = None
     initial_hp: int | None = None
     initial_poison: int | None = None
+    initial_buff: tuple[int, int, int] | None = None  # (buff_id, turns, mag)
     initial_stats: dict[str, int] | None = None
+    initial_clear_monsters: bool = False
+    initial_monsters: tuple[tuple[int, int, int, int, int], ...] | None = None  # (slot, cls, rid, r, c)
+    initial_tiles: tuple[tuple[int, int, int, int], ...] | None = None  # (rid, r, c, tile_id)
+    initial_overlays: tuple[tuple[int, int, int, int, int, int], ...] | None = None  # (rid, r, c, ov_slot, ov_item, under)
+    initial_player_pos: tuple[int, int, int] | None = None  # (rid, r, c)
+    initial_quest_flags: tuple[int, int, int] | None = None  # (complete, progress, target)
+    initial_fairy_under: int | None = None
+    initial_dark_all_room: int | None = None
     step_rng_seeds: dict[int, dict[str, tuple[int, str]]] | None = None
     compare_inventory_with_asm: bool = False
     asm_acceptable_states: tuple[int, ...] = (1, 6, 7)
-    c_acceptable_substates: tuple[int, ...] = (0, 1, 2, 3, 4)
+    asm_max_wait: int = 240
+    c_acceptable_substates: tuple[int, ...] = (0, 1, 2, 3, 4, 5, 6)
     repro_cmd: str = ""
 
 
@@ -507,7 +542,16 @@ def _run_native_trace(
         scenario.initial_inventory is not None
         or scenario.initial_hp is not None
         or scenario.initial_poison is not None
+        or scenario.initial_buff is not None
         or scenario.initial_stats is not None
+        or scenario.initial_clear_monsters
+        or scenario.initial_monsters is not None
+        or scenario.initial_tiles is not None
+        or scenario.initial_overlays is not None
+        or scenario.initial_player_pos is not None
+        or scenario.initial_quest_flags is not None
+        or scenario.initial_fairy_under is not None
+        or scenario.initial_dark_all_room is not None
         or override_stats_tuple is not None
     )
     lines = [
@@ -516,6 +560,27 @@ def _run_native_trace(
     if override_stats_tuple is not None:
         hp, mhp, atk, dfn, lck, qt = override_stats_tuple
         lines.append(f"set_stats {hp} {mhp} {atk} {dfn} {lck} {qt}")
+    if scenario.initial_clear_monsters:
+        lines.append("clear_monsters")
+    if scenario.initial_monsters is not None:
+        for sl, cls, rid, rr, cc in scenario.initial_monsters:
+            lines.append(f"set_monster {sl} {cls} {rid} {rr} {cc}")
+    if scenario.initial_tiles is not None:
+        for rid, rr, cc, tid in scenario.initial_tiles:
+            lines.append(f"set_tile {rid} {rr} {cc} {tid:02X}")
+    if scenario.initial_overlays is not None:
+        for rid, rr, cc, osl, oitem, ounder in scenario.initial_overlays:
+            lines.append(f"set_overlay {rid} {rr} {cc} {osl} {oitem:02X} {ounder:02X}")
+    if scenario.initial_player_pos is not None:
+        rid, rr, cc = scenario.initial_player_pos
+        lines.append(f"set_player_pos {rid} {rr} {cc}")
+    if scenario.initial_quest_flags is not None:
+        qcomp, qprog, qtgt = scenario.initial_quest_flags
+        lines.append(f"set_quest_flags {qcomp} {qprog} {qtgt}")
+    if scenario.initial_fairy_under is not None:
+        lines.append(f"set_fairy_under {scenario.initial_fairy_under:02X}")
+    if scenario.initial_dark_all_room is not None:
+        lines.append(f"set_dark_all {scenario.initial_dark_all_room}")
     if scenario.initial_inventory is not None:
         inv_hex = " ".join(f"{b:02X}" for b in scenario.initial_inventory[:8])
         lines.append(f"set_inv {inv_hex}")
@@ -523,6 +588,9 @@ def _run_native_trace(
         lines.append(f"set_hp {scenario.initial_hp}")
     if scenario.initial_poison is not None:
         lines.append(f"set_poison {scenario.initial_poison}")
+    if scenario.initial_buff is not None:
+        bt, bturns, bmag = scenario.initial_buff
+        lines.append(f"set_buff {bt:02X} {bturns} {bmag}")
     if has_fixture:
         # Re-emit step 0 snapshot after pre-window symmetric fixture setup
         lines = [
@@ -686,6 +754,215 @@ def replay_divergence_bundle(
     }
 
 
+_ASM_ROM_BYTES_CACHE: bytes | None = None
+
+
+def _asm_monster_stats(cls: int) -> tuple[int, int, int, int, int, int, int]:
+    """Read Bank 2 $5EA2 6-byte monster stat record + $5F2C flags:
+    returns (anim_state, anim_mask, hp_bin, atk_bin, ctbl, def_bin, flags).
+    """
+    global _ASM_ROM_BYTES_CACHE
+    if _ASM_ROM_BYTES_CACHE is None:
+        _ASM_ROM_BYTES_CACHE = th.ASM_ROM_PATH.read_bytes()
+    off = 2 * 0x4000 + (0x5EA2 - 0x4000) + cls * 6
+    rec = _ASM_ROM_BYTES_CACHE[off : off + 6]
+    flg_off = 2 * 0x4000 + (0x5F2C - 0x4000) + cls
+    flg = _ASM_ROM_BYTES_CACHE[flg_off] if cls < 28 else 0
+    return rec[0], rec[1], th.bcd_to_int(rec[2]), th.bcd_to_int(rec[3]), rec[4], th.bcd_to_int(rec[5]), flg
+
+
+def _apply_asm_fixtures(asm_sess: th.RomSession, scenario: TraceScenario) -> None:
+    if scenario.initial_clear_monsters:
+        for i in range(36):
+            asm_sess.write_u8(0xC5C0 + i * 16, 0)
+        for rid in range(1, 10):
+            occ_base = asm_sess.read_u16_le(0x2059 + 2 * rid)
+            for rr in range(8):
+                for cc in range(10):
+                    if asm_sess.read_u8(occ_base + rr * 32 + cc) >= 2:
+                        asm_sess.write_u8(occ_base + rr * 32 + cc, 0)
+    if scenario.initial_monsters is not None:
+        for sl, cls, rid, rr, cc in scenario.initial_monsters:
+            ast, amsk, hp_b, atk_b, ctbl, def_b, flg = _asm_monster_stats(cls)
+            base = 0xC5C0 + sl * 16
+            asm_sess.write_bytes(base, bytes([
+                cls, rid, rr, cc,
+                ast, amsk,
+                _int_to_bcd(hp_b), _int_to_bcd(atk_b), ctbl, _int_to_bcd(def_b),
+                0, 0, 0, flg, _int_to_bcd(hp_b), 0,
+            ]))
+            occ_base = asm_sess.read_u16_le(0x2059 + 2 * rid)
+            asm_sess.write_u8(occ_base + rr * 32 + cc, sl + 2)
+    if scenario.initial_tiles is not None:
+        for rid, rr, cc, tid in scenario.initial_tiles:
+            tbase = asm_sess.read_u16_le(0x2047 + 2 * rid)
+            asm_sess.write_u8(tbase + rr * 32 + cc, tid)
+    if scenario.initial_overlays is not None:
+        for rid, rr, cc, osl, oitem, ounder in scenario.initial_overlays:
+            asm_sess.write_u8(0xD500 + osl, oitem)
+            asm_sess.write_u8(0xD600 + osl, ounder)
+            tbase = asm_sess.read_u16_le(0x2047 + 2 * rid)
+            asm_sess.write_u8(tbase + rr * 32 + cc, 0x80 | osl)
+    if scenario.initial_player_pos is not None:
+        rid, rr, cc = scenario.initial_player_pos
+        old_rm = asm_sess.read_u8(0xC500)
+        old_r = asm_sess.read_u8(0xC503)
+        old_c = asm_sess.read_u8(0xC504)
+        old_occ = asm_sess.read_u16_le(0x2059 + 2 * old_rm)
+        if asm_sess.read_u8(old_occ + old_r * 32 + old_c) == 1:
+            asm_sess.write_u8(old_occ + old_r * 32 + old_c, 0)
+        hdr = asm_sess.read_u16_le(0x206B + 2 * rid)
+        gpos = asm_sess.read_u8(hdr + 0x0E)
+        gr = ((gpos >> 3) & 0x07) * 8 + rr
+        gc = (gpos & 0x07) * 10 + cc
+        asm_sess.write_u8(0xC500, rid)
+        asm_sess.write_u8(0xC420, rid)
+        asm_sess.write_u8(0xC501, gr)
+        asm_sess.write_u8(0xC502, gc)
+        asm_sess.write_u8(0xC503, rr)
+        asm_sess.write_u8(0xC504, cc)
+        new_occ = asm_sess.read_u16_le(0x2059 + 2 * rid)
+        asm_sess.write_u8(new_occ + rr * 32 + cc, 1)
+    if scenario.initial_quest_flags is not None:
+        qcomp, qprog, qtgt = scenario.initial_quest_flags
+        qtype = asm_sess.read_u8(0xC101)
+        asm_sess.write_u8(0xC103, 2 if qcomp else 0)
+        paddr = {1: 0xC16A, 2: 0xC128, 3: 0xC16C, 4: 0xC16F}.get(qtype)
+        taddr = {1: 0xC16B, 2: 0xC16E, 3: 0xC16D, 4: 0xC170}.get(qtype)
+        if paddr:
+            asm_sess.write_u8(paddr, _int_to_bcd(qprog))
+        if taddr:
+            asm_sess.write_u8(taddr, _int_to_bcd(qtgt))
+    if scenario.initial_fairy_under is not None:
+        asm_sess.write_u8(0xC266, scenario.initial_fairy_under)
+    if scenario.initial_dark_all_room is not None:
+        asm_sess.write_u8(0xC116, 1)
+        asm_sess.write_bytes(0xC460, bytes([0xFF] * 0x40))
+    if scenario.initial_inventory is not None:
+        inv8 = tuple(scenario.initial_inventory[:8])
+        asm_sess.write_bytes(0xC140, bytes(inv8))
+        sw_b, sh_b = _equip_bonuses_from_inv(inv8)
+        base_atk = th.bcd_to_int(asm_sess.read_u8(0xC121))
+        base_def = th.bcd_to_int(asm_sess.read_u8(0xC122))
+        asm_sess.write_u8(0xC12D, _int_to_bcd(sw_b))
+        asm_sess.write_u8(0xC12F, _int_to_bcd(sh_b))
+        asm_sess.write_u8(0xC129, _int_to_bcd(min(99, base_atk + sw_b)))
+        asm_sess.write_u8(0xC12A, _int_to_bcd(min(99, base_def + sh_b)))
+        if asm_sess.read_u8(0xC101) == 3 and scenario.initial_quest_flags is None:
+            asm_sess.write_u8(0xC16C, _int_to_bcd(sum(1 for x in inv8 if x == 7)))
+    if scenario.initial_stats is not None:
+        st = scenario.initial_stats
+        if "max_hp" in st:
+            asm_sess.write_u8(0xC124, _int_to_bcd(st["max_hp"]))
+        if "hp" in st:
+            asm_sess.write_u8(0xC120, _int_to_bcd(st["hp"]))
+            asm_sess.write_u8(0xC12C, 1 if st["hp"] < 3 else 0)
+        if "attack" in st:
+            asm_sess.write_u8(0xC121, _int_to_bcd(st["attack"]))
+            sw_b = th.bcd_to_int(asm_sess.read_u8(0xC12D))
+            asm_sess.write_u8(0xC129, _int_to_bcd(min(99, st["attack"] + sw_b)))
+        if "defense" in st:
+            asm_sess.write_u8(0xC122, _int_to_bcd(st["defense"]))
+            sh_b = th.bcd_to_int(asm_sess.read_u8(0xC12F))
+            asm_sess.write_u8(0xC12A, _int_to_bcd(min(99, st["defense"] + sh_b)))
+        if "lucky" in st:
+            asm_sess.write_u8(0xC123, _int_to_bcd(st["lucky"]))
+    if scenario.initial_hp is not None:
+        asm_sess.write_u8(0xC120, _int_to_bcd(scenario.initial_hp))
+        asm_sess.write_u8(0xC12C, 1 if scenario.initial_hp < 3 else 0)
+    if scenario.initial_poison is not None:
+        asm_sess.write_u8(0xC131, scenario.initial_poison)
+    if scenario.initial_buff is not None:
+        bt, bturns, bmag = scenario.initial_buff
+        asm_sess.write_u8(0xC14B, bt)
+        asm_sess.write_u8(0xC14C, bturns)
+        ta = bmag if bt == 0x08 else 0
+        td = bmag if bt == 0x09 else 0
+        asm_sess.write_u8(0xC12E, _int_to_bcd(ta))
+        asm_sess.write_u8(0xC130, _int_to_bcd(td))
+        base_atk = th.bcd_to_int(asm_sess.read_u8(0xC121))
+        base_def = th.bcd_to_int(asm_sess.read_u8(0xC122))
+        sw_b = th.bcd_to_int(asm_sess.read_u8(0xC12D))
+        sh_b = th.bcd_to_int(asm_sess.read_u8(0xC12F))
+        asm_sess.write_u8(0xC129, _int_to_bcd(min(99, base_atk + sw_b + ta)))
+        asm_sess.write_u8(0xC12A, _int_to_bcd(min(99, base_def + sh_b + td)))
+
+
+def _apply_gb_c_fixtures(c_sess: th.RomSession, layout: th.GameModelLayout, scenario: TraceScenario) -> None:
+    if scenario.initial_clear_monsters:
+        for i in range(36):
+            c_sess.write_u8(layout.monster_field_addr(i, "class_id"), 0)
+        c_sess.write_bytes(layout.addr("combat.room_monster_budget"), bytes(9))
+    if scenario.initial_monsters is not None:
+        for sl, cls, rid, rr, cc in scenario.initial_monsters:
+            ast, amsk, hp_b, atk_b, ctbl, def_b, flg = _asm_monster_stats(cls)
+            base = layout.monster_field_addr(sl, "class_id")
+            c_sess.write_bytes(base, bytes([
+                cls, rid, rr, cc,
+                ast, amsk,
+                hp_b, atk_b, ctbl, def_b,
+                0, flg, hp_b, 0,
+            ]))
+    if scenario.initial_tiles is not None:
+        for rid, rr, cc, tid in scenario.initial_tiles:
+            tbase = layout.room_field_addr(rid - 1, "tiles")
+            c_sess.write_u8(tbase + rr * 10 + cc, tid)
+    if scenario.initial_overlays is not None:
+        for rid, rr, cc, osl, oitem, ounder in scenario.initial_overlays:
+            c_sess.write_u8(layout.addr("dungeon.overlay_item") + osl, oitem)
+            c_sess.write_u8(layout.addr("dungeon.overlay_under_tile") + osl, ounder)
+            tbase = layout.room_field_addr(rid - 1, "tiles")
+            c_sess.write_u8(tbase + rr * 10 + cc, 0x80 | osl)
+    if scenario.initial_player_pos is not None:
+        rid, rr, cc = scenario.initial_player_pos
+        c_sess.write_u8(layout.addr("dungeon.active_room"), rid)
+        c_sess.write_u8(layout.addr("dungeon.player_row"), rr)
+        c_sess.write_u8(layout.addr("dungeon.player_col"), cc)
+    if scenario.initial_quest_flags is not None:
+        qcomp, qprog, qtgt = scenario.initial_quest_flags
+        c_sess.write_u8(layout.addr("dungeon.quest_complete"), 1 if qcomp else 0)
+        c_sess.write_u8(layout.addr("dungeon.quest_progress"), qprog)
+        c_sess.write_u8(layout.addr("quest.quest_target"), qtgt)
+    if scenario.initial_fairy_under is not None:
+        c_sess.write_u8(layout.addr("combat.fairy_cage_under_tile"), scenario.initial_fairy_under)
+    if scenario.initial_dark_all_room is not None:
+        rid = scenario.initial_dark_all_room
+        c_sess.write_u8(layout.addr("dungeon.is_dark_floor"), 1)
+        dbase = layout.room_field_addr(rid - 1, "dark_rows")
+        for rr in range(8):
+            c_sess.write_u16_le(dbase + rr * 2, 0x03FF)
+    if scenario.initial_inventory is not None:
+        inv8 = tuple(scenario.initial_inventory[:8])
+        c_sess.write_bytes(layout.addr("inventory"), bytes(inv8))
+        sw_b, sh_b = _equip_bonuses_from_inv(inv8)
+        c_sess.write_u8(layout.addr("combat.sword_bonus"), sw_b)
+        c_sess.write_u8(layout.addr("combat.shield_bonus"), sh_b)
+        if c_sess.read_u8(layout.addr("quest.quest_type")) == 3 and scenario.initial_quest_flags is None:
+            c_sess.write_u8(layout.addr("dungeon.quest_progress"), sum(1 for x in inv8 if x == 7))
+    if scenario.initial_stats is not None:
+        st = scenario.initial_stats
+        if "max_hp" in st:
+            c_sess.write_u8(layout.addr("stats.max_hp"), st["max_hp"])
+        if "hp" in st:
+            c_sess.write_u8(layout.addr("stats.hp"), st["hp"])
+        if "attack" in st:
+            c_sess.write_u8(layout.addr("stats.attack"), st["attack"])
+        if "defense" in st:
+            c_sess.write_u8(layout.addr("stats.defense"), st["defense"])
+        if "lucky" in st:
+            c_sess.write_u8(layout.addr("stats.lucky"), st["lucky"])
+    if scenario.initial_hp is not None:
+        c_sess.write_u8(layout.addr("stats.hp"), scenario.initial_hp)
+    if scenario.initial_poison is not None:
+        c_sess.write_u8(layout.addr("combat.poison_turns"), scenario.initial_poison)
+    if scenario.initial_buff is not None:
+        bt, bturns, bmag = scenario.initial_buff
+        c_sess.write_u8(layout.addr("combat.active_buff"), bt)
+        c_sess.write_u8(layout.addr("combat.buff_turns"), bturns)
+        c_sess.write_u8(layout.addr("combat.temp_atk_bonus"), bmag if bt == 0x08 else 0)
+        c_sess.write_u8(layout.addr("combat.temp_def_bonus"), bmag if bt == 0x09 else 0)
+
+
 def run_differential_trace(
     scenario: TraceScenario,
     layout: th.GameModelLayout | None = None,
@@ -723,38 +1000,7 @@ def run_differential_trace(
                 quest_level=scenario.quest_level,
             )
             th.wait_asm_ready(asm_sess, acceptable_states=(1,), max_frames=120, label=f"{scenario.name}_asm_init")
-            if scenario.initial_inventory is not None:
-                inv8 = tuple(scenario.initial_inventory[:8])
-                asm_sess.write_bytes(0xC140, bytes(inv8))
-                sw_b, sh_b = _equip_bonuses_from_inv(inv8)
-                base_atk = th.bcd_to_int(asm_sess.read_u8(0xC121))
-                base_def = th.bcd_to_int(asm_sess.read_u8(0xC122))
-                asm_sess.write_u8(0xC12D, _int_to_bcd(sw_b))
-                asm_sess.write_u8(0xC12F, _int_to_bcd(sh_b))
-                asm_sess.write_u8(0xC129, _int_to_bcd(min(99, base_atk + sw_b)))
-                asm_sess.write_u8(0xC12A, _int_to_bcd(min(99, base_def + sh_b)))
-            if scenario.initial_stats is not None:
-                st = scenario.initial_stats
-                if "max_hp" in st:
-                    asm_sess.write_u8(0xC124, _int_to_bcd(st["max_hp"]))
-                if "hp" in st:
-                    asm_sess.write_u8(0xC120, _int_to_bcd(st["hp"]))
-                    asm_sess.write_u8(0xC12C, 1 if st["hp"] < 3 else 0)
-                if "attack" in st:
-                    asm_sess.write_u8(0xC121, _int_to_bcd(st["attack"]))
-                    sw_b = th.bcd_to_int(asm_sess.read_u8(0xC12D))
-                    asm_sess.write_u8(0xC129, _int_to_bcd(min(99, st["attack"] + sw_b)))
-                if "defense" in st:
-                    asm_sess.write_u8(0xC122, _int_to_bcd(st["defense"]))
-                    sh_b = th.bcd_to_int(asm_sess.read_u8(0xC12F))
-                    asm_sess.write_u8(0xC12A, _int_to_bcd(min(99, st["defense"] + sh_b)))
-                if "lucky" in st:
-                    asm_sess.write_u8(0xC123, _int_to_bcd(st["lucky"]))
-            if scenario.initial_hp is not None:
-                asm_sess.write_u8(0xC120, _int_to_bcd(scenario.initial_hp))
-                asm_sess.write_u8(0xC12C, 1 if scenario.initial_hp < 3 else 0)
-            if scenario.initial_poison is not None:
-                asm_sess.write_u8(0xC131, scenario.initial_poison)
+            _apply_asm_fixtures(asm_sess, scenario)
 
             asm_snaps = [extract_asm_normalized(asm_sess, 0, "init")]
             for idx, act in enumerate(scenario.actions, 1):
@@ -772,7 +1018,7 @@ def run_differential_trace(
                     th.wait_asm_ready(
                         asm_sess,
                         acceptable_states=scenario.asm_acceptable_states,
-                        max_frames=240,
+                        max_frames=scenario.asm_max_wait,
                         label=f"{scenario.name}_asm_step{idx}_{act}",
                     )
                 else:
@@ -780,7 +1026,7 @@ def run_differential_trace(
                         asm_sess,
                         act,
                         acceptable_states=scenario.asm_acceptable_states,
-                        max_wait=240,
+                        max_wait=scenario.asm_max_wait,
                         label=f"{scenario.name}_asm_step{idx}_{act}",
                     )
                 asm_snaps.append(extract_asm_normalized(asm_sess, idx, act))
@@ -800,28 +1046,7 @@ def run_differential_trace(
                 seed=scenario.seed,
                 quest_level=scenario.quest_level,
             )
-            if scenario.initial_inventory is not None:
-                inv8 = tuple(scenario.initial_inventory[:8])
-                c_sess.write_bytes(layout.addr("inventory"), bytes(inv8))
-                sw_b, sh_b = _equip_bonuses_from_inv(inv8)
-                c_sess.write_u8(layout.addr("combat.sword_bonus"), sw_b)
-                c_sess.write_u8(layout.addr("combat.shield_bonus"), sh_b)
-            if scenario.initial_stats is not None:
-                st = scenario.initial_stats
-                if "max_hp" in st:
-                    c_sess.write_u8(layout.addr("stats.max_hp"), st["max_hp"])
-                if "hp" in st:
-                    c_sess.write_u8(layout.addr("stats.hp"), st["hp"])
-                if "attack" in st:
-                    c_sess.write_u8(layout.addr("stats.attack"), st["attack"])
-                if "defense" in st:
-                    c_sess.write_u8(layout.addr("stats.defense"), st["defense"])
-                if "lucky" in st:
-                    c_sess.write_u8(layout.addr("stats.lucky"), st["lucky"])
-            if scenario.initial_hp is not None:
-                c_sess.write_u8(layout.addr("stats.hp"), scenario.initial_hp)
-            if scenario.initial_poison is not None:
-                c_sess.write_u8(layout.addr("combat.poison_turns"), scenario.initial_poison)
+            _apply_gb_c_fixtures(c_sess, layout, scenario)
 
             c_snaps = [extract_gb_c_normalized(c_sess, layout, 0, "init")]
             for idx, act in enumerate(scenario.actions, 1):
@@ -894,10 +1119,20 @@ def run_differential_trace(
                     initial_inventory=snapshots["GB_C"][0].inventory,
                     initial_hp=scenario.initial_hp,
                     initial_poison=scenario.initial_poison,
+                    initial_buff=scenario.initial_buff,
                     initial_stats=scenario.initial_stats,
+                    initial_clear_monsters=scenario.initial_clear_monsters,
+                    initial_monsters=scenario.initial_monsters,
+                    initial_tiles=scenario.initial_tiles,
+                    initial_overlays=scenario.initial_overlays,
+                    initial_player_pos=scenario.initial_player_pos,
+                    initial_quest_flags=scenario.initial_quest_flags,
+                    initial_fairy_under=scenario.initial_fairy_under,
+                    initial_dark_all_room=scenario.initial_dark_all_room,
                     step_rng_seeds=scenario.step_rng_seeds,
                     compare_inventory_with_asm=scenario.compare_inventory_with_asm,
                     asm_acceptable_states=scenario.asm_acceptable_states,
+                    asm_max_wait=scenario.asm_max_wait,
                     c_acceptable_substates=scenario.c_acceptable_substates,
                     repro_cmd=scenario.repro_cmd,
                 )

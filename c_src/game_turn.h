@@ -31,15 +31,21 @@ typedef struct {
     bool             (*check_quest_complete)(GameModel *m, const DungeonRomSource *rom);
     bool             (*run_monster_turn)(GameModel *m, const DungeonRomSource *rom);
     uint8_t          (*change_monsters_room)(GameModel *m, const DungeonRomSource *rom);
+    uint8_t          (*clear_monsters_room)(GameModel *m, const DungeonRomSource *rom);
     void             (*recalc_equipment)(GameModel *m);
+    void             (*compact_inventory)(GameModel *m);
     WorldEvent       (*open_chest)(GameModel *m, uint8_t overlay_slot);
     WorldEvent       (*pickup_at_player)(GameModel *m);
+    WorldEvent       (*begin_pickup)(GameModel *m);
+    bool             (*confirm_pickup)(GameModel *m);
     WorldEvent       (*drop_slot)(GameModel *m, uint8_t slot);
     void       (*use_slot)(GameModel *m, uint8_t slot, const DungeonRomSource *rom, ItemEffectResult *out);
     void       (*step_aim)(GameModel *m, uint8_t pressed, const DungeonRomSource *rom, ItemEffectResult *out);
     void       (*step_adj)(GameModel *m, uint8_t pressed, ItemEffectResult *out);
     void             (*tick_status)(GameModel *m);
     WorldEvent       (*world_step)(GameModel *m, uint8_t pressed, const DungeonRomSource *rom);
+    WorldEvent       (*apply_landing_terrain)(GameModel *m, bool room_changed, const DungeonRomSource *rom);
+    WorldEvent       (*collapse_crumbled)(GameModel *m, const DungeonRomSource *rom);
 } GameTurnOps;
 
 /* Enter a new dungeon floor safely (generate floor + spawn monsters + init warnings).

@@ -88,4 +88,28 @@ WorldEvent world_step_ex(
     WorldStateClearFn state_clear_fn
 );
 
+/* Apply post-step terrain hazard checks on the player's current cell (exact
+ * Bank 1 $6902: Lava death $19-$1B, Hole 4-HP fall & floor descent $0E/$1E,
+ * Crumble floor $1F->$0F). Used after movement AND Flight ($0C) landings.
+ */
+WorldEvent world_apply_landing_terrain_ex(
+    GameModel *m,
+    bool room_changed,
+    const DungeonRomSource *rom,
+    WorldGenFloorFn gen_floor_fn,
+    WorldStateClearFn state_clear_fn
+);
+
+/* Collapse any existing crumbled floor ($0F) tiles in the active room into
+ * holes ($0E or $1E if tile above is $0E/$1E/$1D/$23, updating tile below
+ * $0E->$1E / $1D->$23; exact Bank 1 $6992 + $69BC + $0CEF). If the player is
+ * standing on a collapsed tile, triggers hole fall immediately.
+ */
+WorldEvent world_collapse_crumbled_ex(
+    GameModel *m,
+    const DungeonRomSource *rom,
+    WorldGenFloorFn gen_floor_fn,
+    WorldStateClearFn state_clear_fn
+);
+
 #endif /* CAVE_NOIRE_PLAYER_WORLD_H */

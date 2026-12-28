@@ -93,7 +93,7 @@ def is_solid_wall(snap: th.DungeonSnapshot, room_id: int, r: int, c: int) -> boo
         ov = snap.overlay_items[slot] if slot < len(snap.overlay_items) else 0
         return (ov & 0x80) != 0
     if raw == 0x1E:
-        return True
+        return False  # Exact Bank 0 $2D8B: $1E is class 0x05 (continuation hole), not a solid wall!
     tclass = TERRAIN_CLASS[raw] if raw < len(TERRAIN_CLASS) else 0x00
     return (tclass & 0x80) != 0
 
@@ -599,9 +599,10 @@ def scenario_5_hazards_and_exit_door(
             tap_c(c, layout, "b", acceptable_substates=(0,))
 
             c.write_u8(layout.addr("dungeon.quest_complete"), 1)
+            c.write_u8(layout.addr("dungeon.quest_progress"), c.read_u8(layout.addr("quest.quest_target")))
             tap_c(c, layout, "a", acceptable_substates=(0,))
             s_cleared = th.extract_c_dungeon_state(c, layout)
-            rec.exact("exit door clears run when quest_complete==1", s_cleared.run_outcome, RUN_CLEARED)
+            rec.exact("exit door clears run when quest_complete==1 and quest_progress>=target", s_cleared.run_outcome, RUN_CLEARED)
             rec.exact("exit door reports WORLD_EVENT_QUEST_CLEARED", s_cleared.last_world_event, EV_QUEST_CLEARED)
             tap_c(c, layout, "a", acceptable_scenes=(1,))
             rec.exact("A after Quest Cleared returns to SCENE_GUILD (1)", c.read_u8(layout.addr("scene")), 1)

@@ -1149,3 +1149,40 @@ uint8_t monsters_change_in_active_room(GameModel *m, const DungeonRomSource *rom
 
     return changed;
 }
+
+uint8_t monsters_clear_active_room(GameModel *m, const DungeonRomSource *rom) {
+    uint8_t i, removed = 0u;
+    uint8_t cur_room;
+    (void)rom;
+
+    if (m == NULL || !is_valid_room(&m->dungeon, m->dungeon.active_room)) {
+        return 0u;
+    }
+    cur_room = m->dungeon.active_room;
+
+    /* Exact Bank 1 $4289 -> Call_001_5782 -> Jump_001_4b08_RemoveMonsterSlot:
+     * removes every monster tagged with active_room, releasing room budget,
+     * with NO item drop and NO monster-quest kill credit.
+     */
+    for (i = 0u; i < DUNGEON_MAX_MONSTERS; i++) {
+        MonsterSlot *ms = &m->combat.monsters[i];
+        if (ms->class_id == 0u || ms->room_id != cur_room) {
+            continue;
+        }
+        {
+            uint8_t sz = cn_monster_size_tier(ms->class_id);
+            uint8_t bidx = (uint8_t)(cur_room - 1u);
+            if (m->combat.room_monster_budget[bidx] > sz) {
+                m->combat.room_monster_budget[bidx] = (uint8_t)(m->combat.room_monster_budget[bidx] - sz);
+            } else {
+                m->combat.room_monster_budget[bidx] = 0u;
+            }
+        }
+        memset(ms, 0, sizeof(*ms));
+        removed++;
+    }
+    if (removed > 0u) {
+        m->dungeon.view_dirty |= VIEW_DIRTY_ROOM;
+    }
+    return removed;
+}

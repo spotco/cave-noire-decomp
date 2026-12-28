@@ -111,11 +111,29 @@ typedef enum {
 /* In-dungeon interactive substate (provenance: WRAM $C125). */
 typedef enum {
     SUBSTATE_EXPLORE    = 0u, /* Normal exploration ($C125=1) */
-    SUBSTATE_TARGET_ADJ = 1u, /* Adjacent monster attack / closed chest open ($C125=6) */
-    SUBSTATE_ITEM_MENU  = 2u, /* 8-slot inventory use/drop menu ($C125=2) */
+    SUBSTATE_TARGET_ADJ = 1u, /* Adjacent monster attack / closed chest open ($C125=6/7) */
+    SUBSTATE_ITEM_MENU  = 2u, /* Action selector: Use / Drop / Close ($C125=2, $C02B) */
     SUBSTATE_AIM_CURSOR = 3u, /* Free-moving aim cursor: Fire/Boulder/Flight/Faigaa ($C125=8/11) */
-    SUBSTATE_ADJ_ITEM   = 4u  /* Adjacent tile confirm: Stairs ($04) / Key ($14) ($C125=9/10) */
+    SUBSTATE_ADJ_ITEM   = 4u, /* Adjacent tile confirm: Stairs ($04) / Key ($14) ($C125=9/10) */
+    SUBSTATE_ITEM_SLOT  = 5u, /* 2x4 inventory slot grid for Use or Drop ($C125=3, $C031) */
+    SUBSTATE_POPUP      = 6u  /* Dismissible pickup/stat/orb-scan dialog ($C125=4/5/$0E/$18) */
 } DungeonSubstate;
+
+/* Item Menu top-level action selector (provenance: WRAM $C02B). */
+typedef enum {
+    ITEM_ACTION_USE   = 0u,
+    ITEM_ACTION_DROP  = 1u,
+    ITEM_ACTION_CLOSE = 2u
+} ItemMenuAction;
+
+/* Active popup kind while in SUBSTATE_POPUP (provenance: WRAM $C125=4/5/$0E/$18). */
+typedef enum {
+    POPUP_NONE        = 0u,
+    POPUP_PICKUP_GOLD = 1u, /* $C125=4: Gold picked up (A/B dismiss -> post-turn) */
+    POPUP_PICKUP_ITEM = 2u, /* $C125=5: Item picked up (A dismiss -> stat popup or post-turn) */
+    POPUP_STAT        = 3u, /* $C125=$0E: Camp stats update screen (A/B dismiss -> post-turn) */
+    POPUP_ORB_SCAN    = 4u  /* $C125=$18: Orb floor-scan message (A/B dismiss -> EXPLORE, 0 turns) */
+} PopupKind;
 
 /* Adjacent target kind for SUBSTATE_TARGET_ADJ. */
 typedef enum {
@@ -377,7 +395,10 @@ typedef struct {
     uint8_t     target_slot;                  /* Monster slot 0..35 or overlay slot 1..63 */
     uint8_t     cursor_row;                   /* Target / aim cursor row (0..7) */
     uint8_t     cursor_col;                   /* Target / aim cursor col (0..9) */
-    uint8_t     item_menu_cursor;             /* 0..7 selected slot in inventory menu */
+    uint8_t     item_menu_cursor;             /* $C031: 0..7 selected slot in 2x4 item grid */
+    uint8_t     item_menu_action;             /* $C02B: ItemMenuAction (0=Use,1=Drop,2=Close) */
+    uint8_t     popup_kind;                   /* PopupKind when substate==SUBSTATE_POPUP */
+    uint8_t     pending_pickup_id;            /* $C516: item ID awaiting $C125=5 A-confirm */
     uint8_t     pending_item_id;              /* $C514 item ID awaiting cursor confirm */
     uint8_t     last_damage;                  /* Most recent combat damage (0xFF=poison) */
     uint8_t     last_combat_actor;            /* 0=none, 1=player, 2=monster */

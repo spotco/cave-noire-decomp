@@ -145,10 +145,26 @@ static uint8_t tramp_change_monsters_room(GameModel *m, const DungeonRomSource *
     return cnt;
 }
 
+static uint8_t tramp_clear_monsters_room(GameModel *m, const DungeonRomSource *rom) {
+    uint8_t saved = CURRENT_BANK;
+    uint8_t cnt;
+    SWITCH_ROM(CODE_BANK_COMBAT);
+    cnt = monsters_clear_active_room(m, rom);
+    SWITCH_ROM(saved);
+    return cnt;
+}
+
 static void tramp_recalc_equipment(GameModel *m) {
     uint8_t saved = CURRENT_BANK;
     SWITCH_ROM(CODE_BANK_ITEMS);
     inv_recalc_equipment(m);
+    SWITCH_ROM(saved);
+}
+
+static void tramp_compact_inventory(GameModel *m) {
+    uint8_t saved = CURRENT_BANK;
+    SWITCH_ROM(CODE_BANK_ITEMS);
+    inv_compact(m);
     SWITCH_ROM(saved);
 }
 
@@ -168,6 +184,24 @@ static WorldEvent tramp_pickup_at_player(GameModel *m) {
     ev = item_pickup_at_player(m);
     SWITCH_ROM(saved);
     return ev;
+}
+
+static WorldEvent tramp_begin_pickup(GameModel *m) {
+    uint8_t saved = CURRENT_BANK;
+    WorldEvent ev;
+    SWITCH_ROM(CODE_BANK_ITEMS);
+    ev = item_begin_pickup_at_player(m);
+    SWITCH_ROM(saved);
+    return ev;
+}
+
+static bool tramp_confirm_pickup(GameModel *m) {
+    uint8_t saved = CURRENT_BANK;
+    bool need_stat;
+    SWITCH_ROM(CODE_BANK_ITEMS);
+    need_stat = item_confirm_pickup(m);
+    SWITCH_ROM(saved);
+    return need_stat;
 }
 
 static WorldEvent tramp_drop_slot(GameModel *m, uint8_t slot) {
@@ -227,6 +261,24 @@ static WorldEvent tramp_world_step(GameModel *m, uint8_t pressed, const DungeonR
     return ev;
 }
 
+static WorldEvent tramp_apply_landing_terrain(GameModel *m, bool room_changed, const DungeonRomSource *rom) {
+    uint8_t saved = CURRENT_BANK;
+    WorldEvent ev;
+    SWITCH_ROM(CODE_BANK_WORLD);
+    ev = world_apply_landing_terrain_ex(m, room_changed, rom, tramp_gen_floor, tramp_state_clear);
+    SWITCH_ROM(saved);
+    return ev;
+}
+
+static WorldEvent tramp_collapse_crumbled(GameModel *m, const DungeonRomSource *rom) {
+    uint8_t saved = CURRENT_BANK;
+    WorldEvent ev;
+    SWITCH_ROM(CODE_BANK_WORLD);
+    ev = world_collapse_crumbled_ex(m, rom, tramp_gen_floor, tramp_state_clear);
+    SWITCH_ROM(saved);
+    return ev;
+}
+
 static const GameTurnOps GB_TURN_OPS = {
     &GB_ROM_SOURCE,
     tramp_gen_floor,
@@ -238,15 +290,21 @@ static const GameTurnOps GB_TURN_OPS = {
     tramp_check_quest_complete,
     tramp_run_monster_turn,
     tramp_change_monsters_room,
+    tramp_clear_monsters_room,
     tramp_recalc_equipment,
+    tramp_compact_inventory,
     tramp_open_chest,
     tramp_pickup_at_player,
+    tramp_begin_pickup,
+    tramp_confirm_pickup,
     tramp_drop_slot,
     tramp_use_slot,
     tramp_step_aim,
     tramp_step_adj,
     tramp_tick_status,
-    tramp_world_step
+    tramp_world_step,
+    tramp_apply_landing_terrain,
+    tramp_collapse_crumbled
 };
 
 bool dungeon_view_generate_floor(GameModel *m) {

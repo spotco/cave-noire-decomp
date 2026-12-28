@@ -50,6 +50,9 @@ SUBSTATE_EXPLORE    = 0
 SUBSTATE_TARGET_ADJ = 1
 SUBSTATE_ITEM_MENU  = 2
 SUBSTATE_AIM_CURSOR = 3
+SUBSTATE_ADJ_ITEM   = 4
+SUBSTATE_ITEM_SLOT  = 5
+SUBSTATE_POPUP      = 6
 
 TARGET_MONSTER = 1
 
@@ -281,29 +284,38 @@ def scenario_4_items_menu_spells_and_buffs(
             # Damage player to 4/10 HP (Lucky=4)
             c.write_u8(layout.addr("stats.hp"), 4)
 
-            # 4a. Open item menu (A on plain floor, matching ASM $36B9) -> slot 0 is Heal -> press A -> HP 4 + 4 = 8!
+            # 4a. Open item menu (A -> $C125=2 Use -> A -> $C125=3 slot 0 Heal -> A -> $C125=$0E stat popup -> A dismiss)
             th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_ITEM_MENU,), label="s4_open_menu_heal")
             rec.exact("A on plain floor opens SUBSTATE_ITEM_MENU", c.read_u8(layout.addr("combat.substate")), SUBSTATE_ITEM_MENU)
-            th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_EXPLORE,), label="s4_use_heal")
+            th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_ITEM_SLOT,), label="s4_enter_slot_heal")
+            rec.exact("A on Use enters SUBSTATE_ITEM_SLOT", c.read_u8(layout.addr("combat.substate")), SUBSTATE_ITEM_SLOT)
+            th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_POPUP,), label="s4_use_heal")
             rec.exact("Heal ($01) restores HP by Lucky (4 -> 8)", c.read_u8(layout.addr("stats.hp")), 8)
-            rec.exact("Item menu closes after use", c.read_u8(layout.addr("combat.substate")), SUBSTATE_EXPLORE)
-            rec.exact("Inventory compacts (Attack now slot 0)", c.read_u8(inv_addr + 0), ITEM_ATTACK)
+            rec.exact("Heal ($01) shows stat popup ($C125=$0E)", c.read_u8(layout.addr("combat.substate")), SUBSTATE_POPUP)
+            th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_EXPLORE,), label="s4_dismiss_heal")
+            rec.exact("Dismissing stat popup returns to EXPLORE", c.read_u8(layout.addr("combat.substate")), SUBSTATE_EXPLORE)
+            rec.exact("Consumed Heal zeroes slot 0 until next menu open", c.read_u8(inv_addr + 0), 0)
 
-            # 4b. Use Attack ($08) -> temp_atk_bonus=4, buff_turns=4 (5 set, then post-turn ticks to 4!)
+            # 4b. Use Attack ($08) (menu open compacts Attack to slot 0!) -> stat popup -> dismiss -> buff_turns=4
             th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_ITEM_MENU,), label="s4_open_menu_atk")
-            th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_EXPLORE,), label="s4_use_atk")
+            rec.exact("Next menu open compacts inventory (Attack now slot 0)", c.read_u8(inv_addr + 0), ITEM_ATTACK)
+            th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_ITEM_SLOT,), label="s4_enter_slot_atk")
+            th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_POPUP,), label="s4_use_atk")
+            th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_EXPLORE,), label="s4_dismiss_atk")
             rec.exact("Attack ($08) sets active_buff=0x08", c.read_u8(layout.addr("combat.active_buff")), ITEM_ATTACK)
             rec.exact("Attack ($08) sets temp_atk_bonus=4", c.read_u8(layout.addr("combat.temp_atk_bonus")), 4)
             rec.exact("Attack ($08) buff_turns=4 after post-turn tick", c.read_u8(layout.addr("combat.buff_turns")), 4)
 
-            # 4c. Use Cloak ($0A) (now slot 0) -> clears temp_atk_bonus, sets active_buff=0x0A
+            # 4c. Use Cloak ($0A) (now slot 0; no $0E popup) -> clears temp_atk_bonus, sets active_buff=0x0A
             th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_ITEM_MENU,), label="s4_open_menu_cloak")
+            th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_ITEM_SLOT,), label="s4_enter_slot_cloak")
             th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_EXPLORE,), label="s4_use_cloak")
             rec.exact("Cloak ($0A) sets active_buff=0x0A", c.read_u8(layout.addr("combat.active_buff")), ITEM_CLOAK)
             rec.exact("Cloak ($0A) clears temp_atk_bonus to 0", c.read_u8(layout.addr("combat.temp_atk_bonus")), 0)
 
             # 4d. Use Lamplit ($0D) (now slot 0) -> illuminates entire dark room!
             th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_ITEM_MENU,), label="s4_open_menu_lamplit")
+            th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_ITEM_SLOT,), label="s4_enter_slot_lamplit")
             th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_EXPLORE,), label="s4_use_lamplit")
             snap_lit = th.extract_c_dungeon_state(c, layout)
             rm_lit = snap_lit.rooms[snap_lit.active_room - 1]
@@ -319,6 +331,7 @@ def scenario_4_items_menu_spells_and_buffs(
             c.write_u8(layout.monster_field_addr(34, "hp"), 5)
             rep_a = c.read_u8(layout.addr("combat.replace_class_a"))
             th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_ITEM_MENU,), label="s4_open_menu_change")
+            th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_ITEM_SLOT,), label="s4_enter_slot_change")
             th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_EXPLORE,), label="s4_use_change")
             rec.exact("Change ($13) transforms room Crab to replace_class_a", c.read_u8(layout.monster_field_addr(34, "class_id")), rep_a)
 
@@ -344,6 +357,7 @@ def scenario_4_items_menu_spells_and_buffs(
             c.write_u8(layout.monster_field_addr(33, "col"), fc)
             c.write_u8(layout.monster_field_addr(33, "hp"), 6)
             th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_ITEM_MENU,), label="s4_open_menu_fire")
+            th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_ITEM_SLOT,), label="s4_enter_slot_fire")
             th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_AIM_CURSOR,), label="s4_enter_aim_fire")
             rec.exact("Fire ($03) enters SUBSTATE_AIM_CURSOR", c.read_u8(layout.addr("combat.substate")), SUBSTATE_AIM_CURSOR)
             th.tap_c(c, layout, fire_btn, acceptable_substates=(SUBSTATE_AIM_CURSOR,), label="s4_move_aim_fire")
@@ -402,9 +416,11 @@ def scenario_5_sram_persistence_across_reboot(
             th.seed_c_rng(c1, layout, lcg_seed, reason="pre-floor seed for SRAM quest-clear run")
             th.tap_c(c1, layout, "a", acceptable_scenes=(10,), acceptable_substates=(0,), label="s5_enter_dungeon")
 
-            # Mark quest_complete=1 and place Exit Door ($11) under player -> press A -> RUN_CLEARED + SRAM save!
+            # Mark quest_complete=1 AND live quest_progress=quest_target (exact Bank 0 $36CE-$36DF)
+            # and place Exit Door ($11) under player -> press A -> RUN_CLEARED + SRAM save!
             snap = th.extract_c_dungeon_state(c1, layout)
             c1.write_u8(layout.addr("dungeon.quest_complete"), 1)
+            c1.write_u8(layout.addr("dungeon.quest_progress"), c1.read_u8(layout.addr("quest.quest_target")))
             tile_addr = layout.room_field_addr(snap.active_room - 1, "tiles") + snap.player_row * 10 + snap.player_col
             c1.write_u8(tile_addr, 0x11)
             th.tap_c(c1, layout, "a", acceptable_scenes=(10,), label="s5_exit_door_clear")

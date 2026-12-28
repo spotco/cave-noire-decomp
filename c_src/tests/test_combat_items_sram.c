@@ -80,27 +80,41 @@ static bool load_rom(const char *path, HostRom *out) {
     return true;
 }
 
+static WorldEvent native_apply_landing(GameModel *m, bool room_changed, const DungeonRomSource *rom) {
+    return world_apply_landing_terrain_ex(m, room_changed, rom, NULL, NULL);
+}
+
+static WorldEvent native_collapse_crumbled(GameModel *m, const DungeonRomSource *rom) {
+    return world_collapse_crumbled_ex(m, rom, NULL, NULL);
+}
+
 static GameTurnOps make_native_ops(const DungeonRomSource *rom) {
     GameTurnOps ops;
-    ops.rom                  = rom;
-    ops.gen_floor            = dungeon_generate_floor;
-    ops.spawn_monsters       = monsters_spawn_floor;
-    ops.on_floor_entered     = world_on_floor_entered;
-    ops.find_monster_at      = monsters_find_at;
-    ops.player_attack_slot   = combat_player_attack_slot;
-    ops.damage_monster_slot  = combat_damage_monster_slot;
-    ops.check_quest_complete = combat_check_quest_complete;
-    ops.run_monster_turn     = monsters_run_turn;
-    ops.change_monsters_room = monsters_change_in_active_room;
-    ops.recalc_equipment     = inv_recalc_equipment;
-    ops.open_chest           = item_open_chest;
-    ops.pickup_at_player     = item_pickup_at_player;
-    ops.drop_slot            = item_drop_slot;
-    ops.use_slot             = item_use_slot;
-    ops.step_aim             = item_step_aim_cursor;
-    ops.step_adj             = item_step_adj_item;
-    ops.tick_status          = status_tick_turn;
-    ops.world_step           = world_step;
+    ops.rom                   = rom;
+    ops.gen_floor             = dungeon_generate_floor;
+    ops.spawn_monsters        = monsters_spawn_floor;
+    ops.on_floor_entered      = world_on_floor_entered;
+    ops.find_monster_at       = monsters_find_at;
+    ops.player_attack_slot    = combat_player_attack_slot;
+    ops.damage_monster_slot   = combat_damage_monster_slot;
+    ops.check_quest_complete  = combat_check_quest_complete;
+    ops.run_monster_turn      = monsters_run_turn;
+    ops.change_monsters_room  = monsters_change_in_active_room;
+    ops.clear_monsters_room   = monsters_clear_active_room;
+    ops.recalc_equipment      = inv_recalc_equipment;
+    ops.compact_inventory     = inv_compact;
+    ops.open_chest            = item_open_chest;
+    ops.pickup_at_player      = item_pickup_at_player;
+    ops.begin_pickup          = item_begin_pickup_at_player;
+    ops.confirm_pickup        = item_confirm_pickup;
+    ops.drop_slot             = item_drop_slot;
+    ops.use_slot              = item_use_slot;
+    ops.step_aim              = item_step_aim_cursor;
+    ops.step_adj              = item_step_adj_item;
+    ops.tick_status           = status_tick_turn;
+    ops.world_step            = world_step;
+    ops.apply_landing_terrain = native_apply_landing;
+    ops.collapse_crumbled     = native_collapse_crumbled;
     return ops;
 }
 
@@ -403,11 +417,17 @@ static void test_all_items_and_status(const DungeonRomSource *rom) {
     check_eq("confirm_opens_chest", game_turn_step(&m, INPUT_A, &ops), WORLD_EVENT_CHEST_OPENED);
     check_eq("chest_revealed_item", m.dungeon.overlay_item[1], ITEM_LUCK);
     check_eq("luck_not_yet_applied", m.stats.lucky, 4u);
-    /* Walk onto revealed item -> press A -> Luck +1 applied, NOT kept in inventory */
+    /* Walk onto revealed item -> A opens $C125=5 pickup popup -> A confirms -> $C125=$0E stat popup -> A finishes */
     check_eq("walk_onto_revealed", game_turn_step(&m, INPUT_RIGHT, &ops), WORLD_EVENT_MOVED);
     check_eq("pickup_luck_event", game_turn_step(&m, INPUT_A, &ops), WORLD_EVENT_ITEM_PICKED_UP);
+    check_eq("pickup_luck_popup_item", m.combat.substate, SUBSTATE_POPUP);
+    check_eq("pickup_luck_popup_kind_item", m.combat.popup_kind, POPUP_PICKUP_ITEM);
+    game_turn_step(&m, INPUT_A, &ops); /* $50AC applies +1 Lucky and enters POPUP_STAT ($0E) */
+    check_eq("pickup_luck_popup_stat", m.combat.popup_kind, POPUP_STAT);
     check_eq("luck_incremented_to_5", m.stats.lucky, 5u);
     check_eq("luck_not_in_inv", inv_count(&m), 0u);
+    game_turn_step(&m, INPUT_A, &ops); /* Dismiss stat popup -> EXPLORE */
+    check_eq("pickup_luck_back_explore", m.combat.substate, SUBSTATE_EXPLORE);
     check_eq("tile_restored_floor", m.dungeon.rooms[0].tiles[3][5], TILE_FLOOR);
 
     /* $12 HP-Up: +1 MaxHP AND +1 HP on pickup, not kept in inventory */
@@ -427,16 +447,18 @@ static void test_all_items_and_status(const DungeonRomSource *rom) {
     check_eq("pickup_gold_a", item_pickup_at_player(&m), WORLD_EVENT_GOLD_PICKED_UP);
     check_true("gold_progress_gt_0", m.dungeon.quest_progress >= 1u);
 
-    /* 4b. $01 Heal & $0B Heal-B (Lucky-scaled, clamped to MaxHP) */
+    /* 4b. $01 Heal & $0B Heal-B (Lucky-scaled, clamped to MaxHP; slot zeroed without immediate compaction) */
     setup_arena(&m, QUEST_MONSTER, 1u);
     m.stats.hp = 3u; m.stats.max_hp = 10u; m.stats.lucky = 4u;
     inv_add(&m, ITEM_HEAL);
     inv_add(&m, ITEM_HEAL_B);
     item_use_slot(&m, 0u, rom, &res);
-    check_eq("heal_done", res.code, ITEM_RES_DONE);
+    check_eq("heal_stat_popup", res.code, ITEM_RES_STAT_POPUP);
     check_eq("heal_3_plus_4_eq_7", m.stats.hp, 7u);
-    item_use_slot(&m, 0u, rom, &res); /* Heal-B compacted into slot 0 */
-    check_eq("healb_done", res.code, ITEM_RES_DONE);
+    check_eq("heal_slot0_zeroed_no_compact", m.inventory[0], ITEM_NONE);
+    check_eq("heal_slot1_kept_healb", m.inventory[1], ITEM_HEAL_B);
+    item_use_slot(&m, 1u, rom, &res);
+    check_eq("healb_stat_popup", res.code, ITEM_RES_STAT_POPUP);
     check_eq("healb_clamped_10", m.stats.hp, 10u);
 
     /* 4c. Poison tick (exact Bank 0 $33B6+$0B46: 5 turns -> 4 HP total, turn 5 cures with 0 dmg) & $02 Antidote */
@@ -461,7 +483,7 @@ static void test_all_items_and_status(const DungeonRomSource *rom) {
     m.combat.poison_turns = 4u;
     inv_add(&m, ITEM_ANTIDOTE);
     item_use_slot(&m, 0u, rom, &res);
-    check_eq("antidote_done", res.code, ITEM_RES_DONE);
+    check_eq("antidote_stat_popup", res.code, ITEM_RES_STAT_POPUP);
     check_eq("antidote_clears_poison", m.combat.poison_turns, 0u);
     status_tick_turn(&m);
     check_eq("cured_no_hp_drain", m.stats.hp, 6u);
@@ -483,13 +505,13 @@ static void test_all_items_and_status(const DungeonRomSource *rom) {
     check_eq("atk_buff_mag_4", m.combat.temp_atk_bonus, 4u);
     check_eq("atk_buff_turns_5", m.combat.buff_turns, 5u);
     check_eq("eff_atk_8", cn_effective_attack(&m), 8u);
-    /* Using Defense clears Attack temp bonus */
-    item_use_slot(&m, 0u, rom, &res);
+    /* Using Defense (slot 1, since slot 0 was zeroed) clears Attack temp bonus */
+    item_use_slot(&m, 1u, rom, &res);
     check_eq("def_buff_active", m.combat.active_buff, BUFF_DEFENSE);
     check_eq("def_clears_temp_atk", m.combat.temp_atk_bonus, 0u);
     check_eq("def_buff_mag_4", m.combat.temp_def_bonus, 4u);
-    /* Using Cloak clears both temp ATK/DEF */
-    item_use_slot(&m, 0u, rom, &res);
+    /* Using Cloak (slot 2) clears both temp ATK/DEF */
+    item_use_slot(&m, 2u, rom, &res);
     check_eq("cloak_active", m.combat.active_buff, BUFF_CLOAK);
     check_eq("cloak_clears_temp_def", m.combat.temp_def_bonus, 0u);
     check_eq("cloak_turns_8", m.combat.buff_turns, 8u);
@@ -550,7 +572,7 @@ static void test_all_items_and_status(const DungeonRomSource *rom) {
     check_eq("boulder_fills_lava", m.dungeon.rooms[0].tiles[3][5], TILE_FLOOR);
     check_eq("boulder_updates_lava_below", m.dungeon.rooms[0].tiles[4][5], TILE_LAVA_PIER);
     /* Second boulder on plain floor (3,6) places TILE_BOULDER ($1C) */
-    item_use_slot(&m, 0u, rom, &res);
+    item_use_slot(&m, 1u, rom, &res);
     item_step_aim_cursor(&m, INPUT_RIGHT, rom, &res);
     item_step_aim_cursor(&m, INPUT_RIGHT, rom, &res);
     item_step_aim_cursor(&m, INPUT_A, rom, &res);
@@ -566,10 +588,11 @@ static void test_all_items_and_status(const DungeonRomSource *rom) {
     item_step_aim_cursor(&m, INPUT_RIGHT, rom, &res);
     item_step_aim_cursor(&m, INPUT_DOWN, rom, &res);
     item_step_aim_cursor(&m, INPUT_A, rom, &res);
+    check_eq("flight_returns_landed", res.code, ITEM_RES_FLIGHT_LANDED);
     check_eq("flight_teleports_row", m.dungeon.player_row, 4u);
     check_eq("flight_teleports_col", m.dungeon.player_col, 5u);
     check_true("flight_reveals_landing", (m.dungeon.rooms[0].dark_rows[4] & (1u << 5)) == 0u);
-    item_use_slot(&m, 0u, rom, &res);
+    item_use_slot(&m, 1u, rom, &res);
     check_eq("lamplit_clears_all_dark", m.dungeon.rooms[0].dark_rows[0], 0u);
     check_eq("lamplit_clears_row7", m.dungeon.rooms[0].dark_rows[7], 0u);
 
@@ -589,27 +612,38 @@ static void test_all_items_and_status(const DungeonRomSource *rom) {
     check_eq("room1_tarantula_hp_6", m.combat.monsters[0].hp, 6u);
     check_eq("room2_minotaur_untouched", m.combat.monsters[1].class_id, 19u);
 
-    /* 4k. $14 Key (Kagi): unlocks Fairy Cage ($22), restores hidden stairs ($10), completes Fairy Quest! */
+    /* 4k. $14 Key (Kagi): unlocks Fairy Cage ($22), restores $C266, cures poison,
+     *     reveals radius-3 dark octagon, clears active-room monsters & completes Fairy Quest!
+     */
     setup_arena(&m, QUEST_FAIRY, 1u);
+    m.dungeon.is_dark_floor = 1u;
+    for (uint8_t r = 0u; r < DUNGEON_ROOM_ROWS; r++) m.dungeon.rooms[0].dark_rows[r] = 0x03FFu;
+    m.combat.poison_turns = 5u;
     m.combat.fairy_cage_under_tile = TILE_STAIRS_DOWN;
     m.dungeon.rooms[0].tiles[3][5] = TILE_FAIRY_CAGE;
     inv_add(&m, ITEM_KEY);
     item_use_slot(&m, 0u, rom, &res);
     check_eq("key_enters_adj", res.code, ITEM_RES_NEED_ADJ);
     item_step_adj_item(&m, INPUT_A, &res);
-    check_eq("key_unlocks_cage", res.code, ITEM_RES_DONE);
+    check_eq("key_unlocks_cage_fairy_res", res.code, ITEM_RES_FAIRY_RESCUE);
     check_eq("cage_restored_hidden_stairs", m.dungeon.rooms[0].tiles[3][5], TILE_STAIRS_DOWN);
+    check_eq("fairy_cures_poison", m.combat.poison_turns, 0u);
+    check_eq("fairy_reveals_cage_dark_row3", (m.dungeon.rooms[0].dark_rows[3] & (1u << 5)), 0u);
+    check_eq("fairy_reveals_radius3_oct", (m.dungeon.rooms[0].dark_rows[0] & (1u << 5)), 0u);
+    check_true("fairy_keeps_corner_dark", (m.dungeon.rooms[0].dark_rows[0] & (1u << 0)) != 0u);
     check_eq("fairy_progress_1", m.dungeon.quest_progress, 1u);
     check_true("fairy_quest_completes", combat_check_quest_complete(&m, rom));
 
-    /* 4l. $07 Orb scan + unused no-op IDs ($0F, $15, $16, $17) + drop item */
+    /* 4l. $07 Orb scan (0 turns, not consumed) + unused no-op IDs ($0F, $15, $16, $17) + drop item */
     setup_arena(&m, QUEST_ORB, 1u);
     m.dungeon.overlay_item[1] = (uint8_t)(DUNGEON_CHEST_CLOSED_BIT | ITEM_SWORD_2);
     inv_add(&m, ITEM_ORB);
     inv_add(&m, ITEM_UNUSED_F);
     item_use_slot(&m, 0u, rom, &res);
+    check_eq("orb_scan_code", res.code, ITEM_RES_ORB_SCAN);
     check_eq("orb_scan_finds_sword", m.combat.last_orb_scan_result, 0x08u);
     check_eq("orb_not_consumed", inv_count_of_type(&m, ITEM_ORB), 1u);
+    check_eq("orb_consumes_1_turn", m.dungeon.turn_count, 1u);
     item_use_slot(&m, 1u, rom, &res);
     check_eq("unused_0f_noop", res.code, ITEM_RES_NONE);
     check_eq("drop_orb_ok", item_drop_slot(&m, 0u), WORLD_EVENT_ITEM_DROPPED);
@@ -823,15 +857,16 @@ static void test_step3_4_5c_turn_semantics(const DungeonRomSource *rom) {
     check_eq("stairs_ticks_poison_hp_9", m.stats.hp, 9u);
     check_eq("stairs_preserves_buff_turns_5", m.combat.buff_turns, 5u);
 
-    /* 7g. Monster occupancy blocks 2-tile crack jump landing and Warp ($20) destination */
+    /* 7g. Cracks ($1D/$23) are directly walkable on first press (ASM Bank 0 $2D8B/$3622),
+     *     and Warp ($20) destination blocked by monster keeps player in room 1 + sets mercy=1.
+     */
     setup_arena(&m, QUEST_MONSTER, 1u);
     m.dungeon.rooms[0].tiles[3][5] = TILE_CRACK;
-    monster_init_slot(&m, 0u, 6u, 1u, 3u, 6u, rom, false); /* Monster on crack landing cell (3,6) */
-    game_turn_step(&m, INPUT_RIGHT, &ops); /* Arm crack jump */
-    check_eq("crack_jump_blocked_by_monster", game_turn_step(&m, INPUT_RIGHT, &ops), WORLD_EVENT_BLOCKED);
-    check_eq("crack_jump_player_stays_c4", m.dungeon.player_col, 4u);
+    m.dungeon.player_facing = FACING_DOWN;
+    check_eq("crack_walk_direct_first_press", game_turn_step(&m, INPUT_RIGHT, &ops), WORLD_EVENT_MOVED);
+    check_eq("crack_walk_col_5", m.dungeon.player_col, 5u);
 
-    /* Warp blocked if destination warp cell has a monster */
+    /* Warp blocked if destination warp cell has a monster (no teleport, mercy=1) */
     setup_arena(&m, QUEST_MONSTER, 1u);
     m.dungeon.room_count = 2u;
     m.dungeon.rooms[1] = m.dungeon.rooms[0];
@@ -843,6 +878,7 @@ static void test_step3_4_5c_turn_semantics(const DungeonRomSource *rom) {
     monster_init_slot(&m, 0u, 6u, 2u, 3u, 4u, rom, false);
     check_eq("warp_blocked_by_dest_monster", game_turn_step(&m, INPUT_A, &ops), WORLD_EVENT_BLOCKED);
     check_eq("warp_player_stays_room_1", m.dungeon.active_room, 1u);
+    check_eq("warp_blocked_sets_mercy", m.combat.room_entry_mercy, 1u);
     /* Clear monster -> warp succeeds AND sets room_entry_mercy=1! */
     m.combat.monsters[0].class_id = 0u;
     check_eq("warp_succeeds_when_dest_clear", game_turn_step(&m, INPUT_A, &ops), WORLD_EVENT_WARPED);
@@ -1127,6 +1163,147 @@ static void test_step3_4_5d_monsters_and_combat(const DungeonRomSource *rom) {
     check_true("cls8_fx2_redarkens_row0", m.dungeon.rooms[0].dark_rows[0] == 0x03FFu);
 }
 
+/* -------------------------------------------------------------------------
+ * 9. Step 3.4.5E: Two-Stage Item Menu, All-31-ID Dispatch, Flight Hazards,
+ *    Crumble Collapse ($1F->$0F->$0E/$1E), Fairy Side Effects & Orb Re-Lock
+ * ------------------------------------------------------------------------- */
+static void test_step3_4_5e_items_and_world(const DungeonRomSource *rom) {
+    GameModel m;
+    GameTurnOps ops = make_native_ops(rom);
+
+    /* 9a. Empty inventory forces ITEM_ACTION_CLOSE (2); L/R stay Close; A closes */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    game_turn_step(&m, INPUT_A, &ops);
+    check_eq("e_empty_menu_sub", m.combat.substate, SUBSTATE_ITEM_MENU);
+    check_eq("e_empty_menu_close", m.combat.item_menu_action, ITEM_ACTION_CLOSE);
+    game_turn_step(&m, INPUT_LEFT, &ops);
+    check_eq("e_empty_menu_left_locked", m.combat.item_menu_action, ITEM_ACTION_CLOSE);
+    game_turn_step(&m, INPUT_A, &ops);
+    check_eq("e_empty_menu_a_closes", m.combat.substate, SUBSTATE_EXPLORE);
+
+    /* 9b. Two-stage Item Menu: Use/Drop/Close wrap, 2x4 slot grid, B returns to action menu,
+     *     no-op items stay in slot grid, Drop Sword opens POPUP_STAT ($C125=$0E) & recalcs!
+     */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.inventory[0] = ITEM_HEAL;
+    m.inventory[1] = ITEM_SWORD_2;
+    m.inventory[2] = ITEM_UNUSED_F;
+    m.inventory[3] = ITEM_ORB;
+    m.inventory[4] = ITEM_CLOAK;
+    inv_recalc_equipment(&m);
+    m.stats.hp = 5u;
+
+    game_turn_step(&m, INPUT_A, &ops); /* Open menu ($C125=2, Use) */
+    check_eq("e_menu_action_use", m.combat.item_menu_action, ITEM_ACTION_USE);
+    game_turn_step(&m, INPUT_RIGHT, &ops); /* Drop (1) */
+    check_eq("e_menu_action_drop", m.combat.item_menu_action, ITEM_ACTION_DROP);
+    game_turn_step(&m, INPUT_RIGHT, &ops); /* Close (2) */
+    check_eq("e_menu_action_close", m.combat.item_menu_action, ITEM_ACTION_CLOSE);
+    game_turn_step(&m, INPUT_RIGHT, &ops); /* Wraps to Use (0) */
+    check_eq("e_menu_action_wrap_use", m.combat.item_menu_action, ITEM_ACTION_USE);
+    game_turn_step(&m, INPUT_A, &ops); /* Enter 2x4 slot grid ($C125=3) */
+    check_eq("e_slot_grid_sub", m.combat.substate, SUBSTATE_ITEM_SLOT);
+    check_eq("e_slot_grid_start_0", m.combat.item_menu_cursor, 0u);
+    game_turn_step(&m, INPUT_DOWN, &ops); /* Row 1 col 0 -> slot 4 (Cloak) */
+    check_eq("e_slot_grid_down_4", m.combat.item_menu_cursor, 4u);
+    game_turn_step(&m, INPUT_RIGHT, &ops); /* Row 1 slots 5..7 empty -> stays slot 4 */
+    check_eq("e_slot_grid_row1_wrap_4", m.combat.item_menu_cursor, 4u);
+    game_turn_step(&m, INPUT_UP, &ops); /* Back to slot 0 */
+    game_turn_step(&m, INPUT_RIGHT, &ops); /* Slot 1 (Sword_2, passive no-op on Use!) */
+    game_turn_step(&m, INPUT_A, &ops); /* No-op -> stays in SUBSTATE_ITEM_SLOT! */
+    check_eq("e_noop_sword_stays_slot", m.combat.substate, SUBSTATE_ITEM_SLOT);
+    game_turn_step(&m, INPUT_B, &ops); /* B returns to Action Menu ($C125=2) */
+    check_eq("e_slot_b_back_menu", m.combat.substate, SUBSTATE_ITEM_MENU);
+
+    /* Drop Sword_2 (slot 1) -> POPUP_STAT ($C125=$0E) & sword_bonus drops 2 -> 0 */
+    game_turn_step(&m, INPUT_RIGHT, &ops); /* Drop (1) */
+    game_turn_step(&m, INPUT_A, &ops); /* Slot grid */
+    game_turn_step(&m, INPUT_RIGHT, &ops); /* Slot 1 = Sword_2 */
+    check_eq("e_drop_sword_ev", game_turn_step(&m, INPUT_A, &ops), WORLD_EVENT_ITEM_DROPPED);
+    check_eq("e_drop_sword_stat_popup", m.combat.substate, SUBSTATE_POPUP);
+    check_eq("e_drop_sword_popup_stat", m.combat.popup_kind, POPUP_STAT);
+    check_eq("e_drop_sword_bonus_0", m.combat.sword_bonus, 0u);
+    check_eq("e_drop_sword_slot1_hole", m.inventory[1], ITEM_NONE);
+    game_turn_step(&m, INPUT_A, &ops); /* Dismiss stat popup -> EXPLORE */
+    check_eq("e_drop_sword_explore", m.combat.substate, SUBSTATE_EXPLORE);
+
+    /* 9c. Flight ($0C) onto Lava (instant death), Hole (4 HP + descend), Crumble ($1F->$0F) */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.dungeon.rooms[0].tiles[3][5] = TILE_LAVA_A;
+    m.inventory[0] = ITEM_FLIGHT;
+    game_turn_step(&m, INPUT_A, &ops); /* menu */
+    game_turn_step(&m, INPUT_A, &ops); /* slot */
+    game_turn_step(&m, INPUT_A, &ops); /* aim */
+    game_turn_step(&m, INPUT_RIGHT, &ops);
+    game_turn_step(&m, INPUT_A, &ops); /* land on Lava -> Game Over! */
+    check_eq("e_flight_lava_hp_0", m.stats.hp, 0u);
+    check_eq("e_flight_lava_gameover", m.dungeon.run_outcome, RUN_GAME_OVER);
+
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.dungeon.rooms[0].tiles[3][5] = TILE_HOLE;
+    m.inventory[0] = ITEM_FLIGHT;
+    game_turn_step(&m, INPUT_A, &ops);
+    game_turn_step(&m, INPUT_A, &ops);
+    game_turn_step(&m, INPUT_A, &ops);
+    game_turn_step(&m, INPUT_RIGHT, &ops);
+    game_turn_step(&m, INPUT_A, &ops); /* land on Hole -> 4 HP + floor 2! */
+    check_eq("e_flight_hole_hp_6", m.stats.hp, 6u);
+    check_eq("e_flight_hole_floor_2", m.current_floor, 2u);
+
+    /* 9d. Crumble collapse ($1F -> $0F -> $0E/$1E) on step-off AND stay-on-tile fall */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.dungeon.rooms[0].tiles[3][5] = TILE_CRUMBLE;
+    game_turn_step(&m, INPUT_RIGHT, &ops); /* Step onto $1F -> becomes $0F */
+    check_eq("e_crumble_step1_0f", m.dungeon.rooms[0].tiles[3][5], TILE_CRUMBLED);
+    game_turn_step(&m, INPUT_RIGHT, &ops); /* Step off -> $0F collapses to $0E */
+    check_eq("e_crumble_step2_0e", m.dungeon.rooms[0].tiles[3][5], TILE_HOLE);
+
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.dungeon.rooms[0].tiles[3][5] = TILE_CRUMBLE;
+    game_turn_step(&m, INPUT_RIGHT, &ops); /* Step onto $1F -> $0F */
+    game_turn_step(&m, INPUT_B, &ops);     /* Wait on $0F -> collapses under feet -> falls to floor 2! */
+    check_eq("e_crumble_stay_hp_6", m.stats.hp, 6u);
+    check_eq("e_crumble_stay_floor_2", m.current_floor, 2u);
+
+    /* 9e. Orb Quest live-count Exit Door re-lock when dropping Orb below target */
+    setup_arena(&m, QUEST_ORB, 1u);
+    m.quest.quest_target = 2u;
+    m.inventory[0] = ITEM_ORB;
+    m.inventory[1] = ITEM_ORB;
+    inv_recalc_equipment(&m);
+    check_true("e_orb_quest_complete", combat_check_quest_complete(&m, rom));
+    m.dungeon.rooms[0].tiles[3][4] = TILE_EXIT_DOOR;
+    /* Drop 1 Orb -> quest_progress drops 2 -> 1 (< target 2) -> Exit Door RE-LOCKS! */
+    m.dungeon.rooms[0].tiles[3][5] = TILE_FLOOR;
+    game_turn_step(&m, INPUT_RIGHT, &ops);
+    check_eq("e_drop_orb_ok", item_drop_slot(&m, 0u), WORLD_EVENT_ITEM_DROPPED);
+    check_eq("e_orb_prog_1", m.dungeon.quest_progress, 1u);
+    game_turn_step(&m, INPUT_LEFT, &ops); /* Back onto Exit Door */
+    game_turn_step(&m, INPUT_A, &ops);    /* Must NOT clear; opens Item Menu ($C125=2)! */
+    check_eq("e_orb_exit_relocked_active", m.dungeon.run_outcome, RUN_ACTIVE);
+    check_eq("e_orb_exit_relocked_menu", m.combat.substate, SUBSTATE_ITEM_MENU);
+
+    /* 9f. Fairy Rescue end-to-end via game_turn_step clears ONLY active-room monsters + cures poison */
+    setup_arena(&m, QUEST_FAIRY, 1u);
+    m.dungeon.room_count = 2u;
+    m.dungeon.rooms[1] = m.dungeon.rooms[0];
+    m.dungeon.rooms[1].active = 2u;
+    m.dungeon.rooms[0].tiles[3][5] = TILE_FAIRY_CAGE;
+    m.combat.fairy_cage_under_tile = TILE_FLOOR;
+    m.combat.poison_turns = 5u;
+    m.inventory[0] = ITEM_KEY;
+    monster_init_slot(&m, 0u, 6u, 1u, 1u, 1u, rom, false); /* Room 1 Crab -> cleared! */
+    monster_init_slot(&m, 1u, 6u, 2u, 1u, 1u, rom, false); /* Room 2 Crab -> untouched! */
+    game_turn_step(&m, INPUT_A, &ops); /* Menu */
+    game_turn_step(&m, INPUT_A, &ops); /* Slot */
+    game_turn_step(&m, INPUT_A, &ops); /* Key -> ADJ_ITEM */
+    game_turn_step(&m, INPUT_A, &ops); /* Confirm unlock */
+    check_eq("e_fairy_rm1_mon_cleared", m.combat.monsters[0].class_id, 0u);
+    check_eq("e_fairy_rm2_mon_kept", m.combat.monsters[1].class_id, 6u);
+    check_eq("e_fairy_poison_cured", m.combat.poison_turns, 0u);
+    check_eq("e_fairy_prog_1", m.dungeon.quest_progress, 1u);
+}
+
 int main(int argc, char **argv) {
     const char *rom_path = (argc > 1) ? argv[1] : "../src/game.gb";
     HostRom hr;
@@ -1147,6 +1324,7 @@ int main(int argc, char **argv) {
     test_full_turn_loop_and_level_unlock(&rom);
     test_step3_4_5c_turn_semantics(&rom);
     test_step3_4_5d_monsters_and_combat(&rom);
+    test_step3_4_5e_items_and_world(&rom);
 
     free(hr.data);
     printf("[native_c_combat_items_sram] passed=%d, failed=%d (sizeof(GameModel)=%uB)\n",

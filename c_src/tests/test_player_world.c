@@ -158,10 +158,10 @@ static void test_movement_and_collision(void) {
     check_eq_u32("move_up_row", m.dungeon.player_row, 3u);
     check_eq_u32("move_4_turns", m.dungeon.turn_count, 4u);
 
-    /* Solid wall ($01), pillar cap ($18), pillar body ($1E), closed chest ($89) */
+    /* Solid wall ($01), pillar cap ($18), closed chest ($89); note $1E is a continuation hole (class $05), NOT solid! */
     rm->tiles[3][5] = 0x01u;
     rm->tiles[3][3] = TILE_PILLAR_CAP;
-    rm->tiles[2][4] = TILE_PILLAR_BODY;
+    rm->tiles[2][4] = TILE_BOULDER;
     m.dungeon.overlay_item[1] = (uint8_t)(DUNGEON_CHEST_CLOSED_BIT | ITEM_HEAL);
     rm->tiles[4][4] = (uint8_t)(DUNGEON_OVERLAY_FLAG | 1u);
 
@@ -170,8 +170,8 @@ static void test_movement_and_collision(void) {
     check_eq_u32("block_wall_col_unchanged", m.dungeon.player_col, 4u);
 
     check_eq_u32("block_pillar_cap", world_try_move(&m, FACING_LEFT, false, NULL), WORLD_EVENT_BLOCKED);
-    check_eq_u32("block_pillar_body", world_try_move(&m, FACING_UP, false, NULL), WORLD_EVENT_BLOCKED);
-    check_eq_u32("block_pillar_no_hp_loss", m.stats.hp, 10u);
+    check_eq_u32("block_boulder", world_try_move(&m, FACING_UP, false, NULL), WORLD_EVENT_BLOCKED);
+    check_eq_u32("block_boulder_no_hp_loss", m.stats.hp, 10u);
     check_eq_u32("block_closed_chest", world_try_move(&m, FACING_DOWN, false, NULL), WORLD_EVENT_BLOCKED);
     check_eq_u32("blocked_does_not_inc_turn", m.dungeon.turn_count, 4u);
 
@@ -394,40 +394,37 @@ static void test_terrain_hazards_and_cracks(const DungeonRomSource *rom) {
     check_eq_u32("hole_max_floor_hp_6", m.stats.hp, 6u);
     check_eq_u32("hole_max_floor_clamped", m.current_floor, 3u);
 
-    /* 4e. Crumble floor ($1F -> $0F) and trap warning */
+    /* 4e. Crumble floor ($1F -> $0F -> $0E/$1E) and trap warning */
     setup_arena_room(&m, 1u, 1u);
     m.dungeon.rooms[0].tiles[3][5] = TILE_CRUMBLE;
     check_eq_u32("crumble_move_ev", world_try_move(&m, FACING_RIGHT, false, rom), WORLD_EVENT_MOVED);
     check_eq_u32("crumble_became_0f", m.dungeon.rooms[0].tiles[3][5], TILE_CRUMBLED);
     check_eq_u32("crumble_trap_warn", m.dungeon.warning_flags & WORLD_WARN_TRAP_FLOOR, WORLD_WARN_TRAP_FLOOR);
+    /* Next step off $0F collapses it to $0E hole */
+    check_eq_u32("crumble_step_off_ev", world_try_move(&m, FACING_RIGHT, false, rom), WORLD_EVENT_MOVED);
+    check_eq_u32("crumble_collapsed_to_0e", m.dungeon.rooms[0].tiles[3][5], TILE_HOLE);
 
-    /* 4f. Floor crack ($1D): '!!' warning, normal 1-tile walk, double-tap 2-tile jump, blocked landing */
+    /* 4e2. Continuation hole ($1E) falls just like $0E (ASM Bank 0 $2D8B class $05!) */
+    setup_arena_room(&m, 1u, 1u);
+    m.dungeon.rooms[0].tiles[3][5] = TILE_PILLAR_BODY; /* $1E */
+    m.stats.hp = 10u;
+    m.current_floor = 1u;
+    m.dungeon.max_floor = 3u;
+    check_eq_u32("hole_1e_fall_ev", world_try_move(&m, FACING_RIGHT, false, rom), WORLD_EVENT_HOLE_FELL);
+    check_eq_u32("hole_1e_fall_hp_6", m.stats.hp, 6u);
+    check_eq_u32("hole_1e_fall_floor_2", m.current_floor, 2u);
+
+    /* 4f. Floor crack ($1D/$23): '!!' warning when facing it, directly walkable on press 1 (ASM Bank 0 $2D8B/$3622) */
     setup_arena_room(&m, 1u, 1u);
     m.dungeon.rooms[0].tiles[3][5] = TILE_CRACK;
-    m.dungeon.player_facing = FACING_DOWN;
-    /* First tap RIGHT turns to face crack, raises '!!', arms double-tap timer */
-    check_eq_u32("crack_turn_ev", world_step(&m, INPUT_RIGHT, rom), WORLD_EVENT_NONE);
-    check_eq_u32("crack_turn_facing", m.dungeon.player_facing, FACING_RIGHT);
-    check_eq_u32("crack_warn_set", m.dungeon.warning_flags & WORLD_WARN_CRACK_AHEAD, WORLD_WARN_CRACK_AHEAD);
-    check_true("crack_timer_armed", m.dungeon.crack_tap_timer > 0u);
-    /* Second tap RIGHT within window jumps 2 tiles from col 4 over col 5 to col 6! */
-    check_eq_u32("crack_doubletap_jump", world_step(&m, INPUT_RIGHT, rom), WORLD_EVENT_CRACK_JUMPED);
-    check_eq_u32("crack_jump_landed_col_6", m.dungeon.player_col, 6u);
-    check_eq_u32("crack_jump_hp_intact", m.stats.hp, 10u);
-
-    /* After timer expires, tapping while already facing crack walks 1 tile onto it harmlessly */
-    m.dungeon.player_col = 4u;
     m.dungeon.player_facing = FACING_RIGHT;
-    m.dungeon.crack_tap_timer = 0u;
-    m.dungeon.crack_tap_dir = WORLD_FACING_NONE;
-    check_eq_u32("crack_slow_walk_ev", world_step(&m, INPUT_RIGHT, rom), WORLD_EVENT_MOVED);
-    check_eq_u32("crack_slow_walk_col_5", m.dungeon.player_col, 5u);
-
-    /* Jump blocked if landing cell beyond crack is a solid wall */
-    m.dungeon.player_col = 4u;
-    m.dungeon.rooms[0].tiles[3][6] = 0x01u;
-    check_eq_u32("crack_jump_blocked_wall", world_try_move(&m, FACING_RIGHT, true, rom), WORLD_EVENT_BLOCKED);
-    check_eq_u32("crack_jump_blocked_col_4", m.dungeon.player_col, 4u);
+    world_update_warnings(&m.dungeon);
+    check_eq_u32("crack_warn_set", m.dungeon.warning_flags & WORLD_WARN_CRACK_AHEAD, WORLD_WARN_CRACK_AHEAD);
+    /* Walking toward crack from a different facing steps directly onto it on first press (matches ASM) */
+    m.dungeon.player_facing = FACING_DOWN;
+    check_eq_u32("crack_direct_walk_ev", world_step(&m, INPUT_RIGHT, rom), WORLD_EVENT_MOVED);
+    check_eq_u32("crack_direct_walk_col_5", m.dungeon.player_col, 5u);
+    check_eq_u32("crack_direct_walk_hp_10", m.stats.hp, 10u);
 }
 
 /* 5. A-button interactions: warp round-trip, stairs descent & failure rollback, exit door. */
@@ -499,14 +496,21 @@ static void test_a_button_interactions(const DungeonRomSource *rom) {
     check_eq_u32("stairs_gen_fail_scene_guild", m.scene, SCENE_GUILD);
     check_eq_u32("stairs_gen_fail_active_room_0", m.dungeon.active_room, 0u);
 
-    /* 5d. Exit door ($11) gated by quest_complete */
+    /* 5d. Exit door ($11) gated by BOTH quest_complete AND live quest_progress >= quest_target */
     setup_arena_room(&m, 1u, 1u);
     m.dungeon.rooms[0].tiles[3][4] = TILE_EXIT_DOOR;
+    m.quest.quest_target = 3u;
+    m.dungeon.quest_progress = 2u;
     m.dungeon.quest_complete = 0u;
     check_eq_u32("exit_door_locked_noop", world_step(&m, INPUT_A, rom), WORLD_EVENT_NONE);
     check_eq_u32("exit_door_locked_active", m.dungeon.run_outcome, RUN_ACTIVE);
 
+    /* Even with quest_complete=1, dropping progress below target re-locks Exit Door (Bank 0 $36D5)! */
     m.dungeon.quest_complete = 1u;
+    check_eq_u32("exit_door_relocked_low_progress", world_step(&m, INPUT_A, rom), WORLD_EVENT_NONE);
+    check_eq_u32("exit_door_relocked_active", m.dungeon.run_outcome, RUN_ACTIVE);
+
+    m.dungeon.quest_progress = 3u;
     check_eq_u32("exit_door_unlocked_clear", world_step(&m, INPUT_A, rom), WORLD_EVENT_QUEST_CLEARED);
     check_eq_u32("exit_door_run_cleared", m.dungeon.run_outcome, RUN_CLEARED);
     check_eq_u32("exit_door_confirm_guild", world_step(&m, INPUT_A, rom), WORLD_EVENT_RETURNED_TO_GUILD);

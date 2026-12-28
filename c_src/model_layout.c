@@ -23,9 +23,9 @@
 #include <stdint.h>
 #include "game_model.h"
 
-#define MODEL_LAYOUT_VERSION  4u
+#define MODEL_LAYOUT_VERSION  5u
 #define MODEL_LAYOUT_TRAILER  0xA5u
-#define MODEL_LAYOUT_FIELDS   100u
+#define MODEL_LAYOUT_FIELDS   103u
 #define MODEL_WRAM_BUDGET_MAX 4096u /* Conservative SM83 WRAM ceiling (out of 8 KB) */
 
 #define U16_LO(v) ((uint8_t)((uint16_t)(v) & 0xFFu))
@@ -129,8 +129,11 @@ const uint8_t g_model_layout[] = {
     U16_LE(offsetof(GameModel, combat.target_slot)),              /* 76 */
     U16_LE(offsetof(GameModel, combat.cursor_row)),               /* 77 */
     U16_LE(offsetof(GameModel, combat.cursor_col)),               /* 78 */
-    U16_LE(offsetof(GameModel, combat.item_menu_cursor)),         /* 79 */
-    U16_LE(offsetof(GameModel, combat.pending_item_id)),          /* 80 */
+    U16_LE(offsetof(GameModel, combat.item_menu_cursor)),         /* 81 */
+    U16_LE(offsetof(GameModel, combat.item_menu_action)),         /* 82 */
+    U16_LE(offsetof(GameModel, combat.popup_kind)),               /* 83 */
+    U16_LE(offsetof(GameModel, combat.pending_pickup_id)),        /* 84 */
+    U16_LE(offsetof(GameModel, combat.pending_item_id)),          /* 85 */
     U16_LE(offsetof(GameModel, combat.last_damage)),              /* 81 */
     U16_LE(offsetof(GameModel, combat.last_combat_actor)),        /* 82 */
     U16_LE(offsetof(GameModel, combat.last_orb_scan_result)),     /* 83 */

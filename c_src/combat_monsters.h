@@ -85,4 +85,10 @@ bool monsters_run_turn(GameModel *m, const DungeonRomSource *rom);
  */
 uint8_t monsters_change_in_active_room(GameModel *m, const DungeonRomSource *rom);
 
+/* Remove all monsters in `d->active_room` without drops or monster-quest kill
+ * credit (exact Bank 1 $4289 -> $5782 -> $4B08 Fairy Rescue side effect).
+ * Returns count of removed monsters.
+ */
+uint8_t monsters_clear_active_room(GameModel *m, const DungeonRomSource *rom);
+
 #endif /* CAVE_NOIRE_COMBAT_MONSTERS_H */

@@ -91,6 +91,61 @@ static void run_post_turn(GameModel *m, const GameTurnOps *ops) {
     run_post_turn_ex(m, ops, false);
 }
 
+/* Collapse existing $0F crumbled tiles before completing an in-place turn (exact
+ * Bank 0 $0B9B -> $0CEF). If collapsing caused the player to fall through a hole
+ * to the next floor, spawns the new floor's monsters and returns true (caller
+ * should NOT run old floor's post-turn).
+ */
+static bool run_inplace_crumble_collapse(GameModel *m, const GameTurnOps *ops) {
+    uint8_t prev_floor = m->current_floor;
+    if (ops->collapse_crumbled == NULL || m->scene != SCENE_DUNGEON ||
+        m->dungeon.run_outcome != RUN_ACTIVE) {
+        return false;
+    }
+    (void)ops->collapse_crumbled(m, ops->rom);
+    if (m->scene != SCENE_DUNGEON || m->dungeon.run_outcome != RUN_ACTIVE) {
+        return true;
+    }
+    if (m->current_floor != prev_floor) {
+        m->combat.room_entry_mercy = 0u;
+        if (ops->spawn_monsters != NULL) {
+            ops->spawn_monsters(m, ops->rom);
+        }
+        return true;
+    }
+    return false;
+}
+
+static void run_inplace_post_turn(GameModel *m, const GameTurnOps *ops) {
+    if (run_inplace_crumble_collapse(m, ops)) {
+        return;
+    }
+    run_post_turn(m, ops);
+}
+
+static uint8_t count_inventory_local(const GameModel *m) {
+    uint8_t i, cnt = 0u;
+    for (i = 0u; i < MODEL_INVENTORY_SIZE; i++) {
+        if (m->inventory[i] != ITEM_NONE) {
+            cnt++;
+        }
+    }
+    return cnt;
+}
+
+static void open_item_menu(GameModel *m, const GameTurnOps *ops) {
+    /* Exact Bank 1 $4DBF: compact inventory; if empty, force Close (2), else Use (0). */
+    if (ops->compact_inventory != NULL) {
+        ops->compact_inventory(m);
+    }
+    m->combat.substate         = SUBSTATE_ITEM_MENU;
+    m->combat.item_menu_cursor = 0u;
+    m->combat.item_menu_action = (count_inventory_local(m) == 0u)
+        ? ITEM_ACTION_CLOSE
+        : ITEM_ACTION_USE;
+    m->dungeon.last_world_event = WORLD_EVENT_NONE;
+}
+
 static void apply_item_effect_result(
     GameModel *m,
     const ItemEffectResult *res,
@@ -99,7 +154,48 @@ static void apply_item_effect_result(
     uint8_t k;
     switch (res->code) {
         case ITEM_RES_DONE:
+            run_inplace_post_turn(m, ops);
+            break;
+
+        case ITEM_RES_STAT_POPUP:
+            m->combat.substate   = SUBSTATE_POPUP;
+            m->combat.popup_kind = POPUP_STAT;
+            break;
+
+        case ITEM_RES_ORB_SCAN:
+            m->combat.substate   = SUBSTATE_POPUP;
+            m->combat.popup_kind = POPUP_ORB_SCAN;
+            break;
+
+        case ITEM_RES_FLIGHT_LANDED:
+            /* Exact Bank 1 $5399 -> $348C -> $0B9B -> $0BAD: collapse prior $0F, then
+             * evaluate landing tile hazard (Lava death / Hole 4-HP fall / Crumble $1F->$0F).
+             */
+            if (run_inplace_crumble_collapse(m, ops)) {
+                break;
+            }
+            if (ops->apply_landing_terrain != NULL) {
+                uint8_t prev_floor = m->current_floor;
+                (void)ops->apply_landing_terrain(m, false, ops->rom);
+                if (m->scene != SCENE_DUNGEON || m->dungeon.run_outcome != RUN_ACTIVE) {
+                    break;
+                }
+                if (m->current_floor != prev_floor) {
+                    m->combat.room_entry_mercy = 0u;
+                    if (ops->spawn_monsters != NULL) {
+                        ops->spawn_monsters(m, ops->rom);
+                    }
+                    break;
+                }
+            }
             run_post_turn(m, ops);
+            break;
+
+        case ITEM_RES_FAIRY_RESCUE:
+            if (ops->clear_monsters_room != NULL) {
+                (void)ops->clear_monsters_room(m, ops->rom);
+            }
+            run_inplace_post_turn(m, ops);
             break;
 
         case ITEM_RES_FIRE_HIT:
@@ -111,7 +207,7 @@ static void apply_item_effect_result(
                 m->combat.last_combat_actor = 1u;
                 m->dungeon.last_world_event = killed ? WORLD_EVENT_MONSTER_KILLED : WORLD_EVENT_ITEM_USED;
             }
-            run_post_turn(m, ops);
+            run_inplace_post_turn(m, ops);
             break;
 
         case ITEM_RES_FAIGAA_HIT:
@@ -129,14 +225,14 @@ static void apply_item_effect_result(
                     m->dungeon.last_world_event = WORLD_EVENT_MONSTER_KILLED;
                 }
             }
-            run_post_turn(m, ops);
+            run_inplace_post_turn(m, ops);
             break;
 
         case ITEM_RES_CHANGE_ROOM:
             if (ops->change_monsters_room != NULL) {
                 (void)ops->change_monsters_room(m, ops->rom);
             }
-            run_post_turn(m, ops);
+            run_inplace_post_turn(m, ops);
             break;
 
         default:
@@ -272,6 +368,10 @@ bool game_turn_enter_floor(GameModel *m, const GameTurnOps *ops) {
     m->combat.room_entry_mercy    = 0u;
     m->combat.target_kind         = TARGET_NONE;
     m->combat.target_slot         = 0u;
+    m->combat.item_menu_cursor    = 0u;
+    m->combat.item_menu_action    = ITEM_ACTION_USE;
+    m->combat.popup_kind          = POPUP_NONE;
+    m->combat.pending_pickup_id   = ITEM_NONE;
     m->combat.pending_item_id     = ITEM_NONE;
 
     if (ops->recalc_equipment != NULL) {
@@ -334,10 +434,10 @@ WorldEvent game_turn_step(GameModel *m, uint8_t pressed_input, const GameTurnOps
 
             if (kind == TARGET_MONSTER && ops->player_attack_slot != NULL) {
                 ev = ops->player_attack_slot(m, tslot, ops->rom);
-                run_post_turn(m, ops);
+                run_inplace_post_turn(m, ops);
             } else if (kind == TARGET_CHEST && ops->open_chest != NULL) {
                 ev = ops->open_chest(m, tslot);
-                run_post_turn(m, ops);
+                run_inplace_post_turn(m, ops);
             }
             return ev;
         }
@@ -358,40 +458,156 @@ WorldEvent game_turn_step(GameModel *m, uint8_t pressed_input, const GameTurnOps
         return WORLD_EVENT_NONE;
     }
 
-    /* 2. Inventory / Item-use menu ($C125=2) */
+    /* 2a. Inventory Action Menu ($C125=2: 0=Use, 1=Drop, 2=Close; exact Bank 0 $3792-$3823) */
     if (sub == SUBSTATE_ITEM_MENU) {
+        uint8_t cnt = count_inventory_local(m);
         m->ui.frame_ticks++;
 
+        /* Exact Call_000_3392 priority: R > L > U > D > A > B */
+        if ((pressed_input & INPUT_RIGHT) != 0u) {
+            if (cnt == 0u) {
+                m->combat.item_menu_action = ITEM_ACTION_CLOSE;
+            } else {
+                m->combat.item_menu_action = (uint8_t)((m->combat.item_menu_action + 1u) % 3u);
+            }
+            return WORLD_EVENT_NONE;
+        }
+        if ((pressed_input & INPUT_LEFT) != 0u) {
+            if (cnt == 0u) {
+                m->combat.item_menu_action = ITEM_ACTION_CLOSE;
+            } else {
+                m->combat.item_menu_action = (uint8_t)((m->combat.item_menu_action + 2u) % 3u);
+            }
+            return WORLD_EVENT_NONE;
+        }
+        if ((pressed_input & INPUT_A) != 0u) {
+            if (m->combat.item_menu_action == ITEM_ACTION_CLOSE || cnt == 0u) {
+                m->combat.substate  = SUBSTATE_EXPLORE;
+                d->last_world_event = WORLD_EVENT_NONE;
+                return WORLD_EVENT_NONE;
+            }
+            /* Enter 2x4 slot grid ($C125=3) at slot 0 ($37DD / $37FB) */
+            m->combat.item_menu_cursor = 0u;
+            m->combat.substate         = SUBSTATE_ITEM_SLOT;
+            return WORLD_EVENT_NONE;
+        }
         if ((pressed_input & INPUT_B) != 0u) {
             m->combat.substate  = SUBSTATE_EXPLORE;
             d->last_world_event = WORLD_EVENT_NONE;
             return WORLD_EVENT_NONE;
         }
-        if ((pressed_input & (INPUT_UP | INPUT_LEFT)) != 0u) {
-            m->combat.item_menu_cursor = (uint8_t)((m->combat.item_menu_cursor + MODEL_INVENTORY_SIZE - 1u) % MODEL_INVENTORY_SIZE);
-            return WORLD_EVENT_NONE;
-        }
-        if ((pressed_input & (INPUT_DOWN | INPUT_RIGHT)) != 0u) {
-            m->combat.item_menu_cursor = (uint8_t)((m->combat.item_menu_cursor + 1u) % MODEL_INVENTORY_SIZE);
-            return WORLD_EVENT_NONE;
-        }
-        if ((pressed_input & INPUT_SELECT) != 0u && ops->drop_slot != NULL) {
-            WorldEvent ev = ops->drop_slot(m, m->combat.item_menu_cursor);
-            if (ev == WORLD_EVENT_ITEM_DROPPED) {
-                m->combat.substate = SUBSTATE_EXPLORE;
-                run_post_turn(m, ops);
+        return WORLD_EVENT_NONE;
+    }
+
+    /* 2b. Inventory 2x4 Slot Grid ($C125=3; exact Bank 0 $3824-$38A7) */
+    if (sub == SUBSTATE_ITEM_SLOT) {
+        uint8_t row = (uint8_t)((m->combat.item_menu_cursor >> 2) & 1u);
+        uint8_t col = (uint8_t)(m->combat.item_menu_cursor & 3u);
+        uint8_t tries;
+        m->ui.frame_ticks++;
+
+        if ((pressed_input & INPUT_RIGHT) != 0u) {
+            for (tries = 0u; tries < 4u; tries++) {
+                col = (uint8_t)((col + 1u) & 3u);
+                if (m->inventory[(uint8_t)((row << 2) | col)] != ITEM_NONE) {
+                    m->combat.item_menu_cursor = (uint8_t)((row << 2) | col);
+                    break;
+                }
             }
-            return ev;
+            return WORLD_EVENT_NONE;
         }
-        if ((pressed_input & INPUT_A) != 0u && ops->use_slot != NULL) {
-            ItemEffectResult res;
-            ops->use_slot(m, m->combat.item_menu_cursor, ops->rom, &res);
-            if (res.code == ITEM_RES_DONE || res.code == ITEM_RES_CHANGE_ROOM) {
-                m->combat.substate = SUBSTATE_EXPLORE;
-                apply_item_effect_result(m, &res, ops);
+        if ((pressed_input & INPUT_LEFT) != 0u) {
+            for (tries = 0u; tries < 4u; tries++) {
+                col = (uint8_t)((col + 3u) & 3u);
+                if (m->inventory[(uint8_t)((row << 2) | col)] != ITEM_NONE) {
+                    m->combat.item_menu_cursor = (uint8_t)((row << 2) | col);
+                    break;
+                }
+            }
+            return WORLD_EVENT_NONE;
+        }
+        if ((pressed_input & (INPUT_UP | INPUT_DOWN)) != 0u) {
+            uint8_t nrow = (uint8_t)(row ^ 1u);
+            if (m->inventory[(uint8_t)((nrow << 2) | col)] != ITEM_NONE) {
+                m->combat.item_menu_cursor = (uint8_t)((nrow << 2) | col);
+            }
+            return WORLD_EVENT_NONE;
+        }
+        if ((pressed_input & INPUT_A) != 0u) {
+            if (m->combat.item_menu_action == ITEM_ACTION_DROP && ops->drop_slot != NULL) {
+                uint8_t dropped_id = m->inventory[m->combat.item_menu_cursor];
+                WorldEvent ev = ops->drop_slot(m, m->combat.item_menu_cursor);
+                if (ev == WORLD_EVENT_ITEM_DROPPED) {
+                    /* Exact Bank 0 $3881 -> $528A/$52CD: dropping Sword/Shield shows $C125=$0E stat popup */
+                    if (dropped_id >= ITEM_SWORD_1 && dropped_id <= ITEM_SHIELD_4) {
+                        m->combat.substate   = SUBSTATE_POPUP;
+                        m->combat.popup_kind = POPUP_STAT;
+                    } else {
+                        m->combat.substate = SUBSTATE_EXPLORE;
+                        run_inplace_post_turn(m, ops);
+                    }
+                }
+                return ev;
+            }
+            if (m->combat.item_menu_action == ITEM_ACTION_USE && ops->use_slot != NULL) {
+                ItemEffectResult res;
+                ops->use_slot(m, m->combat.item_menu_cursor, ops->rom, &res);
+                if (res.code == ITEM_RES_STAT_POPUP || res.code == ITEM_RES_ORB_SCAN) {
+                    apply_item_effect_result(m, &res, ops);
+                    return (WorldEvent)d->last_world_event;
+                }
+                if (res.code == ITEM_RES_DONE || res.code == ITEM_RES_CHANGE_ROOM) {
+                    m->combat.substate = SUBSTATE_EXPLORE;
+                    apply_item_effect_result(m, &res, ops);
+                    return (WorldEvent)d->last_world_event;
+                }
+                /* ITEM_RES_NEED_AIM / ITEM_RES_NEED_ADJ already switched substate;
+                 * ITEM_RES_NONE (no-op or blocked Stairs/Key) stays in SUBSTATE_ITEM_SLOT ($525C)!
+                 */
+                return WORLD_EVENT_NONE;
+            }
+            return WORLD_EVENT_NONE;
+        }
+        if ((pressed_input & INPUT_B) != 0u) {
+            /* Exact Bank 0 $3898: B from slot grid returns to action menu ($C125=2) */
+            m->combat.substate  = SUBSTATE_ITEM_MENU;
+            d->last_world_event = WORLD_EVENT_NONE;
+            return WORLD_EVENT_NONE;
+        }
+        return WORLD_EVENT_NONE;
+    }
+
+    /* 2c. Dismissible Popups ($C125=4 Gold, $C125=5 Item, $C125=$0E Stat, $C125=$18 Orb) */
+    if (sub == SUBSTATE_POPUP) {
+        uint8_t pk = m->combat.popup_kind;
+        m->ui.frame_ticks++;
+
+        if (pk == POPUP_PICKUP_ITEM) {
+            /* Exact Bank 1 $50AF: ONLY A confirms item pickup */
+            if ((pressed_input & INPUT_A) != 0u) {
+                bool need_stat = false;
+                if (ops->confirm_pickup != NULL) {
+                    need_stat = ops->confirm_pickup(m);
+                } else {
+                    m->combat.substate   = SUBSTATE_EXPLORE;
+                    m->combat.popup_kind = POPUP_NONE;
+                }
+                if (!need_stat) {
+                    run_inplace_post_turn(m, ops);
+                }
                 return (WorldEvent)d->last_world_event;
             }
             return WORLD_EVENT_NONE;
+        }
+
+        /* POPUP_PICKUP_GOLD ($502F), POPUP_STAT ($5E12), POPUP_ORB_SCAN ($44EC->$451C):
+         * A or B dismisses and finishes the turn via $348C (post-turn).
+         */
+        if ((pressed_input & (INPUT_A | INPUT_B)) != 0u) {
+            m->combat.substate   = SUBSTATE_EXPLORE;
+            m->combat.popup_kind = POPUP_NONE;
+            run_inplace_post_turn(m, ops);
+            return (WorldEvent)d->last_world_event;
         }
         return WORLD_EVENT_NONE;
     }
@@ -446,7 +662,7 @@ WorldEvent game_turn_step(GameModel *m, uint8_t pressed_input, const GameTurnOps
                     /* Exact Bank 0 $34DD -> $34FF: Cloak bumping monster/chest passes 1 turn */
                     d->turn_count++;
                     d->last_world_event = WORLD_EVENT_BLOCKED;
-                    run_post_turn(m, ops);
+                    run_inplace_post_turn(m, ops);
                     return WORLD_EVENT_BLOCKED;
                 }
                 m->combat.substate            = SUBSTATE_TARGET_ADJ;
@@ -499,11 +715,11 @@ WorldEvent game_turn_step(GameModel *m, uint8_t pressed_input, const GameTurnOps
             }
 
             /* Exact Bank 0 $3644 -> $3505 -> $3E3F ($C126=7): bumping a solid wall
-             * updates facing AND consumes a turn (ticks poison/buffs & runs monsters).
+             * updates facing AND consumes a turn (collapses $0F, ticks poison/buffs & runs monsters).
              */
             if (ev == WORLD_EVENT_BLOCKED && d->run_outcome == RUN_ACTIVE) {
                 d->turn_count++;
-                run_post_turn(m, ops);
+                run_inplace_post_turn(m, ops);
                 return ev;
             }
 
@@ -514,15 +730,21 @@ WorldEvent game_turn_step(GameModel *m, uint8_t pressed_input, const GameTurnOps
         }
 
         /* 5b. A button ($369A-$3719): pickup exposed item/gold, else stairs/warp/exit,
-         * else open Inventory / Item-Use Menu ($C125=2, $36B9).
+         * else open Inventory Action Menu ($C125=2, $36B9).
          */
         if ((pressed_input & INPUT_A) != 0u) {
-            if (ops->pickup_at_player != NULL) {
+            if (ops->begin_pickup != NULL) {
+                WorldEvent p_ev = ops->begin_pickup(m);
+                if (p_ev != WORLD_EVENT_NONE) {
+                    m->ui.frame_ticks++;
+                    return p_ev;
+                }
+            } else if (ops->pickup_at_player != NULL) {
                 WorldEvent p_ev = ops->pickup_at_player(m);
                 if (p_ev != WORLD_EVENT_NONE) {
                     m->ui.frame_ticks++;
                     d->turn_count++;
-                    run_post_turn(m, ops);
+                    run_inplace_post_turn(m, ops);
                     return p_ev;
                 }
             }
@@ -552,31 +774,32 @@ WorldEvent game_turn_step(GameModel *m, uint8_t pressed_input, const GameTurnOps
                 return ev;
             }
 
-            /* Warp ($C10A=6 -> $0C55 -> $30AD): sets room_entry_mercy ($C25F=1) before monster turn */
-            if (ev == WORLD_EVENT_WARPED && d->run_outcome == RUN_ACTIVE) {
+            /* Warp ($C10A=6 -> $0C55 -> $30AD -> $0C6E): BOTH unblocked and destination-blocked
+             * warps set room_entry_mercy ($C25F=1) and run the monster turn ($451F).
+             */
+            if ((ev == WORLD_EVENT_WARPED || ev == WORLD_EVENT_BLOCKED) && d->run_outcome == RUN_ACTIVE) {
                 run_post_turn_ex(m, ops, true);
                 return ev;
             }
 
             /* Plain floor or locked exit door ($36B9 / $36D3): open Item Menu ($C125=2)! */
             if (ev == WORLD_EVENT_NONE && d->run_outcome == RUN_ACTIVE) {
-                m->combat.substate         = SUBSTATE_ITEM_MENU;
-                m->combat.item_menu_cursor = 0u;
+                open_item_menu(m, ops);
                 return WORLD_EVENT_NONE;
             }
 
             if (d->turn_count != prev_turns && d->run_outcome == RUN_ACTIVE) {
-                run_post_turn(m, ops);
+                run_inplace_post_turn(m, ops);
             }
             return ev;
         }
 
-        /* 5c. B button ($372E -> $C126=6 -> $34FF): Wait / Pass 1 turn (advances poison/buffs/monsters). */
+        /* 5c. B button ($372E -> $C126=6 -> $34FF): Wait / Pass 1 turn (collapses $0F, ticks & monsters). */
         if ((pressed_input & INPUT_B) != 0u) {
             m->ui.frame_ticks++;
             d->turn_count++;
             d->last_world_event = WORLD_EVENT_WAITED;
-            run_post_turn(m, ops);
+            run_inplace_post_turn(m, ops);
             return WORLD_EVENT_WAITED;
         }
 

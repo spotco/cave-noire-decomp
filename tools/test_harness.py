@@ -49,7 +49,7 @@ FAILURE_ROOT = REPO_ROOT / "scratch" / "test_failures"
 ASM_WRAM_RNG_ADDR = 0xC011
 
 LAYOUT_MAGIC = b"CNLY"
-LAYOUT_VERSION = 4
+LAYOUT_VERSION = 5
 LAYOUT_TRAILER = 0xA5
 LAYOUT_WRAM_BUDGET_MAX = 4096
 
@@ -139,6 +139,9 @@ LAYOUT_FIELDS = (
     "combat.cursor_row",
     "combat.cursor_col",
     "combat.item_menu_cursor",
+    "combat.item_menu_action",
+    "combat.popup_kind",
+    "combat.pending_pickup_id",
     "combat.pending_item_id",
     "combat.last_damage",
     "combat.last_combat_actor",
@@ -628,18 +631,54 @@ def wait_asm_ready(
     if not allowed:
         raise ValueError("acceptable_states must be non-empty")
 
+    _ASM_STAT_POPUP_ADDR = {
+        0: 0xC120,  # HP (Heal $01)
+        1: 0xC124,  # MaxHP (HP-Up $12)
+        2: 0xC129,  # EffAtk (Attack $08 / Sword)
+        3: 0xC12A,  # EffDef (Defense $09 / Shield)
+        4: 0xC123,  # Lucky (Luck $06)
+        5: 0xC12B,  # Poison icon (Antidote $02)
+        6: 0xC120,  # HP (Heal-B $0B)
+    }
+
     for waited in range(1, max_frames + 1):
         session.tick(1)
         c125 = session.read_u8(0xC125)
         c100 = session.read_u8(0xC100)
         lcdc = session.read_u8(0xFF40)
-        if (
-            c125 in allowed
-            and (require_c100 is None or c100 == require_c100)
-            and (lcdc & 0x80) != 0
-        ):
+        if (lcdc & 0x80) == 0:
+            continue
+        # Game Over terminal screen ($C100==9, HP==0) when 0 is accepted
+        if 0 in allowed and c125 == 0 and c100 == 9 and session.read_u8(0xC120) == 0:
             if settle_frames > 0:
                 session.tick(settle_frames)
+            return c125
+        if c125 in allowed and (require_c100 is None or c100 == require_c100):
+            # Exact Bank 1 $5D9C-$5E12: $C125=$0E stat popup animates 1 pt / 16f and ONLY
+            # accepts A/B dismiss once the displayed stat reaches target $C51A (or $C12B==0).
+            if c125 == 0x0E:
+                c51b = session.read_u8(0xC51B)
+                if c51b == 5:
+                    if session.read_u8(0xC12B) != 0:
+                        continue
+                elif c51b in _ASM_STAT_POPUP_ADDR:
+                    if session.read_u8(_ASM_STAT_POPUP_ADDR[c51b]) != session.read_u8(0xC51A):
+                        continue
+            # Exact Bank 1 $44E4: $C125=$18 Orb scan waits for A/B ONLY while $C540==0;
+            # when $C540==1 it is running its 16-frame fade-out before $348C -> $C125=1.
+            if c125 == 0x18 and session.read_u8(0xC540) != 0:
+                continue
+            if settle_frames > 0:
+                session.tick(settle_frames)
+                # Re-verify stability after settle_frames: e.g. ExitDoorAppears ($C100=7)
+                # can trigger 1 frame after $C125=1 resumes, so wait until it finishes!
+                c125_post = session.read_u8(0xC125)
+                c100_post = session.read_u8(0xC100)
+                if not (c125_post in allowed and (require_c100 is None or c100_post == require_c100)):
+                    continue
+                if c125_post == 0x18 and session.read_u8(0xC540) != 0:
+                    continue
+                c125 = c125_post
             return c125
 
     diag = {
@@ -1167,8 +1206,8 @@ def boot_c_to_guild(session: RomSession, layout: GameModelLayout) -> None:
 # ---------------------------------------------------------------------------
 
 def _sanitize_name(text: str) -> str:
-    clean = re.sub(r"[^A-Za-z0-9._-]+", "_", text).strip("_")
-    return clean[:64] or "failure"
+    clean = re.sub(r"[^A-Za-z0-9._-]+", "_", text)[:64].strip("._ ")
+    return clean or "failure"
 
 
 def capture_failure_bundle(
