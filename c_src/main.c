@@ -1,9 +1,9 @@
 /*
- * Cave Noire — Step 3.3 C Port Entrypoint (GBDK-2020)
+ * Cave Noire — Step 3.4 C Port Entrypoint (GBDK-2020)
  *
- * Thin hardware main loop bridging GBDK joypad/VBlank into the platform-
- * independent GameModel / menu_logic / dungeon_engine / player_world modules
- * and isolated menu_view / dungeon_view renderers.
+ * Thin hardware main loop bridging GBDK joypad/VBlank/SRAM into the platform-
+ * independent GameModel / menu_logic / dungeon_engine / combat_monsters /
+ * items_sram / player_world / game_turn modules and isolated view renderers.
  */
 
 #include <gb/gb.h>
@@ -15,6 +15,7 @@
 #include "dungeon_engine.h"
 #include "player_world.h"
 #include "dungeon_view.h"
+#include "sram_io.h"
 
 /* Global game state (exported symbol `_g_game` for deterministic oracle checks). */
 GameModel g_game;
@@ -35,7 +36,10 @@ static uint8_t map_gbdk_joypad(uint8_t gb_bits) {
 void main(void) {
     uint8_t last_bg_scene;
 
+    SWITCH_ROM(CODE_BANK_FLOW);
     game_model_init(&g_game);
+    SWITCH_ROM(1u);
+    (void)sram_io_load_or_init(&g_game);
     menu_view_enter_scene(&g_game);
     last_bg_scene = g_game.scene;
 
@@ -48,7 +52,11 @@ void main(void) {
         input = map_gbdk_joypad(g_joy_pressed);
 
         if (g_game.scene == SCENE_DUNGEON) {
-            (void)dungeon_view_step_world(&g_game, input);
+            WorldEvent ev = dungeon_view_step_world(&g_game, input);
+            if (ev == WORLD_EVENT_QUEST_CLEARED) {
+                sram_io_save(&g_game);
+                sram_io_record_clear(g_game.quest.quest_type, g_game.quest.quest_level);
+            }
             if (g_game.scene != SCENE_DUNGEON) {
                 menu_view_enter_scene(&g_game);
                 last_bg_scene = g_game.scene;
@@ -58,7 +66,22 @@ void main(void) {
             continue;
         }
 
-        changed = menu_step(&g_game, input);
+        {
+            uint8_t prev_scene = g_game.scene;
+            SWITCH_ROM(CODE_BANK_FLOW);
+            changed = menu_step(&g_game, input);
+            SWITCH_ROM(1u);
+
+            /* Persist profile when exiting Config Name back to Guild ($0F20). */
+            if (prev_scene == SCENE_CONFIG_NAME && g_game.scene == SCENE_GUILD) {
+                sram_io_save(&g_game);
+            }
+            /* Record quest attempt & last selection on Confirm OK ($0FA5/$0FCF). */
+            if (prev_scene == SCENE_QUEST_CONFIRM && g_game.scene == SCENE_CHARACTER_SHEET) {
+                sram_io_save(&g_game);
+                sram_io_record_attempt(g_game.quest.quest_type, g_game.quest.quest_level);
+            }
+        }
 
         if (g_game.scene == SCENE_DUNGEON_READY) {
             if (dungeon_view_try_enter_floor(&g_game)) {

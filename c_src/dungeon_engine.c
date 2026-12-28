@@ -780,10 +780,17 @@ bool dungeon_generate_floor(GameModel *m, const DungeonRomSource *rom) {
     }
 
     /* Port of Call_000_2308_InitMonsterStatSubRecord ($2308-$2327):
-     * floors with >= 5 rooms draw 1 RNG call for a special tier-5 monster room.
+     * every room starts with spawn_tier as its monster encounter bucket, and
+     * floors with >= 5 rooms draw 1 RNG call to assign one room tier 5.
      */
+    for (i = 0; i < DUNGEON_MAX_ROOMS; i++) {
+        m->combat.room_spawn_bucket[i] = d->spawn_tier;
+    }
     if (d->room_count >= 5u) {
-        (void)dungeon_rng_next(&m->rng_state, d->room_count);
+        uint8_t special_idx = dungeon_rng_next(&m->rng_state, d->room_count);
+        if (special_idx < DUNGEON_MAX_ROOMS) {
+            m->combat.room_spawn_bucket[special_idx] = 5u;
+        }
     }
 
     /* 3. Expand 8x8 room-grid bitmask & pick each room's exits, template & flip flags
@@ -934,6 +941,7 @@ bool dungeon_generate_floor(GameModel *m, const DungeonRomSource *rom) {
     }
 
     /* 8b. Fairy Cage ($22) & Fairy Key ($14 exposed overlay) on Fairy Quest when bonus_slots[9] active */
+    m->combat.fairy_cage_under_tile = TILE_FLOOR;
     if (quest_type == QUEST_FAIRY && !d->quest_complete && bonus_slots[9] != 0xFFu) {
         if (d->fairy_room >= 1u && d->fairy_room <= d->room_count) {
             DungeonRoom *rm = &d->rooms[d->fairy_room - 1u];
@@ -941,6 +949,8 @@ bool dungeon_generate_floor(GameModel *m, const DungeonRomSource *rom) {
             uint8_t fr, fc;
             unpack_feature_coord(packed, rm->flip_flags, &fr, &fc);
             if (fr < DUNGEON_ROOM_ROWS && fc < DUNGEON_ROOM_COLS) {
+                /* Save overwritten tile ($10 if fairy_room == stairs_room, else $09; $C266) */
+                m->combat.fairy_cage_under_tile = rm->tiles[fr][fc];
                 rm->tiles[fr][fc] = TILE_FAIRY_CAGE;
             }
         }

@@ -64,7 +64,7 @@ def _check_layout_manifest() -> tuple[bool, str]:
         f"PASS [UNIT     ] _g_model_layout v{layout.version} valid: "
         f"sizeof(GameModel)={layout.struct_size}B (>255B, <=4096B WRAM budget), "
         f"{len(layout.offsets)} fields, room_stride={layout.room_stride}B, "
-        f"_g_game=0x{layout.base_addr:04X}"
+        f"monster_stride={layout.monster_stride}B, _g_game=0x{layout.base_addr:04X}"
     )
 
     field_count = len(th.LAYOUT_FIELDS)
@@ -140,12 +140,14 @@ def main() -> int:
         results.append(SuiteResult("step3_1_oracle_diff", "EQUIV+REPRO+INV", "SKIP", 0.0, "--fast"))
         results.append(SuiteResult("step3_2_dungeon", "EQUIV+REPRO+INV", "SKIP", 0.0, "--fast"))
         results.append(SuiteResult("step3_3_player_world", "EQUIV+REPRO+EXACT", "SKIP", 0.0, "--fast"))
+        results.append(SuiteResult("step3_4_combat_items", "EQUIV+REPRO+EXACT", "SKIP", 0.0, "--fast"))
     elif c_build.status != "PASS":
         results.append(SuiteResult("repro_infra_check", "REPRO+EXACT", "SKIP", 0.0, "gbdk_c_build failed"))
         results.append(SuiteResult("c_screen_smoke", "SMOKE+EXACT", "SKIP", 0.0, "gbdk_c_build failed"))
         results.append(SuiteResult("step3_1_oracle_diff", "EQUIV+REPRO+INV", "SKIP", 0.0, "gbdk_c_build failed"))
         results.append(SuiteResult("step3_2_dungeon", "EQUIV+REPRO+INV", "SKIP", 0.0, "gbdk_c_build failed"))
         results.append(SuiteResult("step3_3_player_world", "EQUIV+REPRO+EXACT", "SKIP", 0.0, "gbdk_c_build failed"))
+        results.append(SuiteResult("step3_4_combat_items", "EQUIV+REPRO+EXACT", "SKIP", 0.0, "gbdk_c_build failed"))
     else:
         results.append(
             run_suite(
@@ -183,6 +185,13 @@ def main() -> int:
                 "step3_3_player_world",
                 "EQUIV+REPRO+EXACT",
                 sub([sys.executable, str(TOOLS_DIR / "verify_c_step3_3.py"), "--seed", str(args.seed)], REPO_ROOT),
+            )
+        )
+        results.append(
+            run_suite(
+                "step3_4_combat_items",
+                "EQUIV+REPRO+EXACT",
+                sub([sys.executable, str(TOOLS_DIR / "verify_c_step3_4.py"), "--seed", str(args.seed)], REPO_ROOT),
             )
         )
 

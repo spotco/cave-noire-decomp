@@ -57,7 +57,9 @@ static void draw_guild_sprites(const GameModel *m) {
 }
 
 static void draw_quest_select_sprites(const GameModel *m) {
-    uint8_t qkind = quest_kind_from_map_pos(m->ui.map_row, m->ui.map_col);
+    uint8_t qkind = (m->ui.map_row == 0u)
+        ? ((m->ui.map_col == 0u) ? QUEST_GOLD : QUEST_ORB)
+        : ((m->ui.map_col == 0u) ? QUEST_MONSTER : QUEST_FAIRY);
     uint8_t qidx = (uint8_t)(qkind - 1u);
     uint8_t lvl = m->quest.selected_level[qidx];
     uint8_t blink_hide = (uint8_t)((m->ui.frame_ticks & 0x10u) != 0u);

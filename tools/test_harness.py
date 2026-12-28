@@ -47,12 +47,12 @@ FAILURE_ROOT = REPO_ROOT / "scratch" / "test_failures"
 ASM_WRAM_RNG_ADDR = 0xC011
 
 LAYOUT_MAGIC = b"CNLY"
-LAYOUT_VERSION = 2
+LAYOUT_VERSION = 3
 LAYOUT_TRAILER = 0xA5
 LAYOUT_WRAM_BUDGET_MAX = 4096
 
 LAYOUT_FIELDS = (
-    # Core & Menu fields (26)
+    # Core & Menu fields (26: 0..25)
     "scene",
     "current_floor",
     "rng_state",
@@ -79,7 +79,7 @@ LAYOUT_FIELDS = (
     "ui.loadout_revealed",
     "ui.loadout_timer",
     "ui.frame_ticks",
-    # Dungeon & Player/World state fields (40)
+    # Dungeon & Player/World state fields (41: 26..66)
     "dungeon.active_room",
     "dungeon.room_count",
     "dungeon.theme_id",
@@ -104,6 +104,7 @@ LAYOUT_FIELDS = (
     "dungeon.turn_count",
     "dungeon.overlay_count",
     "dungeon.quest_complete",
+    "dungeon.quest_progress",
     "dungeon.floor_grid",
     "dungeon.item_pool",
     "dungeon.overlay_item",
@@ -120,6 +121,38 @@ LAYOUT_FIELDS = (
     "dungeon.rooms[0].tiles",
     "dungeon.rooms[0].dark_rows",
     "dungeon.rooms[1].active",
+    # Combat, Monsters, Items & SRAM fields (31: 67..97)
+    "combat.sword_bonus",
+    "combat.shield_bonus",
+    "combat.temp_atk_bonus",
+    "combat.temp_def_bonus",
+    "combat.active_buff",
+    "combat.buff_turns",
+    "combat.poison_turns",
+    "combat.substate",
+    "combat.target_kind",
+    "combat.target_slot",
+    "combat.cursor_row",
+    "combat.cursor_col",
+    "combat.item_menu_cursor",
+    "combat.pending_item_id",
+    "combat.last_damage",
+    "combat.last_combat_actor",
+    "combat.last_orb_scan_result",
+    "combat.monster_spawn_counter",
+    "combat.fairy_cage_under_tile",
+    "combat.replace_class_a",
+    "combat.replace_class_b",
+    "combat.sram_valid",
+    "combat.room_spawn_bucket",
+    "combat.room_monster_budget",
+    "combat.monsters[0].class_id",
+    "combat.monsters[0].room_id",
+    "combat.monsters[0].row",
+    "combat.monsters[0].col",
+    "combat.monsters[0].hp",
+    "combat.monsters[0].ai_state",
+    "combat.monsters[1].class_id",
 )
 
 SCENE_NAMES = {
@@ -218,6 +251,7 @@ class GameModelLayout:
     struct_size: int
     offsets: dict[str, int]
     room_stride: int
+    monster_stride: int
 
     def addr(self, field: str) -> int:
         if field not in self.offsets:
@@ -230,6 +264,13 @@ class GameModelLayout:
             raise IndexError(f"room_idx_0based out of range 0..8: {room_idx_0based}")
         key = f"dungeon.rooms[0].{sub_field}"
         return self.addr(key) + room_idx_0based * self.room_stride
+
+    def monster_field_addr(self, slot_0based: int, sub_field: str) -> int:
+        """Return WRAM address of `combat.monsters[slot_0based].<sub_field>`."""
+        if not (0 <= slot_0based < 36):
+            raise IndexError(f"slot_0based out of range 0..35: {slot_0based}")
+        key = f"combat.monsters[0].{sub_field}"
+        return self.addr(key) + slot_0based * self.monster_stride
 
     @classmethod
     def parse(
@@ -295,12 +336,19 @@ class GameModelLayout:
                 f"Invalid DungeonRoom stride={room_stride} for sizeof(GameModel)={struct_size}"
             )
 
+        monster_stride = offsets["combat.monsters[1].class_id"] - offsets["combat.monsters[0].class_id"]
+        if monster_stride <= 0 or offsets["combat.monsters[0].class_id"] + 36 * monster_stride > struct_size:
+            raise RuntimeError(
+                f"Invalid MonsterSlot stride={monster_stride} for sizeof(GameModel)={struct_size}"
+            )
+
         return cls(
             base_addr=base_addr,
             version=version,
             struct_size=struct_size,
             offsets=offsets,
             room_stride=room_stride,
+            monster_stride=monster_stride,
         )
 
     @classmethod
@@ -565,10 +613,63 @@ class DungeonSnapshot:
     hp: int = 0
     player_facing: int = 3
     quest_complete: int = 0
+    quest_progress: int = 0
     turn_count: int | None = None
     last_world_event: int | None = None
     warning_flags: int | None = None
     run_outcome: int | None = None
+
+
+@dataclass(frozen=True)
+class MonsterSnapshot:
+    slot: int
+    class_id: int
+    room_id: int
+    row: int
+    col: int
+    hp: int
+    ai_state: int
+
+
+def extract_asm_monsters(session: RomSession) -> tuple[MonsterSnapshot, ...]:
+    """Read active monsters from ASM WRAM $C5C0-$C7FF (36 x 16-byte slots)."""
+    out: list[MonsterSnapshot] = []
+    for slot in range(36):
+        base = 0xC5C0 + slot * 16
+        cls_id = session.read_u8(base + 0x00)
+        if cls_id != 0:
+            out.append(
+                MonsterSnapshot(
+                    slot=slot,
+                    class_id=cls_id,
+                    room_id=session.read_u8(base + 0x01),
+                    row=session.read_u8(base + 0x02),
+                    col=session.read_u8(base + 0x03),
+                    hp=bcd_to_int(session.read_u8(base + 0x06)),
+                    ai_state=session.read_u8(base + 0x0F),
+                )
+            )
+    return tuple(out)
+
+
+def extract_c_monsters(session: RomSession, layout: GameModelLayout) -> tuple[MonsterSnapshot, ...]:
+    """Read active monsters from C WRAM via `_g_model_layout` v3."""
+    out: list[MonsterSnapshot] = []
+    for slot in range(36):
+        cls_id = session.read_u8(layout.monster_field_addr(slot, "class_id"))
+        if cls_id != 0:
+            out.append(
+                MonsterSnapshot(
+                    slot=slot,
+                    class_id=cls_id,
+                    room_id=session.read_u8(layout.monster_field_addr(slot, "room_id")),
+                    row=session.read_u8(layout.monster_field_addr(slot, "row")),
+                    col=session.read_u8(layout.monster_field_addr(slot, "col")),
+                    hp=session.read_u8(layout.monster_field_addr(slot, "hp")),
+                    ai_state=session.read_u8(layout.monster_field_addr(slot, "ai_state")),
+                )
+            )
+    return tuple(out)
 
 
 def extract_asm_menu_state(session: RomSession) -> MenuSnapshot:
@@ -679,6 +780,7 @@ def extract_c_dungeon_state(session: RomSession, layout: GameModelLayout) -> Dun
         hp=session.read_u8(layout.addr("stats.hp")),
         player_facing=session.read_u8(layout.addr("dungeon.player_facing")),
         quest_complete=session.read_u8(layout.addr("dungeon.quest_complete")),
+        quest_progress=session.read_u8(layout.addr("dungeon.quest_progress")),
         turn_count=session.read_u16_le(layout.addr("dungeon.turn_count")),
         last_world_event=session.read_u8(layout.addr("dungeon.last_world_event")),
         warning_flags=session.read_u8(layout.addr("dungeon.warning_flags")),

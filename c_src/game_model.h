@@ -64,25 +64,65 @@ typedef enum {
     CONFIRM_OPTION_NO = 1u
 } ConfirmOption;
 
-/* Key item IDs (matching original Bank 6 ItemNames / $C140 inventory / $D500 overlays). */
+/* All 31 real item IDs ($01-$1F, matching original Bank 6 ItemNames / $C140 / $D500). */
 typedef enum {
     ITEM_NONE     = 0x00u,
-    ITEM_HEAL     = 0x01u, /* Guaranteed in slot 0 ($5F2C) */
-    ITEM_ANTIDOTE = 0x02u,
-    ITEM_FIRE     = 0x03u,
-    ITEM_STAIRS   = 0x04u,
-    ITEM_BOULDER  = 0x05u,
-    ITEM_LUCK     = 0x06u,
-    ITEM_ORB      = 0x07u, /* Quest 3 objective item */
-    ITEM_ATTACK   = 0x08u,
-    ITEM_DEFENSE  = 0x09u,
-    ITEM_CLOAK    = 0x0Au,
-    ITEM_FLIGHT   = 0x0Bu,
-    ITEM_LAMPLIT  = 0x0Du,
-    ITEM_GOLD_A   = 0x10u, /* Exposed floor gold pile */
-    ITEM_GOLD_B   = 0x11u,
-    ITEM_KEY      = 0x14u  /* Guaranteed in slot 1 for Fairy Quest Levels 1-2 */
+    ITEM_HEAL     = 0x01u, /* Kaifuku: HP += Lucky, clamped to MaxHP (guaranteed slot 0) */
+    ITEM_ANTIDOTE = 0x02u, /* Dokukeshi: cure poison */
+    ITEM_FIRE     = 0x03u, /* Fire: single-target spell (12..15 dmg by quest level) */
+    ITEM_STAIRS   = 0x04u, /* Oriru: carve stairs down ($10) on adjacent $09 tile */
+    ITEM_BOULDER  = 0x05u, /* Ganseki: fill hole/lava/crack ($09) or place boulder ($1C) */
+    ITEM_LUCK     = 0x06u, /* Luck: permanent +1 Lucky on pickup (no slot kept) */
+    ITEM_ORB      = 0x07u, /* Orb: Quest 3 objective; use scans floor for Orb/equip */
+    ITEM_ATTACK   = 0x08u, /* Kougeki: temp +4..+6 ATK for 5..14 turns */
+    ITEM_DEFENSE  = 0x09u, /* Mamori: temp +4..+6 DEF for 5..14 turns */
+    ITEM_CLOAK    = 0x0Au, /* Toumei: invisibility for 8..16 turns */
+    ITEM_HEAL_B   = 0x0Bu, /* Duplicate Kaifuku ID (identical Lucky-scaled heal) */
+    ITEM_FLIGHT   = 0x0Cu, /* Tobu: free-aim in-room teleport */
+    ITEM_LAMPLIT  = 0x0Du, /* Akari: illuminate dark room */
+    ITEM_FAIGAA   = 0x0Eu, /* Faigaa: 2x2 area spell (14 dmg per occupied cell) */
+    ITEM_UNUSED_F = 0x0Fu, /* Unused no-op in Bank 1 $519D dispatch */
+    ITEM_GOLD_A   = 0x10u, /* Exposed floor gold pile (scales by floor/2 + 1) */
+    ITEM_GOLD_B   = 0x11u, /* Exposed floor gold pile (scales by Lucky/2) */
+    ITEM_HP_UP    = 0x12u, /* HP no Moto: permanent +1 MaxHP & +1 HP on pickup */
+    ITEM_CHANGE   = 0x13u, /* Change: transform all monsters in current room */
+    ITEM_KEY      = 0x14u, /* Kagi: unlock adjacent Fairy Cage ($22); Fairy L1-2 slot 1 */
+    ITEM_UNUSED15 = 0x15u, /* Unused no-op */
+    ITEM_UNUSED16 = 0x16u, /* Unused no-op */
+    ITEM_UNUSED17 = 0x17u, /* Unused no-op */
+    ITEM_SWORD_1  = 0x18u, /* Mahou no Ken (+1 ATK) */
+    ITEM_SWORD_2  = 0x19u, /* Honoo no Ken (+2 ATK) */
+    ITEM_SWORD_3  = 0x1Au, /* Inazuma no Ken (+3 ATK) */
+    ITEM_SWORD_4  = 0x1Bu, /* Densetsu no Ken (+5 ATK) */
+    ITEM_SHIELD_1 = 0x1Cu, /* Ki no Tate (+1 DEF) */
+    ITEM_SHIELD_2 = 0x1Du, /* Tetsu no Tate (+2 DEF) */
+    ITEM_SHIELD_3 = 0x1Eu, /* Hagane no Tate (+3 DEF) */
+    ITEM_SHIELD_4 = 0x1Fu  /* Densetsu no Tate (+5 DEF) */
 } ItemId;
+
+/* Active temporary buff kind (provenance: WRAM $C14B). */
+typedef enum {
+    BUFF_NONE    = 0x00u,
+    BUFF_ATTACK  = 0x08u,
+    BUFF_DEFENSE = 0x09u,
+    BUFF_CLOAK   = 0x0Au
+} BuffKind;
+
+/* In-dungeon interactive substate (provenance: WRAM $C125). */
+typedef enum {
+    SUBSTATE_EXPLORE    = 0u, /* Normal exploration ($C125=1) */
+    SUBSTATE_TARGET_ADJ = 1u, /* Adjacent monster attack / closed chest open ($C125=6) */
+    SUBSTATE_ITEM_MENU  = 2u, /* 8-slot inventory use/drop menu ($C125=2) */
+    SUBSTATE_AIM_CURSOR = 3u, /* Free-moving aim cursor: Fire/Boulder/Flight/Faigaa ($C125=8/11) */
+    SUBSTATE_ADJ_ITEM   = 4u  /* Adjacent tile confirm: Stairs ($04) / Key ($14) ($C125=9/10) */
+} DungeonSubstate;
+
+/* Adjacent target kind for SUBSTATE_TARGET_ADJ. */
+typedef enum {
+    TARGET_NONE    = 0u,
+    TARGET_MONSTER = 1u,
+    TARGET_CHEST   = 2u
+} TargetKind;
 
 /* Cardinal direction bitmasks matching Bank 2 $61D8/$61E8/$61F8 exit tables. */
 typedef enum {
@@ -108,7 +148,7 @@ typedef enum {
     FACING_DOWN  = 3u  /* dr=+1, dc= 0, OAM tiles $0C/$0E */
 } PlayerFacing;
 
-/* Outcome of the most recent world interaction step (Step 3.3). */
+/* Outcome of the most recent world/combat/item interaction step (Steps 3.3-3.4). */
 typedef enum {
     WORLD_EVENT_NONE              = 0u,
     WORLD_EVENT_MOVED             = 1u,
@@ -122,7 +162,21 @@ typedef enum {
     WORLD_EVENT_CRACK_JUMPED      = 9u,
     WORLD_EVENT_QUEST_CLEARED     = 10u,
     WORLD_EVENT_FLOOR_GEN_FAILED  = 11u,
-    WORLD_EVENT_RETURNED_TO_GUILD = 12u
+    WORLD_EVENT_RETURNED_TO_GUILD = 12u,
+    /* Step 3.4 combat, monster & item events */
+    WORLD_EVENT_TARGET_SELECTED   = 13u,
+    WORLD_EVENT_PLAYER_ATTACKED   = 14u,
+    WORLD_EVENT_MONSTER_KILLED    = 15u,
+    WORLD_EVENT_CHEST_OPENED      = 16u,
+    WORLD_EVENT_ITEM_PICKED_UP    = 17u,
+    WORLD_EVENT_GOLD_PICKED_UP    = 18u,
+    WORLD_EVENT_ITEM_USED         = 19u,
+    WORLD_EVENT_ITEM_DROPPED      = 20u,
+    WORLD_EVENT_PLAYER_POISONED   = 21u,
+    WORLD_EVENT_PLAYER_DIED       = 22u,
+    WORLD_EVENT_MONSTER_ATTACKED  = 23u,
+    WORLD_EVENT_FAIRY_RESCUED     = 24u,
+    WORLD_EVENT_EXIT_APPEARED     = 25u
 } WorldEvent;
 
 /* Proximity / terrain warning flags (provenance: Bank 0 $3743/$3772/$3787). */
@@ -164,6 +218,7 @@ typedef enum {
     TILE_LAVA_A      = 0x19u,
     TILE_LAVA_B      = 0x1Au,
     TILE_LAVA_PIER   = 0x1Bu,
+    TILE_BOULDER     = 0x1Cu, /* Placed boulder obstacle (Ganseki $05) */
     TILE_CRACK       = 0x1Du,
     TILE_PILLAR_BODY = 0x1Eu,
     TILE_CRUMBLE     = 0x1Fu, /* Crumbles into $0F when stepped on (Bank 1 $6932) */
@@ -188,6 +243,7 @@ typedef enum {
 #define DUNGEON_ROOM_COLS        10u /* Playable/visible room width */
 #define DUNGEON_MAX_OVERLAYS     64u /* Overlay slots 1..63 (0 = unused) */
 #define DUNGEON_ITEM_POOL_SIZE   32u
+#define DUNGEON_MAX_MONSTERS     36u /* 36 floor-wide monster slots ($C5C0-$C7FF) */
 #define DUNGEON_ROOM_NONE        0xFFu
 #define DUNGEON_CURSOR_NONE      0x80u
 #define DUNGEON_OVERLAY_FLAG     0x80u /* Bit 7 of tile = index into overlay_item[] */
@@ -195,6 +251,9 @@ typedef enum {
 #define WORLD_HOLE_FALL_DAMAGE   4u    /* HP lost when falling into a hole ($3554) */
 #define WORLD_CRACK_JUMP_WINDOW  16u   /* Frame window for double-tap crack jump */
 #define WORLD_FACING_NONE        0xFFu
+#define COMBAT_DAMAGE_POISON     0xFFu /* Special damage code inflicting 5-turn poison */
+#define COMBAT_POISON_DURATION   5u    /* Turns of poison inflicted by venomous hit ($5B98) */
+#define SRAM_SAVE_SIZE           512u  /* Original $A000-$A1FF SRAM block */
 
 typedef struct {
     uint8_t avatar;                           /* AvatarKind (0=Pentaro, 1=Hinako) */
@@ -203,7 +262,7 @@ typedef struct {
 } PlayerProfile;
 
 typedef struct {
-    uint8_t hp;                               /* Binary 10..13 at quest start */
+    uint8_t hp;                               /* Binary 0..99 (10..13 at quest start) */
     uint8_t max_hp;
     uint8_t attack;
     uint8_t defense;
@@ -283,7 +342,54 @@ typedef struct {
     DungeonRoom rooms[DUNGEON_MAX_ROOMS];     /* Indexed [room_id - 1] */
 } DungeonState;
 
-/* Root game state struct (platform-independent, oracle-inspectable via _g_model_layout v2). */
+/* Active floor monster slot (provenance: WRAM $C5C0-$C7FF, 36 slots). */
+typedef struct {
+    uint8_t class_id;                         /* 0=empty; 2..27 Bank 2 $5EA2 index */
+    uint8_t room_id;                          /* 1..9 room-of-origin tag (+$01) */
+    uint8_t row;                              /* 0..7 tile row (+$02) */
+    uint8_t col;                              /* 0..9 tile col (+$03) */
+    uint8_t anim_state;                       /* +$04 blink/animation base */
+    uint8_t anim_mask;                        /* +$05 XOR blink mask */
+    uint8_t hp;                               /* +$06 binary current HP (0..99) */
+    uint8_t attack;                           /* +$07 binary attack */
+    uint8_t combat_table;                     /* +$08 Bank 2 $615A row index (0..6) */
+    uint8_t defense;                          /* +$09 binary defense (0..99, 99=immune) */
+    uint8_t drop_item;                        /* +$0A ItemId dropped on kill (0=none) */
+    uint8_t flags;                            /* +$0D bit0=dir-only, bit5=passive */
+    uint8_t extra_state;                      /* +$0E initial HP for Mimic wake check */
+    uint8_t ai_state;                         /* +$0F direction/AI state counter */
+} MonsterSlot;
+
+/* Combat, equipment, status, item-targeting, monster-array & SRAM state (Step 3.4). */
+typedef struct {
+    uint8_t     sword_bonus;                  /* $C12D: +0/+1/+2/+3/+5 from best sword */
+    uint8_t     shield_bonus;                 /* $C12F: +0/+1/+2/+3/+5 from best shield */
+    uint8_t     temp_atk_bonus;               /* $C12E: Kougeki ($08) temp bonus */
+    uint8_t     temp_def_bonus;               /* $C130: Mamori ($09) temp bonus */
+    uint8_t     active_buff;                  /* $C14B: BuffKind (0/$08/$09/$0A) */
+    uint8_t     buff_turns;                   /* $C14C: turns remaining on active_buff */
+    uint8_t     poison_turns;                 /* $C131: turns remaining on poison (0=OK) */
+    uint8_t     substate;                     /* DungeonSubstate (explore/target/menu/aim) */
+    uint8_t     target_kind;                  /* TargetKind (none/monster/chest) */
+    uint8_t     target_slot;                  /* Monster slot 0..35 or overlay slot 1..63 */
+    uint8_t     cursor_row;                   /* Target / aim cursor row (0..7) */
+    uint8_t     cursor_col;                   /* Target / aim cursor col (0..9) */
+    uint8_t     item_menu_cursor;             /* 0..7 selected slot in inventory menu */
+    uint8_t     pending_item_id;              /* $C514 item ID awaiting cursor confirm */
+    uint8_t     last_damage;                  /* Most recent combat damage (0xFF=poison) */
+    uint8_t     last_combat_actor;            /* 0=none, 1=player, 2=monster */
+    uint8_t     last_orb_scan_result;         /* $C268 Orb ($07) floor-scan hint code */
+    uint8_t     monster_spawn_counter;        /* $C18E spawn counter (drop every 8th) */
+    uint8_t     fairy_cage_under_tile;        /* $C266 tile restored by Kagi ($09/$10) */
+    uint8_t     replace_class_a;              /* $C264 Change ($13) candidate class A */
+    uint8_t     replace_class_b;              /* $C265 Change ($13) candidate class B */
+    uint8_t     sram_valid;                   /* 1 if valid SRAM save loaded/written */
+    uint8_t     room_spawn_bucket[DUNGEON_MAX_ROOMS];  /* $C449-$C451 encounter bucket */
+    uint8_t     room_monster_budget[DUNGEON_MAX_ROOMS]; /* per-room size budget (<=20) */
+    MonsterSlot monsters[DUNGEON_MAX_MONSTERS];         /* 36 floor-wide monster slots */
+} CombatState;
+
+/* Root game state struct (platform-independent, oracle-inspectable via _g_model_layout v3). */
 typedef struct {
     uint8_t        scene;                     /* SceneId */
     uint8_t        current_floor;             /* 1-based dungeon floor */
@@ -294,6 +400,7 @@ typedef struct {
     uint8_t        inventory[MODEL_INVENTORY_SIZE];
     MenuUiState    ui;
     DungeonState   dungeon;
+    CombatState    combat;
 } GameModel;
 
 #endif /* CAVE_NOIRE_GAME_MODEL_H */

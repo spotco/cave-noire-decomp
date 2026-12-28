@@ -2,10 +2,12 @@
  * Cave Noire — GBDK Hardware View Layer for Dungeons (c_src/dungeon_view.c)
  *
  * Renders the active dungeon room (8x10 cells as 2x2 metatiles), darkness /
- * fog-of-war mask, bottom 2-row HUD bar, and player spawn sprite using
- * Konami's original Bank 2/5/6 graphics tables.
+ * fog-of-war mask, bottom 2-row HUD bar, player sprite, monster sprites,
+ * targeting brackets, and aim cursor using Konami's original Bank 2/5/6 tables.
  *
- * Lives in ROM Bank 0 so it can safely SWITCH_ROM() into asset Banks 2-6.
+ * Lives in ROM Bank 0 so it can safely SWITCH_ROM() into Asset Banks 2-6
+ * and Portable Code Banks 8-11 (`dungeon_engine`, `combat_monsters`,
+ * `items_sram`, `player_world`).
  */
 
 #include <gb/gb.h>
@@ -60,23 +62,202 @@ const DungeonRomSource *dungeon_view_gb_rom_source(void) {
     return &GB_ROM_SOURCE;
 }
 
-bool dungeon_view_generate_floor(GameModel *m) {
+/* -------------------------------------------------------------------------
+ * Bank-Switching Trampolines for Portable Code Banks 8, 9, 10, 11
+ * ------------------------------------------------------------------------- */
+
+static bool tramp_gen_floor(GameModel *m, const DungeonRomSource *rom) {
     uint8_t saved = CURRENT_BANK;
     bool ok;
     SWITCH_ROM(CODE_BANK_DUNGEON);
-    ok = dungeon_generate_floor(m, &GB_ROM_SOURCE);
+    ok = dungeon_generate_floor(m, rom);
     SWITCH_ROM(saved);
     return ok;
+}
+
+static void tramp_spawn_monsters(GameModel *m, const DungeonRomSource *rom) {
+    uint8_t saved = CURRENT_BANK;
+    SWITCH_ROM(CODE_BANK_COMBAT);
+    monsters_spawn_floor(m, rom);
+    SWITCH_ROM(saved);
+}
+
+static void tramp_on_floor_entered(GameModel *m) {
+    uint8_t saved = CURRENT_BANK;
+    SWITCH_ROM(CODE_BANK_WORLD);
+    world_on_floor_entered(m);
+    SWITCH_ROM(saved);
+}
+
+static uint8_t tramp_find_monster_at(const GameModel *m, uint8_t rid, uint8_t r, uint8_t c) {
+    uint8_t saved = CURRENT_BANK;
+    uint8_t slot;
+    SWITCH_ROM(CODE_BANK_COMBAT);
+    slot = monsters_find_at(m, rid, r, c);
+    SWITCH_ROM(saved);
+    return slot;
+}
+
+static WorldEvent tramp_player_attack_slot(GameModel *m, uint8_t slot, const DungeonRomSource *rom) {
+    uint8_t saved = CURRENT_BANK;
+    WorldEvent ev;
+    SWITCH_ROM(CODE_BANK_COMBAT);
+    ev = combat_player_attack_slot(m, slot, rom);
+    SWITCH_ROM(saved);
+    return ev;
+}
+
+static bool tramp_damage_monster_slot(
+    GameModel *m, uint8_t slot, uint8_t dmg, bool allow_fx, const DungeonRomSource *rom
+) {
+    uint8_t saved = CURRENT_BANK;
+    bool killed;
+    SWITCH_ROM(CODE_BANK_COMBAT);
+    killed = combat_damage_monster_slot(m, slot, dmg, allow_fx, rom);
+    SWITCH_ROM(saved);
+    return killed;
+}
+
+static bool tramp_check_quest_complete(GameModel *m, const DungeonRomSource *rom) {
+    uint8_t saved = CURRENT_BANK;
+    bool done;
+    SWITCH_ROM(CODE_BANK_COMBAT);
+    done = combat_check_quest_complete(m, rom);
+    SWITCH_ROM(saved);
+    return done;
+}
+
+static bool tramp_run_monster_turn(GameModel *m, const DungeonRomSource *rom) {
+    uint8_t saved = CURRENT_BANK;
+    bool hit;
+    SWITCH_ROM(CODE_BANK_COMBAT);
+    hit = monsters_run_turn(m, rom);
+    SWITCH_ROM(saved);
+    return hit;
+}
+
+static uint8_t tramp_change_monsters_room(GameModel *m, const DungeonRomSource *rom) {
+    uint8_t saved = CURRENT_BANK;
+    uint8_t cnt;
+    SWITCH_ROM(CODE_BANK_COMBAT);
+    cnt = monsters_change_in_active_room(m, rom);
+    SWITCH_ROM(saved);
+    return cnt;
+}
+
+static void tramp_recalc_equipment(GameModel *m) {
+    uint8_t saved = CURRENT_BANK;
+    SWITCH_ROM(CODE_BANK_ITEMS);
+    inv_recalc_equipment(m);
+    SWITCH_ROM(saved);
+}
+
+static WorldEvent tramp_open_chest(GameModel *m, uint8_t ov_slot) {
+    uint8_t saved = CURRENT_BANK;
+    WorldEvent ev;
+    SWITCH_ROM(CODE_BANK_ITEMS);
+    ev = item_open_chest(m, ov_slot);
+    SWITCH_ROM(saved);
+    return ev;
+}
+
+static WorldEvent tramp_pickup_at_player(GameModel *m) {
+    uint8_t saved = CURRENT_BANK;
+    WorldEvent ev;
+    SWITCH_ROM(CODE_BANK_ITEMS);
+    ev = item_pickup_at_player(m);
+    SWITCH_ROM(saved);
+    return ev;
+}
+
+static WorldEvent tramp_drop_slot(GameModel *m, uint8_t slot) {
+    uint8_t saved = CURRENT_BANK;
+    WorldEvent ev;
+    SWITCH_ROM(CODE_BANK_ITEMS);
+    ev = item_drop_slot(m, slot);
+    SWITCH_ROM(saved);
+    return ev;
+}
+
+static void tramp_use_slot(
+    GameModel *m, uint8_t slot, const DungeonRomSource *rom, ItemEffectResult *out
+) {
+    uint8_t saved = CURRENT_BANK;
+    SWITCH_ROM(CODE_BANK_ITEMS);
+    item_use_slot(m, slot, rom, out);
+    SWITCH_ROM(saved);
+}
+
+static void tramp_step_aim(
+    GameModel *m, uint8_t pressed, const DungeonRomSource *rom, ItemEffectResult *out
+) {
+    uint8_t saved = CURRENT_BANK;
+    SWITCH_ROM(CODE_BANK_ITEMS);
+    item_step_aim_cursor(m, pressed, rom, out);
+    SWITCH_ROM(saved);
+}
+
+static void tramp_step_adj(GameModel *m, uint8_t pressed, ItemEffectResult *out) {
+    uint8_t saved = CURRENT_BANK;
+    SWITCH_ROM(CODE_BANK_ITEMS);
+    item_step_adj_item(m, pressed, out);
+    SWITCH_ROM(saved);
+}
+
+static void tramp_tick_status(GameModel *m) {
+    uint8_t saved = CURRENT_BANK;
+    SWITCH_ROM(CODE_BANK_ITEMS);
+    status_tick_turn(m);
+    SWITCH_ROM(saved);
+}
+
+static void tramp_state_clear(DungeonState *d) {
+    uint8_t saved = CURRENT_BANK;
+    SWITCH_ROM(CODE_BANK_DUNGEON);
+    dungeon_state_clear(d);
+    SWITCH_ROM(saved);
+}
+
+static WorldEvent tramp_world_step(GameModel *m, uint8_t pressed, const DungeonRomSource *rom) {
+    uint8_t saved = CURRENT_BANK;
+    WorldEvent ev;
+    SWITCH_ROM(CODE_BANK_WORLD);
+    ev = world_step_ex(m, pressed, rom, tramp_gen_floor, tramp_state_clear);
+    SWITCH_ROM(saved);
+    return ev;
+}
+
+static const GameTurnOps GB_TURN_OPS = {
+    &GB_ROM_SOURCE,
+    tramp_gen_floor,
+    tramp_spawn_monsters,
+    tramp_on_floor_entered,
+    tramp_find_monster_at,
+    tramp_player_attack_slot,
+    tramp_damage_monster_slot,
+    tramp_check_quest_complete,
+    tramp_run_monster_turn,
+    tramp_change_monsters_room,
+    tramp_recalc_equipment,
+    tramp_open_chest,
+    tramp_pickup_at_player,
+    tramp_drop_slot,
+    tramp_use_slot,
+    tramp_step_aim,
+    tramp_step_adj,
+    tramp_tick_status,
+    tramp_world_step
+};
+
+bool dungeon_view_generate_floor(GameModel *m) {
+    return tramp_gen_floor(m, &GB_ROM_SOURCE);
 }
 
 bool dungeon_view_try_enter_floor(GameModel *m) {
     uint8_t saved = CURRENT_BANK;
     bool ok;
-    SWITCH_ROM(CODE_BANK_DUNGEON);
-    ok = dungeon_try_enter_floor(m, &GB_ROM_SOURCE);
-    if (ok) {
-        world_on_floor_entered(m);
-    }
+    SWITCH_ROM(CODE_BANK_FLOW);
+    ok = game_turn_enter_floor(m, &GB_TURN_OPS);
     SWITCH_ROM(saved);
     return ok;
 }
@@ -84,11 +265,15 @@ bool dungeon_view_try_enter_floor(GameModel *m) {
 WorldEvent dungeon_view_step_world(GameModel *m, uint8_t pressed_input) {
     uint8_t saved = CURRENT_BANK;
     WorldEvent ev;
-    SWITCH_ROM(CODE_BANK_DUNGEON);
-    ev = world_step(m, pressed_input, &GB_ROM_SOURCE);
+    SWITCH_ROM(CODE_BANK_FLOW);
+    ev = game_turn_step(m, pressed_input, &GB_TURN_OPS);
     SWITCH_ROM(saved);
     return ev;
 }
+
+/* -------------------------------------------------------------------------
+ * VRAM / BG / HUD / OAM Rendering Helpers
+ * ------------------------------------------------------------------------- */
 
 static void read_bank2_quad(uint16_t gb_addr, uint8_t out[4]) {
     uint8_t saved = CURRENT_BANK;
@@ -244,6 +429,11 @@ static void draw_dungeon_hud(const GameModel *m) {
         *(uint8_t *)0x9A0Bu = (uint8_t)(base + 2u);
         *(uint8_t *)0x9A2Bu = (uint8_t)(base + 3u);
     }
+
+    /* Active buff turns indicator on right of HUD when buffed ($C14C) */
+    if (m->combat.buff_turns > 0u) {
+        draw_hud_two_digits_bg(0x9A0Eu, m->combat.buff_turns);
+    }
 }
 
 static void set_oam(uint8_t idx, uint8_t y, uint8_t x, uint8_t tile, uint8_t attr) {
@@ -259,10 +449,17 @@ void dungeon_view_update_sprites(const GameModel *m) {
     uint8_t p_tile = (uint8_t)((d->player_facing & 3u) << 2);
     uint8_t fl_tens = (uint8_t)(m->current_floor / 10u);
     uint8_t fl_ones = (uint8_t)(m->current_floor % 10u);
+    uint8_t oam_idx = 6u;
+    uint8_t i;
 
-    /* Player 8x16 sprite pair (Provenance: Call_000_32b9: facing * 4, +2). */
-    set_oam(0u, py, px, p_tile, 0x00u);
-    set_oam(1u, py, (uint8_t)(px + 8u), (uint8_t)(p_tile + 2u), 0x00u);
+    /* Player 8x16 sprite pair (Provenance: Call_000_32b9; blinks when cloaked $0A). */
+    if (m->combat.active_buff == BUFF_CLOAK && (m->ui.frame_ticks & 4u) != 0u) {
+        move_sprite(0u, 0u, 0u);
+        move_sprite(1u, 0u, 0u);
+    } else {
+        set_oam(0u, py, px, p_tile, 0x00u);
+        set_oam(1u, py, (uint8_t)(px + 8u), (uint8_t)(p_tile + 2u), 0x00u);
+    }
 
     /* Floor number digits on right side of bottom HUD (Provenance: Call_000_2c52). */
     if (fl_tens > 0u) {
@@ -272,7 +469,7 @@ void dungeon_view_update_sprites(const GameModel *m) {
     }
     set_oam(3u, 0x90u, 0x98u, (uint8_t)(0x10u + (fl_ones << 1)), 0x10u);
 
-    /* Overhead proximity warning icon ('?' = $42, '!!' = $5A, trap = $56). */
+    /* Overhead proximity / poison warning icon ('?'=$42, '!!'=$5A, trap=$56). */
     if ((d->warning_flags != WORLD_WARN_NONE) && py >= 16u) {
         uint8_t wy = (uint8_t)(py - 16u);
         uint8_t wtile = 0x42u;
@@ -288,6 +485,43 @@ void dungeon_view_update_sprites(const GameModel *m) {
     } else {
         move_sprite(4u, 0u, 0u);
         move_sprite(5u, 0u, 0u);
+    }
+
+    /* Targeting / aim cursor blinking corner bracket (tiles $2C/$2E, Bank 0 $3BA0). */
+    if ((m->combat.substate == SUBSTATE_TARGET_ADJ ||
+         m->combat.substate == SUBSTATE_AIM_CURSOR ||
+         m->combat.substate == SUBSTATE_ADJ_ITEM) &&
+        oam_idx + 2u <= 40u) {
+        uint8_t cy = (uint8_t)(m->combat.cursor_row * 16u + 16u);
+        uint8_t cx = (uint8_t)(m->combat.cursor_col * 16u + 8u);
+        uint8_t ctile = ((m->ui.frame_ticks & 8u) != 0u) ? 0x2Eu : 0x2Cu;
+        set_oam(oam_idx++, cy, cx, ctile, 0x00u);
+        set_oam(oam_idx++, cy, (uint8_t)(cx + 8u), ctile, 0x20u);
+    }
+
+    /* Active-room monster sprites (OAM slots up to 40). */
+    if (d->active_room >= 1u && d->active_room <= d->room_count) {
+        const DungeonRoom *rm = &d->rooms[d->active_room - 1u];
+        for (i = 0u; i < DUNGEON_MAX_MONSTERS && oam_idx + 2u <= 40u; i++) {
+            const MonsterSlot *ms = &m->combat.monsters[i];
+            if (ms->class_id == 0u || ms->room_id != d->active_room) {
+                continue;
+            }
+            {
+                uint8_t my = (uint8_t)(ms->row * 16u + 16u);
+                uint8_t mx = (uint8_t)(ms->col * 16u + 8u);
+                bool dark = ((rm->dark_rows[ms->row] & (uint16_t)(1u << ms->col)) != 0u);
+                /* Dark-tile monster shows glowing-eyes tile ($46/$48); lit shows distinct marker */
+                uint8_t mtile = dark ? 0x46u : 0x30u;
+                set_oam(oam_idx++, my, mx, mtile, 0x10u);
+                set_oam(oam_idx++, my, (uint8_t)(mx + 8u), (uint8_t)(mtile + 2u), 0x10u);
+            }
+        }
+    }
+
+    /* Hide any remaining OAM slots cleanly. */
+    while (oam_idx < 40u) {
+        move_sprite(oam_idx++, 0u, 0u);
     }
 }
 

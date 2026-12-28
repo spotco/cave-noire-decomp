@@ -1,14 +1,16 @@
 /*
- * Cave Noire — Compile-Time GameModel Layout Descriptor v2 (c_src/model_layout.c)
+ * Cave Noire — Compile-Time GameModel Layout Descriptor v3 (c_src/model_layout.c)
  *
  * Emits a read-only manifest in ROM Bank 0 computed by SDCC via offsetof()
  * and sizeof(). External emulator test harnesses locate `_g_model_layout` from
  * `cave_noire_c.noi` and decode 16-bit field offsets dynamically, eliminating
  * silent hardcoded struct offsets and catching layout drift immediately.
  *
- * Schema v2 (16-bit capacity — supports GameModel > 255 bytes up to 65535 B):
+ * Schema v3 (16-bit capacity — supports GameModel > 255 bytes up to 65535 B,
+ * extended with Step 3.4 CombatState, equipment/buff/poison, targeting,
+ * MonsterSlot[36] + stride anchor, and SRAM state):
  *   bytes 0..3 : magic "CNLY"
- *   byte  4    : version (2)
+ *   byte  4    : version (3)
  *   bytes 5..6 : uint16_t LE sizeof(GameModel)
  *   byte  7    : field_count (N)
  *   bytes 8..(8 + 2*N - 1) : N x uint16_t LE offsetof(GameModel, <field>)
@@ -21,9 +23,9 @@
 #include <stdint.h>
 #include "game_model.h"
 
-#define MODEL_LAYOUT_VERSION  2u
+#define MODEL_LAYOUT_VERSION  3u
 #define MODEL_LAYOUT_TRAILER  0xA5u
-#define MODEL_LAYOUT_FIELDS   66u
+#define MODEL_LAYOUT_FIELDS   98u
 #define MODEL_WRAM_BUDGET_MAX 4096u /* Conservative SM83 WRAM ceiling (out of 8 KB) */
 
 #define U16_LO(v) ((uint8_t)((uint16_t)(v) & 0xFFu))
@@ -37,11 +39,11 @@ typedef char assert_model_exceeds_u8[(sizeof(GameModel) > 255u) ? 1 : -1];
 
 const uint8_t g_model_layout[] = {
     'C', 'N', 'L', 'Y',                                           /* magic */
-    MODEL_LAYOUT_VERSION,                                         /* version = 2 */
+    MODEL_LAYOUT_VERSION,                                         /* version = 3 */
     U16_LE(sizeof(GameModel)),                                    /* 16-bit struct size */
     MODEL_LAYOUT_FIELDS,                                          /* field count */
 
-    /* Core & Menu fields (26) */
+    /* Core & Menu fields (26: 0..25) */
     U16_LE(offsetof(GameModel, scene)),                           /* 0 */
     U16_LE(offsetof(GameModel, current_floor)),                   /* 1 */
     U16_LE(offsetof(GameModel, rng_state)),                       /* 2 */
@@ -69,7 +71,7 @@ const uint8_t g_model_layout[] = {
     U16_LE(offsetof(GameModel, ui.loadout_timer)),                /* 24 */
     U16_LE(offsetof(GameModel, ui.frame_ticks)),                  /* 25 */
 
-    /* Dungeon & Player/World state fields (40) */
+    /* Dungeon & Player/World state fields (41: 26..66) */
     U16_LE(offsetof(GameModel, dungeon.active_room)),             /* 26 */
     U16_LE(offsetof(GameModel, dungeon.room_count)),              /* 27 */
     U16_LE(offsetof(GameModel, dungeon.theme_id)),                /* 28 */
@@ -94,22 +96,56 @@ const uint8_t g_model_layout[] = {
     U16_LE(offsetof(GameModel, dungeon.turn_count)),              /* 47 */
     U16_LE(offsetof(GameModel, dungeon.overlay_count)),           /* 48 */
     U16_LE(offsetof(GameModel, dungeon.quest_complete)),          /* 49 */
-    U16_LE(offsetof(GameModel, dungeon.floor_grid)),              /* 50 */
-    U16_LE(offsetof(GameModel, dungeon.item_pool)),               /* 51 */
-    U16_LE(offsetof(GameModel, dungeon.overlay_item)),            /* 52 */
-    U16_LE(offsetof(GameModel, dungeon.overlay_under_tile)),      /* 53 */
-    U16_LE(offsetof(GameModel, dungeon.rooms[0].active)),         /* 54 */
-    U16_LE(offsetof(GameModel, dungeon.rooms[0].template_id)),    /* 55 */
-    U16_LE(offsetof(GameModel, dungeon.rooms[0].flip_flags)),     /* 56 */
-    U16_LE(offsetof(GameModel, dungeon.rooms[0].open_exits)),     /* 57 */
-    U16_LE(offsetof(GameModel, dungeon.rooms[0].secret_exits)),   /* 58 */
-    U16_LE(offsetof(GameModel, dungeon.rooms[0].grid_row)),       /* 59 */
-    U16_LE(offsetof(GameModel, dungeon.rooms[0].grid_col)),       /* 60 */
-    U16_LE(offsetof(GameModel, dungeon.rooms[0].secret_cursor_row)), /* 61 */
-    U16_LE(offsetof(GameModel, dungeon.rooms[0].secret_cursor_col)), /* 62 */
-    U16_LE(offsetof(GameModel, dungeon.rooms[0].tiles)),          /* 63 */
-    U16_LE(offsetof(GameModel, dungeon.rooms[0].dark_rows)),      /* 64 */
-    U16_LE(offsetof(GameModel, dungeon.rooms[1].active)),         /* 65: stride anchor */
+    U16_LE(offsetof(GameModel, dungeon.quest_progress)),          /* 50 */
+    U16_LE(offsetof(GameModel, dungeon.floor_grid)),              /* 51 */
+    U16_LE(offsetof(GameModel, dungeon.item_pool)),               /* 52 */
+    U16_LE(offsetof(GameModel, dungeon.overlay_item)),            /* 53 */
+    U16_LE(offsetof(GameModel, dungeon.overlay_under_tile)),      /* 54 */
+    U16_LE(offsetof(GameModel, dungeon.rooms[0].active)),         /* 55 */
+    U16_LE(offsetof(GameModel, dungeon.rooms[0].template_id)),    /* 56 */
+    U16_LE(offsetof(GameModel, dungeon.rooms[0].flip_flags)),     /* 57 */
+    U16_LE(offsetof(GameModel, dungeon.rooms[0].open_exits)),     /* 58 */
+    U16_LE(offsetof(GameModel, dungeon.rooms[0].secret_exits)),   /* 59 */
+    U16_LE(offsetof(GameModel, dungeon.rooms[0].grid_row)),       /* 60 */
+    U16_LE(offsetof(GameModel, dungeon.rooms[0].grid_col)),       /* 61 */
+    U16_LE(offsetof(GameModel, dungeon.rooms[0].secret_cursor_row)), /* 62 */
+    U16_LE(offsetof(GameModel, dungeon.rooms[0].secret_cursor_col)), /* 63 */
+    U16_LE(offsetof(GameModel, dungeon.rooms[0].tiles)),          /* 64 */
+    U16_LE(offsetof(GameModel, dungeon.rooms[0].dark_rows)),      /* 65 */
+    U16_LE(offsetof(GameModel, dungeon.rooms[1].active)),         /* 66: room stride anchor */
+
+    /* Combat, Monsters, Items & SRAM fields (31: 67..97) */
+    U16_LE(offsetof(GameModel, combat.sword_bonus)),              /* 67 */
+    U16_LE(offsetof(GameModel, combat.shield_bonus)),             /* 68 */
+    U16_LE(offsetof(GameModel, combat.temp_atk_bonus)),           /* 69 */
+    U16_LE(offsetof(GameModel, combat.temp_def_bonus)),           /* 70 */
+    U16_LE(offsetof(GameModel, combat.active_buff)),              /* 71 */
+    U16_LE(offsetof(GameModel, combat.buff_turns)),               /* 72 */
+    U16_LE(offsetof(GameModel, combat.poison_turns)),             /* 73 */
+    U16_LE(offsetof(GameModel, combat.substate)),                 /* 74 */
+    U16_LE(offsetof(GameModel, combat.target_kind)),              /* 75 */
+    U16_LE(offsetof(GameModel, combat.target_slot)),              /* 76 */
+    U16_LE(offsetof(GameModel, combat.cursor_row)),               /* 77 */
+    U16_LE(offsetof(GameModel, combat.cursor_col)),               /* 78 */
+    U16_LE(offsetof(GameModel, combat.item_menu_cursor)),         /* 79 */
+    U16_LE(offsetof(GameModel, combat.pending_item_id)),          /* 80 */
+    U16_LE(offsetof(GameModel, combat.last_damage)),              /* 81 */
+    U16_LE(offsetof(GameModel, combat.last_combat_actor)),        /* 82 */
+    U16_LE(offsetof(GameModel, combat.last_orb_scan_result)),     /* 83 */
+    U16_LE(offsetof(GameModel, combat.monster_spawn_counter)),    /* 84 */
+    U16_LE(offsetof(GameModel, combat.fairy_cage_under_tile)),    /* 85 */
+    U16_LE(offsetof(GameModel, combat.replace_class_a)),          /* 86 */
+    U16_LE(offsetof(GameModel, combat.replace_class_b)),          /* 87 */
+    U16_LE(offsetof(GameModel, combat.sram_valid)),               /* 88 */
+    U16_LE(offsetof(GameModel, combat.room_spawn_bucket)),        /* 89 */
+    U16_LE(offsetof(GameModel, combat.room_monster_budget)),      /* 90 */
+    U16_LE(offsetof(GameModel, combat.monsters[0].class_id)),     /* 91 */
+    U16_LE(offsetof(GameModel, combat.monsters[0].room_id)),      /* 92 */
+    U16_LE(offsetof(GameModel, combat.monsters[0].row)),          /* 93 */
+    U16_LE(offsetof(GameModel, combat.monsters[0].col)),          /* 94 */
+    U16_LE(offsetof(GameModel, combat.monsters[0].hp)),           /* 95 */
+    U16_LE(offsetof(GameModel, combat.monsters[0].ai_state)),     /* 96 */
+    U16_LE(offsetof(GameModel, combat.monsters[1].class_id)),     /* 97: monster stride anchor */
 
     MODEL_LAYOUT_TRAILER                                          /* sentinel */
 };

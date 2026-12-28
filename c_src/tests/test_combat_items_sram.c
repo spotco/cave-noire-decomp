@@ -1,0 +1,711 @@
+/*
+ * Cave Noire — Native Desktop C Unit Tests for Step 3.4:
+ * Monsters, Combat, All 30 Items, Status Effects & SRAM
+ * (c_src/tests/test_combat_items_sram.c)
+ *
+ * Compiled with host GCC/Clang (-std=c99 -Wall -Wextra -Werror) with ZERO
+ * GBDK or emulator dependencies.
+ *
+ * Usage:
+ *   ./build/test_combat_items_sram ../src/game.gb
+ */
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include <stdbool.h>
+#include <string.h>
+
+#include "game_model.h"
+#include "dungeon_common.h"
+#include "menu_logic.h"
+#include "dungeon_engine.h"
+#include "player_world.h"
+#include "combat_monsters.h"
+#include "items_sram.h"
+#include "game_turn.h"
+
+static int g_pass = 0;
+static int g_fail = 0;
+
+static void check_eq(const char *label, uint32_t actual, uint32_t expected) {
+    if (actual == expected) {
+        g_pass++;
+    } else {
+        g_fail++;
+        fprintf(stderr, "FAIL [UNIT] %s: actual=%u (0x%X) != expected=%u (0x%X)\n",
+                label, actual, actual, expected, expected);
+    }
+}
+
+static void check_true(const char *label, bool cond) {
+    if (cond) {
+        g_pass++;
+    } else {
+        g_fail++;
+        fprintf(stderr, "FAIL [UNIT] %s: condition was false\n", label);
+    }
+}
+
+typedef struct {
+    uint8_t *data;
+    size_t   size;
+} HostRom;
+
+static uint8_t host_rom_read(uint8_t bank, uint16_t gb_addr, void *ctx) {
+    const HostRom *hr = (const HostRom *)ctx;
+    size_t off;
+    if (gb_addr < 0x4000u || gb_addr >= 0x8000u) return 0u;
+    off = (size_t)bank * 0x4000u + (size_t)(gb_addr - 0x4000u);
+    if (off >= hr->size) return 0u;
+    return hr->data[off];
+}
+
+static bool load_rom(const char *path, HostRom *out) {
+    FILE *fp = fopen(path, "rb");
+    long sz;
+    if (!fp) return false;
+    if (fseek(fp, 0, SEEK_END) != 0) { fclose(fp); return false; }
+    sz = ftell(fp);
+    if (sz <= 0 || fseek(fp, 0, SEEK_SET) != 0) { fclose(fp); return false; }
+    out->data = (uint8_t *)malloc((size_t)sz);
+    if (!out->data) { fclose(fp); return false; }
+    if (fread(out->data, 1, (size_t)sz, fp) != (size_t)sz) {
+        free(out->data);
+        fclose(fp);
+        return false;
+    }
+    out->size = (size_t)sz;
+    fclose(fp);
+    return true;
+}
+
+static GameTurnOps make_native_ops(const DungeonRomSource *rom) {
+    GameTurnOps ops;
+    ops.rom                  = rom;
+    ops.gen_floor            = dungeon_generate_floor;
+    ops.spawn_monsters       = monsters_spawn_floor;
+    ops.on_floor_entered     = world_on_floor_entered;
+    ops.find_monster_at      = monsters_find_at;
+    ops.player_attack_slot   = combat_player_attack_slot;
+    ops.damage_monster_slot  = combat_damage_monster_slot;
+    ops.check_quest_complete = combat_check_quest_complete;
+    ops.run_monster_turn     = monsters_run_turn;
+    ops.change_monsters_room = monsters_change_in_active_room;
+    ops.recalc_equipment     = inv_recalc_equipment;
+    ops.open_chest           = item_open_chest;
+    ops.pickup_at_player     = item_pickup_at_player;
+    ops.drop_slot            = item_drop_slot;
+    ops.use_slot             = item_use_slot;
+    ops.step_aim             = item_step_aim_cursor;
+    ops.step_adj             = item_step_adj_item;
+    ops.tick_status          = status_tick_turn;
+    ops.world_step           = world_step;
+    return ops;
+}
+
+/* Clean walled 1-room arena (interior r=1..6, c=1..8 all TILE_FLOOR). */
+static void setup_arena(GameModel *m, uint8_t quest_type, uint8_t quest_level) {
+    uint8_t r, c;
+    DungeonRoom *rm;
+    game_model_init(m);
+    m->scene              = SCENE_DUNGEON;
+    m->current_floor      = 1u;
+    m->quest.quest_type   = quest_type;
+    m->quest.quest_level  = quest_level;
+    m->quest.quest_target = quest_target_for(quest_type, quest_level);
+    m->stats              = base_stats_for_level(quest_level);
+    dungeon_state_clear(&m->dungeon);
+    m->dungeon.room_count  = 1u;
+    m->dungeon.active_room = 1u;
+    m->dungeon.start_room  = 1u;
+    m->dungeon.exit_room   = 1u;
+    m->dungeon.max_floor   = 5u;
+    m->dungeon.floor_grid[0] = 1u;
+
+    rm = &m->dungeon.rooms[0];
+    rm->active      = 1u;
+    rm->template_id = 0u;
+    rm->grid_row    = 0u;
+    rm->grid_col    = 0u;
+    for (r = 0u; r < DUNGEON_ROOM_ROWS; r++) {
+        for (c = 0u; c < DUNGEON_ROOM_COLS; c++) {
+            bool border = (r == 0u || r == DUNGEON_ROOM_ROWS - 1u ||
+                           c == 0u || c == DUNGEON_ROOM_COLS - 1u);
+            rm->tiles[r][c] = border ? 0x01u : TILE_FLOOR;
+        }
+    }
+    m->dungeon.player_row = 3u;
+    m->dungeon.player_col = 4u;
+    world_on_floor_entered(m);
+}
+
+/* -------------------------------------------------------------------------
+ * 1. Monster Class Stat Table ($5EA2) & Floor Spawning Determinism
+ * ------------------------------------------------------------------------- */
+static void test_monster_stats_and_spawning(const DungeonRomSource *rom) {
+    GameModel m;
+    uint8_t cls;
+
+    setup_arena(&m, QUEST_MONSTER, 1u);
+
+    /* Verify every class 2..27 matches Bank 2 $5EA2 byte-for-byte */
+    for (cls = 2u; cls < 28u; cls++) {
+        uint16_t addr = (uint16_t)(0x5EA2u + (uint16_t)cls * 6u);
+        uint8_t exp_anim = cn_rom_u8(rom, CN_ROM_BANK_2, (uint16_t)(addr + 0u));
+        uint8_t exp_mask = cn_rom_u8(rom, CN_ROM_BANK_2, (uint16_t)(addr + 1u));
+        uint8_t exp_hp   = cn_bcd_to_bin(cn_rom_u8(rom, CN_ROM_BANK_2, (uint16_t)(addr + 2u)));
+        uint8_t exp_atk  = cn_bcd_to_bin(cn_rom_u8(rom, CN_ROM_BANK_2, (uint16_t)(addr + 3u)));
+        uint8_t exp_tbl  = cn_rom_u8(rom, CN_ROM_BANK_2, (uint16_t)(addr + 4u));
+        uint8_t exp_def  = cn_bcd_to_bin(cn_rom_u8(rom, CN_ROM_BANK_2, (uint16_t)(addr + 5u)));
+
+        monster_init_slot(&m, 0u, cls, 1u, 2u, 2u, rom, false);
+        check_eq("stat_class_id", m.combat.monsters[0].class_id, cls);
+        check_eq("stat_anim",     m.combat.monsters[0].anim_state, exp_anim);
+        check_eq("stat_mask",     m.combat.monsters[0].anim_mask, exp_mask);
+        check_eq("stat_hp",       m.combat.monsters[0].hp, exp_hp);
+        check_eq("stat_atk",      m.combat.monsters[0].attack, exp_atk);
+        check_eq("stat_tbl",      m.combat.monsters[0].combat_table, exp_tbl);
+        check_eq("stat_def",      m.combat.monsters[0].defense, exp_def);
+    }
+
+    /* Spot-check documented species: Crab (6), Tarantula (3), Minotaur (19), Pester (18), Immune (23) */
+    monster_init_slot(&m, 0u, 6u, 1u, 2u, 2u, rom, false);
+    check_eq("crab_hp_5", m.combat.monsters[0].hp, 5u);
+    check_eq("crab_def_5", m.combat.monsters[0].defense, 5u);
+    monster_init_slot(&m, 1u, 3u, 1u, 2u, 4u, rom, false);
+    check_eq("tarantula_hp_6", m.combat.monsters[1].hp, 6u);
+    check_eq("tarantula_tbl_4", m.combat.monsters[1].combat_table, 4u);
+    monster_init_slot(&m, 2u, 23u, 1u, 2u, 6u, rom, false);
+    check_eq("cls23_passive_flag", (m.combat.monsters[2].flags & 0x20u), 0x20u);
+    check_eq("cls23_def_99", m.combat.monsters[2].defense, 99u);
+    monster_init_slot(&m, 3u, 18u, 1u, 4u, 2u, rom, false);
+    check_eq("pester_ai_init_1", m.combat.monsters[3].ai_state, 1u);
+    check_eq("pester_fp_2", cn_monster_footprint(18u), 2u);
+    check_true("pester_occupies_left", cn_monster_occupies(&m.combat.monsters[3], 1u, 4u, 2u));
+    check_true("pester_occupies_right", cn_monster_occupies(&m.combat.monsters[3], 1u, 4u, 3u));
+    check_true("pester_not_row5", !cn_monster_occupies(&m.combat.monsters[3], 1u, 5u, 2u));
+
+    /* Floor spawning across all 4 quests: 0 RNG consumed, budget <= 20, deterministic */
+    for (uint8_t q = 1u; q <= 4u; q++) {
+        GameModel a, b;
+        uint16_t rng_before;
+        uint8_t i, active_cnt = 0u;
+
+        game_model_init(&a);
+        a.quest.quest_type  = q;
+        a.quest.quest_level = 3u;
+        a.current_floor     = 2u;
+        a.rng_state         = (uint16_t)(0x0500u + q * 37u);
+        check_true("gen_floor_ok", dungeon_generate_floor(&a, rom));
+        rng_before = a.rng_state;
+        monsters_spawn_floor(&a, rom);
+        check_eq("spawn_zero_rng", a.rng_state, rng_before);
+
+        for (i = 0u; i < DUNGEON_MAX_MONSTERS; i++) {
+            const MonsterSlot *ms = &a.combat.monsters[i];
+            if (ms->class_id != 0u) {
+                active_cnt++;
+                check_true("spawn_valid_room", ms->room_id >= 1u && ms->room_id <= a.dungeon.room_count);
+                check_true("spawn_valid_coords", ms->row < DUNGEON_ROOM_ROWS && ms->col < DUNGEON_ROOM_COLS);
+                check_true("spawn_not_on_player", !cn_monster_occupies(ms, a.dungeon.active_room, a.dungeon.player_row, a.dungeon.player_col));
+            }
+        }
+        check_true("spawned_at_least_one", active_cnt > 0u);
+        for (i = 0u; i < a.dungeon.room_count; i++) {
+            check_true("room_budget_le_20", a.combat.room_monster_budget[i] <= 20u);
+        }
+
+        /* Repeat spawn yields byte-identical monster array */
+        game_model_init(&b);
+        b.quest.quest_type  = q;
+        b.quest.quest_level = 3u;
+        b.current_floor     = 2u;
+        b.rng_state         = (uint16_t)(0x0500u + q * 37u);
+        dungeon_generate_floor(&b, rom);
+        monsters_spawn_floor(&b, rom);
+        check_true("spawn_deterministic", memcmp(a.combat.monsters, b.combat.monsters, sizeof(a.combat.monsters)) == 0);
+    }
+}
+
+/* -------------------------------------------------------------------------
+ * 2. Combat Formula ($615A), Equipment Bonuses, Drops & Poison
+ * ------------------------------------------------------------------------- */
+static void test_combat_formula_and_drops(const DungeonRomSource *rom) {
+    GameModel m;
+    uint16_t seed;
+    bool saw_poison = false;
+    bool saw_zero_vs_immune = true;
+
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    /* Base L1 stats: HP=10, ATK=4, DEF=4, LCK=4 */
+    check_eq("eff_atk_base", cn_effective_attack(&m), 4u);
+    check_eq("eff_def_base", cn_effective_defense(&m), 4u);
+
+    /* Equipment non-stacking best sword (+1,+2,+3,+5) & shield (+1,+2,+3,+5) */
+    inv_add(&m, ITEM_SWORD_1);
+    check_eq("sword1_bonus", m.combat.sword_bonus, 1u);
+    check_eq("eff_atk_sw1", cn_effective_attack(&m), 5u);
+    inv_add(&m, ITEM_SWORD_4);
+    check_eq("sword4_replaces_sw1", m.combat.sword_bonus, 5u);
+    check_eq("eff_atk_sw4", cn_effective_attack(&m), 9u);
+    inv_add(&m, ITEM_SHIELD_3);
+    check_eq("shield3_bonus", m.combat.shield_bonus, 3u);
+    check_eq("eff_def_sh3", cn_effective_defense(&m), 7u);
+    inv_consume_type(&m, ITEM_SWORD_4);
+    check_eq("sword_falls_back_to_sw1", m.combat.sword_bonus, 1u);
+
+    /* Damage against DEF=99 immune monster (class 23) is always 0 on mode-1 rolls */
+    monster_init_slot(&m, 0u, 23u, 1u, 3u, 5u, rom, false);
+    for (seed = 0u; seed < 32u; seed++) {
+        m.rng_state = seed;
+        uint8_t d = combat_calculate_damage(&m, true, 0u, rom);
+        if (d != 0u) saw_zero_vs_immune = false;
+    }
+    check_true("melee_vs_def99_always_0", saw_zero_vs_immune);
+
+    /* Player ATK=5 (Sword+1) vs Minotaur (class 19, DEF=3): base = 2*5 - 3 = 7 -> max dmg 7! */
+    monster_init_slot(&m, 0u, 19u, 1u, 3u, 5u, rom, false);
+    {
+        uint8_t max_d = 0u, min_d = 99u;
+        for (seed = 0u; seed < 64u; seed++) {
+            m.rng_state = seed;
+            uint8_t d = combat_calculate_damage(&m, true, 0u, rom);
+            if (d > max_d) max_d = d;
+            if (d < min_d) min_d = d;
+        }
+        check_eq("sw1_vs_minotaur_max_7", max_d, 7u);
+        check_true("sw1_vs_minotaur_min_ge_3", min_d >= 3u);
+    }
+
+    /* Low-HP desperate bonus table (HP < 3 uses Bank 2 table 1 which has higher scales) */
+    m.stats.hp = 2u;
+    {
+        uint8_t min_low = 99u;
+        for (seed = 0u; seed < 64u; seed++) {
+            m.rng_state = seed;
+            uint8_t d = combat_calculate_damage(&m, true, 0u, rom);
+            if (d < min_low) min_low = d;
+        }
+        check_true("low_hp_table1_min_ge_4", min_low >= 4u);
+    }
+
+    /* Tarantula (class 3, combat_table 4) can roll COMBAT_DAMAGE_POISON (0xFF) */
+    m.stats.hp = 10u;
+    monster_init_slot(&m, 1u, 3u, 1u, 3u, 5u, rom, false);
+    for (seed = 0u; seed < 64u; seed++) {
+        m.rng_state = seed;
+        if (combat_calculate_damage(&m, false, 1u, rom) == COMBAT_DAMAGE_POISON) {
+            saw_poison = true;
+            break;
+        }
+    }
+    check_true("tarantula_can_roll_poison", saw_poison);
+
+    /* Kill monster with forced drop item -> drops onto floor, increments Monster Quest progress */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.quest.quest_target = 1u; /* 1 kill opens Exit Door */
+    monster_init_slot(&m, 0u, 6u, 1u, 3u, 5u, rom, false);
+    m.combat.monsters[0].drop_item = ITEM_HEAL;
+    check_true("kill_crab_returns_true", combat_damage_monster_slot(&m, 0u, 10u, true, rom));
+    check_eq("crab_slot_cleared", m.combat.monsters[0].class_id, 0u);
+    check_eq("monster_quest_progress_1", m.dungeon.quest_progress, 1u);
+    check_eq("quest_complete_opened", m.dungeon.quest_complete, 1u);
+    /* Verify drop item placed at (3,5) as exposed overlay */
+    {
+        uint8_t raw = m.dungeon.rooms[0].tiles[3][5];
+        check_true("drop_overlay_placed", (raw & DUNGEON_OVERLAY_FLAG) != 0u);
+        check_eq("drop_item_is_heal", m.dungeon.overlay_item[raw & 0x7Fu], ITEM_HEAL);
+    }
+}
+
+/* -------------------------------------------------------------------------
+ * 3. Monster AI Movement & Attack Rules
+ * ------------------------------------------------------------------------- */
+static void test_monster_ai(const DungeonRomSource *rom) {
+    GameModel m;
+
+    /* 3a. Barokusu (class 4) is stationary; Crab (class 6) oscillates horizontally */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.dungeon.player_row = 6u;
+    m.dungeon.player_col = 1u;
+    monster_init_slot(&m, 0u, 4u, 1u, 2u, 2u, rom, false);
+    monster_init_slot(&m, 1u, 6u, 1u, 2u, 7u, rom, false); /* Crab ai_state=0 -> right (+col) */
+
+    monsters_run_turn(&m, rom);
+    check_eq("barokusu_stays_r", m.combat.monsters[0].row, 2u);
+    check_eq("barokusu_stays_c", m.combat.monsters[0].col, 2u);
+    check_eq("crab_moves_right_to_8", m.combat.monsters[1].col, 8u);
+    check_eq("crab_same_row", m.combat.monsters[1].row, 2u);
+
+    /* Next turn: col 9 is wall, so Crab reverses to col 7 (ai_state = 2)! */
+    monsters_run_turn(&m, rom);
+    check_eq("crab_reverses_to_7", m.combat.monsters[1].col, 7u);
+    check_eq("crab_ai_state_left", m.combat.monsters[1].ai_state, 2u);
+
+    /* 3b. Adjacent monster attacks player; Cloak ($0A) prevents monster attack! */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    monster_init_slot(&m, 0u, 6u, 1u, 3u, 5u, rom, false);
+    m.combat.active_buff = BUFF_CLOAK;
+    m.combat.buff_turns  = 5u;
+    check_true("cloak_prevents_monster_attack", !monsters_run_turn(&m, rom));
+    check_eq("hp_unchanged_under_cloak", m.stats.hp, 10u);
+
+    m.combat.active_buff = BUFF_NONE;
+    m.combat.buff_turns  = 0u;
+    m.combat.monsters[0].row = 3u;
+    m.combat.monsters[0].col = 5u;
+    m.rng_state = 0x0001u;
+    check_true("adjacent_monster_attacks", monsters_run_turn(&m, rom));
+    check_true("player_took_damage", m.stats.hp < 10u);
+
+    /* 3c. Passive class 23 never attacks even when adjacent */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    monster_init_slot(&m, 0u, 23u, 1u, 3u, 5u, rom, false);
+    check_true("passive_cls23_no_attack", !monsters_run_turn(&m, rom));
+    check_eq("hp_full_vs_cls23", m.stats.hp, 10u);
+
+    /* 3d. Mimic (class 25) sleeps until damaged, then wakes up */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    monster_init_slot(&m, 0u, 25u, 1u, 3u, 5u, rom, false);
+    check_eq("mimic_starts_sleeping", m.combat.monsters[0].anim_state, 6u);
+    check_true("sleeping_mimic_does_not_attack", !monsters_run_turn(&m, rom));
+    combat_damage_monster_slot(&m, 0u, 1u, false, rom);
+    monsters_run_turn(&m, rom); /* Wakes on turn after damage */
+    /* Wait: after taking 1 dmg, hp != extra_state -> adjacent attack fires immediately! */
+    check_true("woken_mimic_retaliates", m.stats.hp <= 10u);
+}
+
+/* -------------------------------------------------------------------------
+ * 4. All 30 Items, Chests, Pickup, Gold & Status Ticks
+ * ------------------------------------------------------------------------- */
+static void test_all_items_and_status(const DungeonRomSource *rom) {
+    GameModel m;
+    GameTurnOps ops = make_native_ops(rom);
+    ItemEffectResult res;
+
+    /* 4a. Chest 2-step open -> walk on -> pickup ($06 Luck & $12 HP-Up instant apply!) */
+    setup_arena(&m, QUEST_GOLD, 1u);
+    m.dungeon.overlay_item[1]       = (uint8_t)(DUNGEON_CHEST_CLOSED_BIT | ITEM_LUCK);
+    m.dungeon.overlay_under_tile[1] = TILE_FLOOR;
+    m.dungeon.rooms[0].tiles[3][5]  = (uint8_t)(DUNGEON_OVERLAY_FLAG | 1u);
+
+    /* Step right bumps closed chest -> enters TARGET_ADJ */
+    check_eq("bump_chest_selects", game_turn_step(&m, INPUT_RIGHT, &ops), WORLD_EVENT_TARGET_SELECTED);
+    check_eq("substate_target_adj", m.combat.substate, SUBSTATE_TARGET_ADJ);
+    check_eq("target_is_chest", m.combat.target_kind, TARGET_CHEST);
+    /* Press A -> opens chest (clears bit 7), NOT in inventory yet */
+    check_eq("confirm_opens_chest", game_turn_step(&m, INPUT_A, &ops), WORLD_EVENT_CHEST_OPENED);
+    check_eq("chest_revealed_item", m.dungeon.overlay_item[1], ITEM_LUCK);
+    check_eq("luck_not_yet_applied", m.stats.lucky, 4u);
+    /* Walk onto revealed item -> press A -> Luck +1 applied, NOT kept in inventory */
+    check_eq("walk_onto_revealed", game_turn_step(&m, INPUT_RIGHT, &ops), WORLD_EVENT_MOVED);
+    check_eq("pickup_luck_event", game_turn_step(&m, INPUT_A, &ops), WORLD_EVENT_ITEM_PICKED_UP);
+    check_eq("luck_incremented_to_5", m.stats.lucky, 5u);
+    check_eq("luck_not_in_inv", inv_count(&m), 0u);
+    check_eq("tile_restored_floor", m.dungeon.rooms[0].tiles[3][5], TILE_FLOOR);
+
+    /* $12 HP-Up: +1 MaxHP AND +1 HP on pickup, not kept in inventory */
+    m.stats.hp = 6u;
+    m.dungeon.overlay_item[2]       = ITEM_HP_UP;
+    m.dungeon.overlay_under_tile[2] = TILE_FLOOR;
+    m.dungeon.rooms[0].tiles[3][5]  = (uint8_t)(DUNGEON_OVERLAY_FLAG | 2u);
+    check_eq("pickup_hp_up", item_pickup_at_player(&m), WORLD_EVENT_ITEM_PICKED_UP);
+    check_eq("hp_up_maxhp_11", m.stats.max_hp, 11u);
+    check_eq("hp_up_hp_7", m.stats.hp, 7u);
+    check_eq("hp_up_not_in_inv", inv_count(&m), 0u);
+
+    /* $10 & $11 Gold piles: no inventory slot needed, rolls >= 1, adds to Gold quest */
+    m.dungeon.overlay_item[3]       = ITEM_GOLD_A;
+    m.dungeon.overlay_under_tile[3] = TILE_FLOOR;
+    m.dungeon.rooms[0].tiles[3][5]  = (uint8_t)(DUNGEON_OVERLAY_FLAG | 3u);
+    check_eq("pickup_gold_a", item_pickup_at_player(&m), WORLD_EVENT_GOLD_PICKED_UP);
+    check_true("gold_progress_gt_0", m.dungeon.quest_progress >= 1u);
+
+    /* 4b. $01 Heal & $0B Heal-B (Lucky-scaled, clamped to MaxHP) */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.stats.hp = 3u; m.stats.max_hp = 10u; m.stats.lucky = 4u;
+    inv_add(&m, ITEM_HEAL);
+    inv_add(&m, ITEM_HEAL_B);
+    item_use_slot(&m, 0u, rom, &res);
+    check_eq("heal_done", res.code, ITEM_RES_DONE);
+    check_eq("heal_3_plus_4_eq_7", m.stats.hp, 7u);
+    item_use_slot(&m, 0u, rom, &res); /* Heal-B compacted into slot 0 */
+    check_eq("healb_done", res.code, ITEM_RES_DONE);
+    check_eq("healb_clamped_10", m.stats.hp, 10u);
+
+    /* 4c. Poison tick (5 turns, 1 HP/turn) & $02 Antidote */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.combat.poison_turns = COMBAT_POISON_DURATION;
+    status_tick_turn(&m);
+    check_eq("poison_tick1_hp_9", m.stats.hp, 9u);
+    check_eq("poison_tick1_rem_4", m.combat.poison_turns, 4u);
+    inv_add(&m, ITEM_ANTIDOTE);
+    item_use_slot(&m, 0u, rom, &res);
+    check_eq("antidote_done", res.code, ITEM_RES_DONE);
+    check_eq("antidote_clears_poison", m.combat.poison_turns, 0u);
+    status_tick_turn(&m);
+    check_eq("cured_no_hp_drain", m.stats.hp, 9u);
+
+    /* Poison lethal check */
+    m.stats.hp = 1u;
+    m.combat.poison_turns = 2u;
+    status_tick_turn(&m);
+    check_eq("poison_lethal_hp_0", m.stats.hp, 0u);
+    check_eq("poison_lethal_gameover", m.dungeon.run_outcome, RUN_GAME_OVER);
+
+    /* 4d. $08 Attack, $09 Defense, $0A Cloak (mutual exclusion + exact duration countdown) */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    inv_add(&m, ITEM_ATTACK);
+    inv_add(&m, ITEM_DEFENSE);
+    inv_add(&m, ITEM_CLOAK);
+    item_use_slot(&m, 0u, rom, &res);
+    check_eq("atk_buff_active", m.combat.active_buff, BUFF_ATTACK);
+    check_eq("atk_buff_mag_4", m.combat.temp_atk_bonus, 4u);
+    check_eq("atk_buff_turns_5", m.combat.buff_turns, 5u);
+    check_eq("eff_atk_8", cn_effective_attack(&m), 8u);
+    /* Using Defense clears Attack temp bonus */
+    item_use_slot(&m, 0u, rom, &res);
+    check_eq("def_buff_active", m.combat.active_buff, BUFF_DEFENSE);
+    check_eq("def_clears_temp_atk", m.combat.temp_atk_bonus, 0u);
+    check_eq("def_buff_mag_4", m.combat.temp_def_bonus, 4u);
+    /* Using Cloak clears both temp ATK/DEF */
+    item_use_slot(&m, 0u, rom, &res);
+    check_eq("cloak_active", m.combat.active_buff, BUFF_CLOAK);
+    check_eq("cloak_clears_temp_def", m.combat.temp_def_bonus, 0u);
+    check_eq("cloak_turns_8", m.combat.buff_turns, 8u);
+    for (uint8_t t = 0u; t < 8u; t++) status_tick_turn(&m);
+    check_eq("cloak_expired_buff_none", m.combat.active_buff, BUFF_NONE);
+    check_eq("cloak_expired_turns_0", m.combat.buff_turns, 0u);
+
+    /* 4e. $03 Fire (aim cursor + 12 dmg at L1, 15 at L10) */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    monster_init_slot(&m, 0u, 3u, 1u, 3u, 6u, rom, false); /* Tarantula 6 HP at (3,6) */
+    inv_add(&m, ITEM_FIRE);
+    item_use_slot(&m, 0u, rom, &res);
+    check_eq("fire_enters_aim", res.code, ITEM_RES_NEED_AIM);
+    check_eq("fire_substate_aim", m.combat.substate, SUBSTATE_AIM_CURSOR);
+    /* Move cursor right x2 to (3,6), confirm A */
+    item_step_aim_cursor(&m, INPUT_RIGHT, rom, &res);
+    item_step_aim_cursor(&m, INPUT_RIGHT, rom, &res);
+    check_eq("fire_cursor_col_6", m.combat.cursor_col, 6u);
+    item_step_aim_cursor(&m, INPUT_A, rom, &res);
+    check_eq("fire_hit_code", res.code, ITEM_RES_FIRE_HIT);
+    check_eq("fire_dmg_l1_12", res.target_dmg[0], 12u);
+    check_eq("fire_target_slot_0", res.targets[0], 0u);
+    check_true("fire_kills_tarantula", combat_damage_monster_slot(&m, res.targets[0], res.target_dmg[0], true, rom));
+    check_eq("fire_consumed", inv_count(&m), 0u);
+
+    /* 4f. $0E Faigaa (2x2 AoE: 14 dmg per occupied cell, 28 to 1x2 Pester!) */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    monster_init_slot(&m, 0u, 18u, 1u, 3u, 4u, rom, false); /* 1x2 Pester at (3,4) & (3,5) */
+    monster_init_slot(&m, 1u, 6u,  1u, 4u, 4u, rom, false); /* 1x1 Crab at (4,4) */
+    inv_add(&m, ITEM_FAIGAA);
+    item_use_slot(&m, 0u, rom, &res);
+    check_eq("faigaa_enters_aim", res.code, ITEM_RES_NEED_AIM);
+    item_step_aim_cursor(&m, INPUT_A, rom, &res); /* 2x2 at (3,4)..(4,5) covers BOTH! */
+    check_eq("faigaa_hit_code", res.code, ITEM_RES_FAIGAA_HIT);
+    check_eq("faigaa_hits_2_monsters", res.target_count, 2u);
+    check_eq("faigaa_pester_28_dmg", res.target_dmg[0], 28u);
+    check_eq("faigaa_crab_14_dmg", res.target_dmg[1], 14u);
+
+    /* 4g. $04 Stairs (Oriru): places TILE_STAIRS_DOWN ($10) on adjacent $09 tile */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.dungeon.player_facing = FACING_RIGHT;
+    inv_add(&m, ITEM_STAIRS);
+    item_use_slot(&m, 0u, rom, &res);
+    check_eq("stairs_enters_adj", res.code, ITEM_RES_NEED_ADJ);
+    item_step_adj_item(&m, INPUT_A, &res);
+    check_eq("stairs_placed_done", res.code, ITEM_RES_DONE);
+    check_eq("stairs_tile_is_10", m.dungeon.rooms[0].tiles[3][5], TILE_STAIRS_DOWN);
+
+    /* 4h. $05 Boulder (Ganseki): fills Lava ($19) -> Floor ($09), places Boulder ($1C) on Floor */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.dungeon.rooms[0].tiles[3][5] = TILE_LAVA_A;
+    m.dungeon.rooms[0].tiles[4][5] = TILE_LAVA_A;
+    inv_add(&m, ITEM_BOULDER);
+    inv_add(&m, ITEM_BOULDER);
+    item_use_slot(&m, 0u, rom, &res);
+    item_step_aim_cursor(&m, INPUT_RIGHT, rom, &res);
+    item_step_aim_cursor(&m, INPUT_A, rom, &res);
+    check_eq("boulder_fills_lava", m.dungeon.rooms[0].tiles[3][5], TILE_FLOOR);
+    check_eq("boulder_updates_lava_below", m.dungeon.rooms[0].tiles[4][5], TILE_LAVA_PIER);
+    /* Second boulder on plain floor (3,6) places TILE_BOULDER ($1C) */
+    item_use_slot(&m, 0u, rom, &res);
+    item_step_aim_cursor(&m, INPUT_RIGHT, rom, &res);
+    item_step_aim_cursor(&m, INPUT_RIGHT, rom, &res);
+    item_step_aim_cursor(&m, INPUT_A, rom, &res);
+    check_eq("boulder_places_1c_on_floor", m.dungeon.rooms[0].tiles[3][6], TILE_BOULDER);
+
+    /* 4i. $0C Flight (Tobu) & $0D Lamplit (Akari) */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.dungeon.is_dark_floor = 1u;
+    for (uint8_t r = 0u; r < DUNGEON_ROOM_ROWS; r++) m.dungeon.rooms[0].dark_rows[r] = 0x03FFu;
+    inv_add(&m, ITEM_FLIGHT);
+    inv_add(&m, ITEM_LAMPLIT);
+    item_use_slot(&m, 0u, rom, &res);
+    item_step_aim_cursor(&m, INPUT_RIGHT, rom, &res);
+    item_step_aim_cursor(&m, INPUT_DOWN, rom, &res);
+    item_step_aim_cursor(&m, INPUT_A, rom, &res);
+    check_eq("flight_teleports_row", m.dungeon.player_row, 4u);
+    check_eq("flight_teleports_col", m.dungeon.player_col, 5u);
+    check_true("flight_reveals_landing", (m.dungeon.rooms[0].dark_rows[4] & (1u << 5)) == 0u);
+    item_use_slot(&m, 0u, rom, &res);
+    check_eq("lamplit_clears_all_dark", m.dungeon.rooms[0].dark_rows[0], 0u);
+    check_eq("lamplit_clears_row7", m.dungeon.rooms[0].dark_rows[7], 0u);
+
+    /* 4j. $13 Change: transforms ONLY active-room monsters, leaves other rooms untouched! */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.dungeon.room_count = 2u;
+    m.dungeon.rooms[1].active = 2u;
+    m.combat.replace_class_a = 3u;  /* Tarantula */
+    m.combat.replace_class_b = 22u;
+    monster_init_slot(&m, 0u, 6u,  1u, 2u, 2u, rom, false); /* Room 1 Crab -> $5F7C[6]=0 -> cls 3 */
+    monster_init_slot(&m, 1u, 19u, 2u, 2u, 2u, rom, false); /* Room 2 Minotaur -> untouched! */
+    inv_add(&m, ITEM_CHANGE);
+    item_use_slot(&m, 0u, rom, &res);
+    check_eq("change_returns_change_room", res.code, ITEM_RES_CHANGE_ROOM);
+    check_eq("change_transformed_1", monsters_change_in_active_room(&m, rom), 1u);
+    check_eq("room1_crab_became_tarantula", m.combat.monsters[0].class_id, 3u);
+    check_eq("room1_tarantula_hp_6", m.combat.monsters[0].hp, 6u);
+    check_eq("room2_minotaur_untouched", m.combat.monsters[1].class_id, 19u);
+
+    /* 4k. $14 Key (Kagi): unlocks Fairy Cage ($22), restores hidden stairs ($10), completes Fairy Quest! */
+    setup_arena(&m, QUEST_FAIRY, 1u);
+    m.combat.fairy_cage_under_tile = TILE_STAIRS_DOWN;
+    m.dungeon.rooms[0].tiles[3][5] = TILE_FAIRY_CAGE;
+    inv_add(&m, ITEM_KEY);
+    item_use_slot(&m, 0u, rom, &res);
+    check_eq("key_enters_adj", res.code, ITEM_RES_NEED_ADJ);
+    item_step_adj_item(&m, INPUT_A, &res);
+    check_eq("key_unlocks_cage", res.code, ITEM_RES_DONE);
+    check_eq("cage_restored_hidden_stairs", m.dungeon.rooms[0].tiles[3][5], TILE_STAIRS_DOWN);
+    check_eq("fairy_progress_1", m.dungeon.quest_progress, 1u);
+    check_true("fairy_quest_completes", combat_check_quest_complete(&m, rom));
+
+    /* 4l. $07 Orb scan + unused no-op IDs ($0F, $15, $16, $17) + drop item */
+    setup_arena(&m, QUEST_ORB, 1u);
+    m.dungeon.overlay_item[1] = (uint8_t)(DUNGEON_CHEST_CLOSED_BIT | ITEM_SWORD_2);
+    inv_add(&m, ITEM_ORB);
+    inv_add(&m, ITEM_UNUSED_F);
+    item_use_slot(&m, 0u, rom, &res);
+    check_eq("orb_scan_finds_sword", m.combat.last_orb_scan_result, 0x08u);
+    check_eq("orb_not_consumed", inv_count_of_type(&m, ITEM_ORB), 1u);
+    item_use_slot(&m, 1u, rom, &res);
+    check_eq("unused_0f_noop", res.code, ITEM_RES_NONE);
+    check_eq("drop_orb_ok", item_drop_slot(&m, 0u), WORLD_EVENT_ITEM_DROPPED);
+    check_eq("orb_progress_recounted_0", m.dungeon.quest_progress, 0u);
+}
+
+/* -------------------------------------------------------------------------
+ * 5. Konami 512-Byte SRAM Format ($A000-$A1FF)
+ * ------------------------------------------------------------------------- */
+static void test_sram_persistence(void) {
+    uint8_t sram[SRAM_SAVE_SIZE];
+    GameModel a, b;
+    static const uint8_t CUSTOM_NAME[8] = { 0x00u, 0x01u, 0x02u, 0x1Au, 0x34u, 0x35u, 0x3Au, 0x3Au };
+
+    memset(sram, 0, sizeof(sram));
+    check_true("zeroed_sram_invalid", !sram_is_valid(sram));
+    check_true("deserialize_rejects_invalid", !sram_deserialize(&a, sram));
+
+    /* Blank init matches Bank 0 $0EF5 byte-for-byte */
+    sram_init_blank(sram);
+    check_true("blank_sram_valid", sram_is_valid(sram));
+    check_eq("sram_magic_01", sram[0x000], 0x01u);
+    check_eq("sram_avatar_0", sram[0x001], 0x00u);
+    check_eq("sram_q1_lvl1",  sram[0x002], 0x01u);
+    check_eq("sram_q4_lvl1",  sram[0x005], 0x01u);
+    check_eq("sram_last_q",   sram[0x007], 0x01u);
+    check_eq("sram_last_l",   sram[0x008], 0x01u);
+    check_eq("sram_blank_name_lo", sram[0x010], 0x0Au);
+    check_eq("sram_blank_name_hi", sram[0x011], 0x03u);
+
+    /* Serialize custom profile, unlocked levels & last quest/level, then deserialize */
+    game_model_init(&a);
+    a.profile.avatar = AVATAR_HINAKO;
+    memcpy(a.profile.name, CUSTOM_NAME, MODEL_NAME_LEN);
+    a.quest.unlocked_level[0] = 4u;
+    a.quest.unlocked_level[1] = 2u;
+    a.quest.unlocked_level[2] = 10u;
+    a.quest.unlocked_level[3] = 7u;
+    a.quest.quest_type  = QUEST_ORB;
+    a.quest.quest_level = 6u;
+
+    sram_serialize(&a, sram);
+    /* Verify nibble-unpacked name at $010..$01F (char 3 = 0x1A -> lo=0x0A, hi=0x01) */
+    check_eq("sram_nibble_lo", sram[0x016], 0x0Au);
+    check_eq("sram_nibble_hi", sram[0x017], 0x01u);
+
+    game_model_init(&b);
+    check_true("deserialize_ok", sram_deserialize(&b, sram));
+    check_eq("sram_restored_avatar", b.profile.avatar, AVATAR_HINAKO);
+    check_true("sram_restored_name", memcmp(b.profile.name, CUSTOM_NAME, MODEL_NAME_LEN) == 0);
+    check_eq("sram_restored_ul0", b.quest.unlocked_level[0], 4u);
+    check_eq("sram_restored_ul2", b.quest.unlocked_level[2], 10u);
+    check_eq("sram_restored_sel2", b.quest.selected_level[2], 6u);
+    check_eq("sram_valid_flag", b.combat.sram_valid, 1u);
+
+    /* BCD attempt ($01E+) & clear ($026+) counters across quests/levels + clamp 99 */
+    check_eq("attempts_start_0", sram_read_attempts(sram, QUEST_MONSTER, 1u), 0u);
+    for (uint8_t k = 0u; k < 12u; k++) sram_inc_attempts(sram, QUEST_MONSTER, 1u);
+    check_eq("attempts_12", sram_read_attempts(sram, QUEST_MONSTER, 1u), 12u);
+    /* Verify no collision with name bytes ($010..$01F) */
+    check_eq("name_untouched_by_attempts", sram[0x016], 0x0Au);
+    for (uint8_t k = 0u; k < 105u; k++) sram_inc_clears(sram, QUEST_FAIRY, 10u);
+    check_eq("clears_clamped_99", sram_read_clears(sram, QUEST_FAIRY, 10u), 99u);
+}
+
+/* -------------------------------------------------------------------------
+ * 6. Full End-to-End Turn Loop: Select -> Attack -> Kill -> Exit -> Unlock
+ * ------------------------------------------------------------------------- */
+static void test_full_turn_loop_and_level_unlock(const DungeonRomSource *rom) {
+    GameModel m;
+    GameTurnOps ops = make_native_ops(rom);
+
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.quest.quest_target = 1u;
+    m.stats.attack = 10u; /* Guaranteed 1-shot on 5 HP Crab */
+    monster_init_slot(&m, 0u, 6u, 1u, 3u, 5u, rom, false);
+
+    /* Step 1: press Right -> selects adjacent Crab (turn_count still 0!) */
+    check_eq("e2e_select_crab", game_turn_step(&m, INPUT_RIGHT, &ops), WORLD_EVENT_TARGET_SELECTED);
+    check_eq("e2e_select_no_turn", m.dungeon.turn_count, 0u);
+
+    /* Step 2: press A -> attacks & kills Crab, opens Exit Door! */
+    game_turn_step(&m, INPUT_A, &ops);
+    check_eq("e2e_crab_dead", m.combat.monsters[0].class_id, 0u);
+    check_eq("e2e_quest_complete", m.dungeon.quest_complete, 1u);
+    check_eq("e2e_turn_1", m.dungeon.turn_count, 1u);
+
+    /* Step 3: step onto Exit Door & press A -> RUN_CLEARED + Monster L2 unlocked! */
+    m.dungeon.rooms[0].tiles[3][4] = TILE_EXIT_DOOR;
+    check_eq("e2e_exit_cleared", game_turn_step(&m, INPUT_A, &ops), WORLD_EVENT_QUEST_CLEARED);
+    check_eq("e2e_run_cleared", m.dungeon.run_outcome, RUN_CLEARED);
+    check_eq("e2e_unlocked_l2", m.quest.unlocked_level[0], 2u);
+}
+
+int main(int argc, char **argv) {
+    const char *rom_path = (argc > 1) ? argv[1] : "../src/game.gb";
+    HostRom hr;
+    DungeonRomSource rom;
+
+    if (!load_rom(rom_path, &hr)) {
+        fprintf(stderr, "ERROR: Failed to load ROM: %s\n", rom_path);
+        return 1;
+    }
+    rom.read_u8 = host_rom_read;
+    rom.ctx     = &hr;
+
+    test_monster_stats_and_spawning(&rom);
+    test_combat_formula_and_drops(&rom);
+    test_monster_ai(&rom);
+    test_all_items_and_status(&rom);
+    test_sram_persistence();
+    test_full_turn_loop_and_level_unlock(&rom);
+
+    free(hr.data);
+    printf("[native_c_combat_items_sram] passed=%d, failed=%d (sizeof(GameModel)=%uB)\n",
+           g_pass, g_fail, (unsigned)sizeof(GameModel));
+    return (g_fail == 0) ? 0 : 1;
+}

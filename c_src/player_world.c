@@ -18,6 +18,28 @@
 
 #include <stddef.h>
 #include "player_world.h"
+#include "dungeon_common.h"
+
+/* Optional Bank 0 trampolines active during world_step_ex() so Bank 11 never
+ * directly calls Bank 8 functions on SM83 hardware.
+ */
+static WorldGenFloorFn   g_gen_floor_hook   = NULL;
+static WorldStateClearFn g_state_clear_hook = NULL;
+
+static bool call_gen_floor(GameModel *m, const DungeonRomSource *rom) {
+    if (g_gen_floor_hook != NULL) {
+        return g_gen_floor_hook(m, rom);
+    }
+    return dungeon_generate_floor(m, rom);
+}
+
+static void call_state_clear(DungeonState *d) {
+    if (g_state_clear_hook != NULL) {
+        g_state_clear_hook(d);
+        return;
+    }
+    dungeon_state_clear(d);
+}
 
 /* Directional deltas indexed by PlayerFacing (exact Bank 0 $368E table):
  *   0=RIGHT (0,+1), 1=LEFT (0,-1), 2=UP (-1,0), 3=DOWN (+1,0)
@@ -55,7 +77,7 @@ static bool is_carve_wall_neighbor(const DungeonState *d, const DungeonRoom *rm,
     if ((raw & DUNGEON_OVERLAY_FLAG) != 0u) {
         return false;
     }
-    return ((dungeon_tile_class(raw, d) & 0x80u) != 0u);
+    return ((cn_tile_class(raw, d) & 0x80u) != 0u);
 }
 
 static bool tile_blocks_movement(uint8_t raw_tile, const DungeonState *d) {
@@ -63,7 +85,7 @@ static bool tile_blocks_movement(uint8_t raw_tile, const DungeonState *d) {
         /* Confirmed live: pillar body ($1E) blocks movement without HP loss. */
         return true;
     }
-    return ((dungeon_tile_class(raw_tile, d) & 0x80u) != 0u);
+    return ((cn_tile_class(raw_tile, d) & 0x80u) != 0u);
 }
 
 static bool is_crack_ahead_in_room(const DungeonState *d, uint8_t facing) {
@@ -279,13 +301,13 @@ bool world_carve_secret_passage(DungeonState *d, uint8_t room_id, uint8_t dir) {
 static bool descend_next_floor_safe(GameModel *m, const DungeonRomSource *rom) {
     uint8_t prev_floor = m->current_floor;
     m->current_floor = (uint8_t)(prev_floor + 1u);
-    if (dungeon_generate_floor(m, rom)) {
+    if (call_gen_floor(m, rom)) {
         world_on_floor_entered(m);
         return true;
     }
     /* Safe rollback on generator failure (never leave an invalid dungeon state). */
     m->current_floor = prev_floor;
-    dungeon_state_clear(&m->dungeon);
+    call_state_clear(&m->dungeon);
     m->dungeon.last_world_event = WORLD_EVENT_FLOOR_GEN_FAILED;
     m->ui.guild_cursor = GUILD_OPTION_QUEST;
     m->scene = SCENE_GUILD;
@@ -302,7 +324,7 @@ static WorldEvent apply_landing_terrain(
     DungeonState *d = &m->dungeon;
     DungeonRoom *rm = &d->rooms[d->active_room - 1u];
     uint8_t raw = rm->tiles[d->player_row][d->player_col];
-    uint8_t tclass = dungeon_tile_class(raw, d);
+    uint8_t tclass = cn_tile_class(raw, d);
 
     /* 1. Lava ($19, $1A, $1B -> class $02): instant lethal hazard (Bank 1 $692C). */
     if (tclass == 0x02u) {
@@ -421,7 +443,7 @@ WorldEvent world_try_move(
                 d->active_room = j_room;
                 d->player_row  = j_row;
                 d->player_col  = j_col;
-                dungeon_reveal_around(land_rm, j_row, j_col);
+                cn_reveal_around(land_rm, j_row, j_col);
                 d->turn_count++;
                 if (room_changed || d->is_dark_floor) {
                     d->view_dirty |= VIEW_DIRTY_ROOM;
@@ -446,7 +468,7 @@ WorldEvent world_try_move(
     d->active_room = t_room;
     d->player_row  = t_row;
     d->player_col  = t_col;
-    dungeon_reveal_around(target_rm, t_row, t_col);
+    cn_reveal_around(target_rm, t_row, t_col);
     d->turn_count++;
     if (room_changed || d->is_dark_floor) {
         d->view_dirty |= VIEW_DIRTY_ROOM;
@@ -485,7 +507,7 @@ WorldEvent world_try_interact_a(GameModel *m, const DungeonRomSource *rom) {
 
     rm = &d->rooms[d->active_room - 1u];
     raw = rm->tiles[d->player_row][d->player_col];
-    tclass = dungeon_tile_class(raw, d);
+    tclass = cn_tile_class(raw, d);
 
     /* 1. Stairs down ($10 -> class $07): descend to next floor (Bank 0 $36BF). */
     if (tclass == 0x07u) {
@@ -516,7 +538,7 @@ WorldEvent world_try_interact_a(GameModel *m, const DungeonRomSource *rom) {
                 d->active_room = dest_room;
                 d->player_row  = wr;
                 d->player_col  = wc;
-                dungeon_reveal_around(dest_rm, wr, wc);
+                cn_reveal_around(dest_rm, wr, wc);
                 d->turn_count++;
                 d->view_dirty |= VIEW_DIRTY_ROOM;
                 d->last_world_event = WORLD_EVENT_WARPED;
@@ -567,7 +589,7 @@ WorldEvent world_step(GameModel *m, uint8_t pressed_input, const DungeonRomSourc
     /* Post-run terminal states (Game Over / Quest Cleared) return to Guild on A/Start. */
     if (d->run_outcome != RUN_ACTIVE) {
         if (pressed_input & (INPUT_A | INPUT_START)) {
-            dungeon_state_clear(d);
+            call_state_clear(d);
             d->last_world_event = WORLD_EVENT_RETURNED_TO_GUILD;
             m->ui.guild_cursor = GUILD_OPTION_QUEST;
             m->scene = SCENE_GUILD;
@@ -586,7 +608,7 @@ WorldEvent world_step(GameModel *m, uint8_t pressed_input, const DungeonRomSourc
 
     /* Explicit return-to-Guild shortcut (Start) while Step 3.4 pause menu is out of scope. */
     if (pressed_input & INPUT_START) {
-        dungeon_state_clear(d);
+        call_state_clear(d);
         d->last_world_event = WORLD_EVENT_RETURNED_TO_GUILD;
         m->ui.guild_cursor = GUILD_OPTION_QUEST;
         m->scene = SCENE_GUILD;
@@ -638,4 +660,20 @@ WorldEvent world_step(GameModel *m, uint8_t pressed_input, const DungeonRomSourc
     }
 
     return WORLD_EVENT_NONE;
+}
+
+WorldEvent world_step_ex(
+    GameModel *m,
+    uint8_t pressed_input,
+    const DungeonRomSource *rom,
+    WorldGenFloorFn gen_floor_fn,
+    WorldStateClearFn state_clear_fn
+) {
+    WorldEvent ev;
+    g_gen_floor_hook   = gen_floor_fn;
+    g_state_clear_hook = state_clear_fn;
+    ev = world_step(m, pressed_input, rom);
+    g_gen_floor_hook   = NULL;
+    g_state_clear_hook = NULL;
+    return ev;
 }

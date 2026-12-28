@@ -25,6 +25,7 @@ GEN             := gen
 NATIVE_MENU     := $(BUILD)/test_menu_logic$(EXE)
 NATIVE_DUNGEON  := $(BUILD)/test_dungeon_engine$(EXE)
 NATIVE_WORLD    := $(BUILD)/test_player_world$(EXE)
+NATIVE_COMBAT   := $(BUILD)/test_combat_items_sram$(EXE)
 
 # MBC5 + RAM + BATTERY (0x1B), 16 ROM banks (256 KB), 1 RAM bank (8 KB)
 # -Wl-j -Wl-m emit .noi and .map symbol tables for oracle/debugger inspection.
@@ -36,9 +37,13 @@ GEN_SRCS   := $(GEN)/assets_bank1.c $(GEN)/assets_bank2.c $(GEN)/assets_bank3.c 
 GEN_HDR    := $(GEN)/assets_en.h
 
 CORE_SRCS  := main.c core.c gfx_loader.c menu_logic.c menu_view.c \
-              dungeon_engine.c player_world.c dungeon_view.c model_layout.c
+              dungeon_engine.c combat_monsters.c items_sram.c player_world.c \
+              game_turn.c sram_io.c dungeon_view.c model_layout.c
 CORE_OBJS  := $(patsubst %.c,$(BUILD)/%.o,$(CORE_SRCS))
 GEN_OBJS   := $(patsubst $(GEN)/%.c,$(BUILD)/%.o,$(GEN_SRCS))
+
+PORTABLE_HDRS := game_model.h dungeon_common.h dungeon_engine.h combat_monsters.h \
+                 items_sram.h player_world.h game_turn.h menu_logic.h
 
 .PHONY: all assets test-native clean
 
@@ -52,13 +57,31 @@ $(GEN_HDR) $(GEN_SRCS): ../tools/export_assets_c.py $(ASSET_DEPS)
 $(BUILD):
 	mkdir -p $(BUILD)
 
-$(BUILD)/dungeon_engine.o: dungeon_engine.c dungeon_engine.h game_model.h | $(BUILD)
+# Dedicated ROM banks for portable C99 modules (zero GBDK pragmas inside modules):
+#   Bank 8  : dungeon_engine.o
+#   Bank 9  : combat_monsters.o
+#   Bank 10 : items_sram.o
+#   Bank 11 : player_world.o
+#   Bank 12 : menu_logic.o + game_turn.o
+$(BUILD)/dungeon_engine.o: dungeon_engine.c $(PORTABLE_HDRS) | $(BUILD)
 	$(LCC) -Wf-bo8 -c -o $@ $<
 
-$(BUILD)/player_world.o: player_world.c player_world.h dungeon_engine.h game_model.h | $(BUILD)
-	$(LCC) -Wf-bo8 -c -o $@ $<
+$(BUILD)/combat_monsters.o: combat_monsters.c $(PORTABLE_HDRS) | $(BUILD)
+	$(LCC) -Wf-bo9 -c -o $@ $<
 
-$(BUILD)/%.o: %.c $(GEN_HDR) core.h gfx_loader.h game_model.h menu_logic.h menu_view.h dungeon_engine.h player_world.h dungeon_view.h wram.h | $(BUILD)
+$(BUILD)/items_sram.o: items_sram.c $(PORTABLE_HDRS) | $(BUILD)
+	$(LCC) -Wf-bo10 -c -o $@ $<
+
+$(BUILD)/player_world.o: player_world.c $(PORTABLE_HDRS) | $(BUILD)
+	$(LCC) -Wf-bo11 -c -o $@ $<
+
+$(BUILD)/menu_logic.o: menu_logic.c $(PORTABLE_HDRS) | $(BUILD)
+	$(LCC) -Wf-bo12 -c -o $@ $<
+
+$(BUILD)/game_turn.o: game_turn.c $(PORTABLE_HDRS) | $(BUILD)
+	$(LCC) -Wf-bo12 -c -o $@ $<
+
+$(BUILD)/%.o: %.c $(GEN_HDR) core.h gfx_loader.h menu_view.h dungeon_view.h sram_io.h wram.h $(PORTABLE_HDRS) | $(BUILD)
 	$(LCC) -c -o $@ $<
 
 $(BUILD)/%.o: $(GEN)/%.c $(GEN_HDR) | $(BUILD)
@@ -67,19 +90,23 @@ $(BUILD)/%.o: $(GEN)/%.c $(GEN_HDR) | $(BUILD)
 $(TARGET): $(CORE_OBJS) $(GEN_OBJS)
 	$(LCC) $(LCCFLAGS) -o $@ $(CORE_OBJS) $(GEN_OBJS)
 
-$(NATIVE_MENU): tests/test_menu_logic.c menu_logic.c menu_logic.h game_model.h | $(BUILD)
+$(NATIVE_MENU): tests/test_menu_logic.c menu_logic.c $(PORTABLE_HDRS) | $(BUILD)
 	PATH="$(dir $(HOST_CC)):$$PATH" "$(HOST_CC)" $(HOST_CFLAGS) -o $@ tests/test_menu_logic.c menu_logic.c
 
-$(NATIVE_DUNGEON): tests/test_dungeon_engine.c dungeon_engine.c menu_logic.c dungeon_engine.h menu_logic.h game_model.h | $(BUILD)
+$(NATIVE_DUNGEON): tests/test_dungeon_engine.c dungeon_engine.c menu_logic.c $(PORTABLE_HDRS) | $(BUILD)
 	PATH="$(dir $(HOST_CC)):$$PATH" "$(HOST_CC)" $(HOST_CFLAGS) -o $@ tests/test_dungeon_engine.c dungeon_engine.c menu_logic.c
 
-$(NATIVE_WORLD): tests/test_player_world.c player_world.c dungeon_engine.c menu_logic.c player_world.h dungeon_engine.h menu_logic.h game_model.h | $(BUILD)
+$(NATIVE_WORLD): tests/test_player_world.c player_world.c dungeon_engine.c menu_logic.c $(PORTABLE_HDRS) | $(BUILD)
 	PATH="$(dir $(HOST_CC)):$$PATH" "$(HOST_CC)" $(HOST_CFLAGS) -o $@ tests/test_player_world.c player_world.c dungeon_engine.c menu_logic.c
 
-test-native: $(NATIVE_MENU) $(NATIVE_DUNGEON) $(NATIVE_WORLD)
+$(NATIVE_COMBAT): tests/test_combat_items_sram.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c $(PORTABLE_HDRS) | $(BUILD)
+	PATH="$(dir $(HOST_CC)):$$PATH" "$(HOST_CC)" $(HOST_CFLAGS) -o $@ tests/test_combat_items_sram.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c
+
+test-native: $(NATIVE_MENU) $(NATIVE_DUNGEON) $(NATIVE_WORLD) $(NATIVE_COMBAT)
 	PATH="$(dir $(HOST_CC)):$$PATH" ./$(NATIVE_MENU) ../src/game.gb
 	PATH="$(dir $(HOST_CC)):$$PATH" ./$(NATIVE_DUNGEON) ../src/game.gb
 	PATH="$(dir $(HOST_CC)):$$PATH" ./$(NATIVE_WORLD) ../src/game.gb
+	PATH="$(dir $(HOST_CC)):$$PATH" ./$(NATIVE_COMBAT) ../src/game.gb
 
 clean:
 	rm -rf $(BUILD) $(GEN) $(TARGET) *.ihx *.map *.noi *.sym *.cdb

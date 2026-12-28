@@ -73,4 +73,19 @@ WorldEvent world_try_interact_a(GameModel *m, const DungeonRomSource *rom);
  */
 WorldEvent world_step(GameModel *m, uint8_t pressed_input, const DungeonRomSource *rom);
 
+/* Bank-safe variant allowing Bank 0 callers on GBDK to supply Bank 0 trampolines
+ * for `gen_floor` and `state_clear` so Bank 11 (`player_world.o`) never issues
+ * direct cross-bank calls into Bank 8 (`dungeon_engine.o`).
+ */
+typedef bool (*WorldGenFloorFn)(GameModel *m, const DungeonRomSource *rom);
+typedef void (*WorldStateClearFn)(DungeonState *d);
+
+WorldEvent world_step_ex(
+    GameModel *m,
+    uint8_t pressed_input,
+    const DungeonRomSource *rom,
+    WorldGenFloorFn gen_floor_fn,
+    WorldStateClearFn state_clear_fn
+);
+
 #endif /* CAVE_NOIRE_PLAYER_WORLD_H */

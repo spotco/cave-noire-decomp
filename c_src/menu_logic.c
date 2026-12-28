@@ -19,6 +19,7 @@
 
 #include <string.h>
 #include "menu_logic.h"
+#include "dungeon_common.h"
 
 /* Exact per-level quest targets from Bank 2 $6E10-$6E37 (decimal values). */
 static const uint8_t QUEST_TARGETS[MODEL_QUEST_COUNT][MODEL_MAX_LEVEL] = {
@@ -39,11 +40,44 @@ static const uint8_t DEFAULT_NAME_HINAKO[MODEL_NAME_LEN] = {
     0x07u, 0x22u, 0x27u, 0x1Au, 0x24u, 0x28u, 0x3Au, 0x3Au /* "Hinako  " */
 };
 
-/* Starting pool of common utility items for slots 1..3 (when not Fairy Key). */
-static const uint8_t STARTING_ITEM_POOL[8] = {
-    ITEM_ANTIDOTE, ITEM_FIRE, ITEM_BOULDER, ITEM_LUCK,
-    ITEM_ATTACK,   ITEM_DEFENSE, ITEM_CLOAK, ITEM_LAMPLIT
-};
+/* Exact Bank 2 $6750 tree-blessing default starting pool:
+ *   $02 (Antidote) x1, $03 (Fire) x1, $0A (Cloak) x1, $0D (Lamplit) x1
+ */
+static void load_default_tree_pool(uint8_t pool[DUNGEON_ITEM_POOL_SIZE]) {
+    memset(pool, 0, DUNGEON_ITEM_POOL_SIZE);
+    pool[ITEM_ANTIDOTE] = 1u;
+    pool[ITEM_FIRE]     = 1u;
+    pool[ITEM_CLOAK]    = 1u;
+    pool[ITEM_LAMPLIT]  = 1u;
+}
+
+/* Exact port of Call_001_741f_PickFromWeightTable on the 32-entry pool. */
+static uint8_t roll_from_tree_pool(GameModel *m) {
+    uint8_t i;
+    uint16_t sum = 0u;
+    uint8_t roll;
+
+    for (i = 0u; i < DUNGEON_ITEM_POOL_SIZE; i++) {
+        sum = (uint16_t)(sum + m->dungeon.item_pool[i]);
+    }
+    if (sum == 0u || sum > 255u) {
+        load_default_tree_pool(m->dungeon.item_pool);
+        sum = 4u;
+    }
+    roll = cn_rng_next(&m->rng_state, (uint8_t)sum);
+    for (i = 0u; i < DUNGEON_ITEM_POOL_SIZE; i++) {
+        uint8_t w = m->dungeon.item_pool[i];
+        if (w == 0u) {
+            continue;
+        }
+        if (roll < w) {
+            m->dungeon.item_pool[i]--;
+            return i;
+        }
+        roll = (uint8_t)(roll - w);
+    }
+    return ITEM_ANTIDOTE;
+}
 
 /* 4x15 Name Entry character grid matching 03_name_entry.png layout:
  *   Row 0: A B C D E  F G H I J  K L M N O
@@ -54,12 +88,6 @@ static const uint8_t STARTING_ITEM_POOL[8] = {
 #define NAME_GRID_ROWS     4u
 #define NAME_GRID_COLS     15u
 #define NAME_GRID_END_CODE 0xFFu
-
-static uint8_t next_rng_byte(GameModel *m) {
-    /* Deterministic 16-bit LCG step (same spirit as Konami's $C011-$C012). */
-    m->rng_state = (uint16_t)(m->rng_state * 25173u + 13849u);
-    return (uint8_t)(m->rng_state >> 8);
-}
 
 uint8_t quest_target_for(uint8_t quest_type, uint8_t level) {
     if (quest_type < QUEST_MONSTER || quest_type > QUEST_FAIRY) {
@@ -143,19 +171,20 @@ void menu_roll_starting_inventory(GameModel *m) {
     for (i = 0; i < MODEL_INVENTORY_SIZE; i++) {
         m->inventory[i] = ITEM_NONE;
     }
-    /* Slot 0: always Heal (Bank 1 $5F2C) */
+    /* Load exact Bank 2 $6750 default tree-blessing pool ($02/$03/$0A/$0D x1) */
+    load_default_tree_pool(m->dungeon.item_pool);
+
+    /* Exact Bank 1 $5F2C roll order: slot 0=Heal, slot 2, slot 3, then slot 1 */
     m->inventory[0] = ITEM_HEAL;
+    m->inventory[2] = roll_from_tree_pool(m);
+    m->inventory[3] = roll_from_tree_pool(m);
 
     /* Slot 1: guaranteed Key on Fairy Quest levels 1-2 (Bank 1 $5F3D-$5F50) */
     if (m->quest.quest_type == QUEST_FAIRY && m->quest.quest_level < 3u) {
         m->inventory[1] = ITEM_KEY;
     } else {
-        m->inventory[1] = STARTING_ITEM_POOL[next_rng_byte(m) & 7u];
+        m->inventory[1] = roll_from_tree_pool(m);
     }
-
-    /* Slots 2-3: rolled from item pool */
-    m->inventory[2] = STARTING_ITEM_POOL[next_rng_byte(m) & 7u];
-    m->inventory[3] = STARTING_ITEM_POOL[next_rng_byte(m) & 7u];
 }
 
 void game_model_init(GameModel *m) {
@@ -199,6 +228,8 @@ void game_model_init(GameModel *m) {
     m->ui.frame_ticks = 0u;
 
     memset(&m->dungeon, 0, sizeof(m->dungeon));
+    memset(&m->combat, 0, sizeof(m->combat));
+    m->combat.fairy_cage_under_tile = TILE_FLOOR;
 }
 
 static void step_title(GameModel *m, uint8_t pressed) {
@@ -326,6 +357,8 @@ static void step_quest_confirm(GameModel *m, uint8_t pressed) {
             m->dungeon.quest_complete = 0u;
             m->dungeon.quest_progress = 0u;
             m->dungeon.run_outcome = RUN_ACTIVE;
+            memset(&m->combat, 0, sizeof(m->combat));
+            m->combat.fairy_cage_under_tile = TILE_FLOOR;
             m->scene = SCENE_CHARACTER_SHEET;
         } else {
             m->scene = SCENE_QUEST_SELECT;
