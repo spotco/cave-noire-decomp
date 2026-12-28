@@ -7,6 +7,7 @@
 
 #include <gb/gb.h>
 #include <stdint.h>
+#include <string.h>
 #include "core.h"
 
 uint8_t g_joy_held = 0;
@@ -24,11 +25,7 @@ void core_lcd_on(void) {
 }
 
 void core_clear_vram(void) {
-    uint8_t *p = (uint8_t *)0x8000u;
-    uint16_t n = 0x2000u;
-    while (n--) {
-        *p++ = 0x00u;
-    }
+    memset((uint8_t *)0x8000u, 0, 0x2000u);
 }
 
 void core_clear_oam(void) {

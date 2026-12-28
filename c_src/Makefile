@@ -41,12 +41,14 @@ LCCFLAGS := -Wm-yt0x1B -Wm-yo16 -Wm-ya1 -Wm-ynCAVENOIRE_C -Wl-j -Wl-m
 
 ASSET_DEPS := $(wildcard ../src/assets/common/*) $(wildcard ../src/assets/$(LANG)/*)
 GEN_SRCS   := $(GEN)/assets_bank1.c $(GEN)/assets_bank2.c $(GEN)/assets_bank3.c \
-              $(GEN)/assets_bank4.c $(GEN)/assets_bank5.c $(GEN)/assets_bank6.c
+              $(GEN)/assets_bank4.c $(GEN)/assets_bank5.c $(GEN)/assets_bank6.c \
+              $(GEN)/assets_bank7.c
 GEN_HDR    := $(GEN)/assets_en.h
 
 CORE_SRCS  := main.c core.c gfx_loader.c menu_logic.c menu_view.c \
               dungeon_engine.c combat_monsters.c items_sram.c player_world.c \
-              game_turn.c cn_data.c cn_core.c sram_io.c dungeon_view.c model_layout.c
+              game_turn.c cn_data.c cn_core.c sram_io.c dungeon_view.c \
+              dungeon_overlay.c sound_gb.c model_layout.c
 CORE_OBJS  := $(patsubst %.c,$(BUILD)/%.o,$(CORE_SRCS))
 GEN_OBJS   := $(patsubst $(GEN)/%.c,$(BUILD)/%.o,$(GEN_SRCS))
 
@@ -100,7 +102,16 @@ $(BUILD)/cn_core.o: cn_core.c $(PORTABLE_HDRS) | $(BUILD)
 $(BUILD)/cn_data.o: cn_data.c $(PORTABLE_HDRS) | $(BUILD)
 	$(LCC) -Wf-bo14 -c -o $@ $<
 
-$(BUILD)/%.o: %.c $(GEN_HDR) core.h gfx_loader.h menu_view.h dungeon_view.h sram_io.h wram.h $(PORTABLE_HDRS) | $(BUILD)
+$(BUILD)/menu_view.o: menu_view.c $(GEN_HDR) core.h gfx_loader.h menu_view.h $(PORTABLE_HDRS) | $(BUILD)
+	$(LCC) -Wf-bo14 -c -o $@ $<
+
+$(BUILD)/dungeon_overlay.o: dungeon_overlay.c $(GEN_HDR) core.h gfx_loader.h dungeon_overlay.h $(PORTABLE_HDRS) | $(BUILD)
+	$(LCC) -Wf-bo14 -c -o $@ $<
+
+$(BUILD)/sound_gb.o: sound_gb.c sound_gb.h | $(BUILD)
+	$(LCC) -Wf-bo15 -c -o $@ $<
+
+$(BUILD)/%.o: %.c $(GEN_HDR) core.h gfx_loader.h menu_view.h dungeon_view.h dungeon_overlay.h sound_gb.h sram_io.h wram.h $(PORTABLE_HDRS) | $(BUILD)
 	$(LCC) -c -o $@ $<
 
 $(BUILD)/%.o: $(GEN)/%.c $(GEN_HDR) | $(BUILD)

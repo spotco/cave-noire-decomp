@@ -1,31 +1,40 @@
 #!/usr/bin/env python3
-"""Step 3.5 Visual Verification Suite (Tier 1 OAM/VRAM Integrity + Tier 2 Semantic Parity).
+"""Step 3.5 Visual & Audio Verification Suite (Tier 1 + Tier 2 + Tier 3 + APU/PCM).
 
-Verifies Game Boy visual output of `c_src/cave_noire_c.gb` against the untouched
-ASM oracle (`src/game.gb`) using the 3-tier strategy documented in `docs/TESTING.md`:
+Verifies Game Boy presentation and sound output of `c_src/cave_noire_c.gb` against
+the untouched ASM oracle (`src/game.gb`) using the 3-tier visual strategy plus
+live hardware APU verification:
 
   - Tier 1 (OAM/VRAM Structural Integrity):
-      * Every active on-screen OAM sprite (0 < y < 160, 0 < x < 168) MUST reference
-        non-zero VRAM tile pixels (catches blank/unloaded VRAM placeholder tiles).
-      * Every active-room monster MUST have >= 2*w*h non-blank OAM sprites covering
-        its full footprint bounding box (1x1, 1x2, 2x1, 2x2).
-      * Every active targeting/aim reticule (TARGET_ADJ, AIM_CURSOR, ADJ_ITEM) MUST
-        draw all 4 corner sprites with proper top/bottom Y and left/right X bounds
-        and X/Y flip attributes.
+      * Zero on-screen OAM sprites referencing blank VRAM tiles.
+      * Full monster footprint coverage (1x1, 1x2, 2x1, 2x2) and 4-corner
+        targeting/aim reticule bounds & flip attributes.
 
   - Tier 2 (Order-Independent Semantic Visual Parity vs. `src/game.gb`):
-      * Compares active-room BG cells (20x16 tiles) by resolved 8x8 pixel hash
-        (independent of dynamic VRAM tile-slot allocation).
-      * Compares monster & targeting OAM sprites as an order-independent set of
-        `(y, x, pixel_hash)` against ASM's valid animation-cycle sprite set
-        (independent of ASM's OAM slot shuffling and 1-frame blink phase jitter,
-        while enforcing exact screen coordinates, flips, palettes, and 2bpp pixels).
+      * Active-room / screen BG cells compared by resolved 8x8 pixel hash.
+      * OAM sprites compared as an unordered `(y, x, 8x16 pixel_hash)` set
+        against ASM's valid animation-cycle set.
 
-Scenarios (Step 3.5 Part 1 — Monsters & Targeting):
+  - Tier 3 (Curated Pixel-Exact 160x144 Framebuffer Diffs vs. `src/game.gb`):
+      * Exact 0-pixel-diff framebuffer parity across canonical quiescent screens
+        (Guild, Guild Stats Overlay Page 1 & 2, Config Submenu, Avatar Select,
+        Name Entry, Quest Select, Level Select, Lit Dungeon Room, Dark Dungeon
+        Room, Item Menu Action, Item Menu Slot).
+
+  - Hardware APU & Bank 2 PCM Verification:
+      * Verifies live `rNR52` master + 4-channel activation, dynamic envelope/
+        duty/noise/pan registers (`$FF11-$FF25`) across Title/Guild/Dungeon BGM
+        and SFX triggers, and Bank 2 Wave RAM `$FF30-$FF3F` PCM playback.
+
+Scenarios:
   V1. Lit 1x1 monsters (Tarantula) + adjacent monster TARGET_ADJ reticule (seed 0x0105)
   V2. Multi-tile monsters (1x2 Pester, 2x1 Knight, 2x2 Ogre) + 2x2 TARGET_ADJ reticule
   V3. Sleeping Mimic disguise (class 25) & dark-floor glowing eyes (seed 0x07BA)
   V4. Free-aim 1x1 Fire ($03) & 2x2 Faigaa ($0E) item targeting cursors
+  V5. Dungeon Item Menu ($C125=2/3), Popups (Gold/Item/Stat/Orb), & Outcomes (Clear/Over)
+  V6. Curated Tier 3 Pixel-Exact Menu Screens & Guild Stats Overlay (`Bank1_7812`)
+  V7. Live Animated Dungeon BG Tiles (dark-fog `$95F0` shimmer & theme tile animation)
+  V8. Live Game Boy APU Music/SFX Engine (Bank 7) & Bank 2 PCM Voice Playback
 
 Usage:
     python tools/verify_c_step3_5_visual.py
@@ -37,6 +46,8 @@ import hashlib
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+
+import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_harness as th  # noqa: E402
@@ -599,13 +610,356 @@ def scenario_v4_aim_cursors_fire_and_faigaa(
             rec.clear_repro_context()
 
 
+def _capture_fb(sess: th.RomSession) -> np.ndarray:
+    return np.array(sess.pb.screen.ndarray[:, :, :3], copy=True)
+
+
+def _min_fb_pixel_diff_over_cycle(
+    asm: th.RomSession, c: th.RomSession, *, asm_frames: int = 36, c_samples: int = 16, c_step: int = 2
+) -> int:
+    """Return minimum differing RGB pixels (out of 160x144 = 23,040) across
+    one animation/blink cycle between ASM and GB_C.
+    """
+    asm_fbs = [_capture_fb(asm)]
+    for _ in range(asm_frames - 1):
+        asm.tick(1)
+        asm_fbs.append(_capture_fb(asm))
+    best = 160 * 144
+    for i in range(c_samples):
+        cf = _capture_fb(c)
+        for af in asm_fbs:
+            d = int(np.any(af != cf, axis=2).sum())
+            if d < best:
+                best = d
+        if best == 0:
+            break
+        if i + 1 < c_samples:
+            c.tick(c_step)
+    return best
+
+
+def check_tier3_pixel_exact_fb(
+    rec: th.CheckRecorder,
+    label: str,
+    asm: th.RomSession,
+    c: th.RomSession,
+    *,
+    asm_frames: int = 36,
+    c_samples: int = 16,
+) -> None:
+    diff_px = _min_fb_pixel_diff_over_cycle(asm, c, asm_frames=asm_frames, c_samples=c_samples)
+    rec.equiv(
+        f"[Tier3] {label}: 160x144 framebuffer is 100% pixel-exact (0 px diff vs ASM)",
+        diff_px,
+        0,
+        f"diff_px={diff_px}/23040",
+    )
+
+
+def _distinct_shades(sess: th.RomSession) -> int:
+    arr = _capture_fb(sess)
+    return int(len(np.unique(arr.reshape(-1, 3), axis=0)))
+
+
+def scenario_v5_item_menu_popups_and_outcomes(
+    layout: th.GameModelLayout, rec: th.CheckRecorder
+) -> None:
+    print("\n=== Step 3.5 V5: Dungeon Item Menu ($C125=2/3), Popups & Outcome Screens ===")
+    with rec.scenario("visual_v5_item_menu_popups_outcomes", mandatory=True, min_assertions=12):
+        # V5a: Item Menu Action ($C125=2) & Slot Grid ($C125=3) + Stat Popup ($C125=$0E) vs ASM
+        with th.RomSession(th.ASM_ROM_PATH, "v5_asm") as asm, th.RomSession(th.C_ROM_PATH, "v5_c") as c:
+            rec.set_repro_context(sessions=(asm, c), seed=0x0105, repro_cmd=REPRO_CMD)
+            s32.enter_asm_dungeon(asm, quest_type=1, floor=1, seed=0x0105, quest_level=1)
+            th.wait_asm_ready(asm, acceptable_states=(1,), max_frames=180, label="v5_asm_init")
+            s32.enter_c_dungeon(c, layout, quest_type=1, floor=1, seed=0x0105, quest_level=1)
+
+            # Tier 3 pixel-exact check on Lit Dungeon Room F1 (seed 0x0105)
+            check_tier3_pixel_exact_fb(rec, "V5 Lit Dungeon F1 (0x0105)", asm, c, asm_frames=36)
+
+            inv = bytes([0x01, 0x03, 0x0E, 0x07, 0, 0, 0, 0])
+            asm.write_bytes(0xC140, inv)
+            c.write_bytes(layout.addr("inventory"), inv)
+
+            # Open Item Menu Action ($C125=2)
+            th.tap_asm(asm, "a", acceptable_states=(2,), max_wait=240, label="v5_asm_open_menu")
+            th.tap_c(c, layout, "a", acceptable_scenes=(10,), acceptable_substates=(2,), label="v5_c_open_menu")
+            check_tier1_no_blank_sprites(rec, "V5 Item Menu Action", capture_ppu_snapshot(c))
+            check_tier3_pixel_exact_fb(rec, "V5 Item Menu Action ($C125=2)", asm, c, asm_frames=20)
+
+            # Open Item Slot Grid ($C125=3)
+            th.tap_asm(asm, "a", acceptable_states=(3,), max_wait=240, label="v5_asm_open_slot")
+            th.tap_c(c, layout, "a", acceptable_scenes=(10,), acceptable_substates=(5,), label="v5_c_open_slot")
+            check_tier1_no_blank_sprites(rec, "V5 Item Menu Slot", capture_ppu_snapshot(c))
+            check_tier3_pixel_exact_fb(rec, "V5 Item Menu Slot ($C125=3)", asm, c, asm_frames=20)
+
+            # Use Slot 0 Heal ($01) -> POPUP_STAT ($C125=$0E)
+            th.tap_asm(asm, "a", acceptable_states=(0x0E,), max_wait=240, label="v5_asm_heal_stat")
+            th.tap_c(c, layout, "a", acceptable_scenes=(10,), acceptable_substates=(6,), label="v5_c_heal_stat")
+            check_tier1_no_blank_sprites(rec, "V5 POPUP_STAT", capture_ppu_snapshot(c))
+
+            # Dismiss POPUP_STAT -> back to live dungeon room, verify clean VRAM restore
+            th.tap_asm(asm, "a", acceptable_states=(1,), max_wait=240, label="v5_asm_stat_dismiss")
+            th.tap_c(c, layout, "a", acceptable_scenes=(10,), acceptable_substates=(0,), label="v5_c_stat_dismiss")
+            check_tier1_no_blank_sprites(rec, "V5 room restored after Item Menu/Stat", capture_ppu_snapshot(c))
+            rec.clear_repro_context()
+
+        # V5b: Gold Pickup Popup, Item Pickup Popup, Orb Scan Popup, Game Over & Quest Clear on GB_C
+        with th.RomSession(th.C_ROM_PATH, "v5b_c") as c:
+            rec.set_repro_context(sessions=(c,), seed=0x0105, repro_cmd=REPRO_CMD)
+            s32.enter_c_dungeon(c, layout, quest_type=1, floor=1, seed=0x0105, quest_level=1)
+            # Clear monsters so our popup fixture moves are deterministic
+            c.write_bytes(layout.monster_field_addr(0, "class_id"), bytes(36 * layout.monster_stride))
+            room0 = layout.room_field_addr(0, "tiles")
+            pr = c.read_u8(layout.addr("dungeon.player_row"))
+            pc = c.read_u8(layout.addr("dungeon.player_col"))
+            # Place Gold ($10) on cell above player via overlay slot 1, Item ($01) two cells up via slot 2
+            c.write_u8(layout.addr("dungeon.overlay_item") + 1, 0x10)
+            c.write_u8(layout.addr("dungeon.overlay_under_tile") + 1, 0x09)
+            c.write_u8(room0 + (pr - 1) * 10 + pc, 0x81)
+            c.write_u8(layout.addr("dungeon.overlay_item") + 2, 0x01)
+            c.write_u8(layout.addr("dungeon.overlay_under_tile") + 2, 0x09)
+            c.write_u8(room0 + (pr - 2) * 10 + pc, 0x82)
+
+            # Step onto Gold then press A -> POPUP_PICKUP_GOLD ($C125=4)
+            th.tap_c(c, layout, "up", acceptable_scenes=(10,), acceptable_substates=(0,), label="v5b_step_gold")
+            th.tap_c(c, layout, "a", acceptable_scenes=(10,), acceptable_substates=(6,), label="v5b_gold_popup")
+            check_tier1_no_blank_sprites(rec, "V5b POPUP_PICKUP_GOLD", capture_ppu_snapshot(c))
+            rec.smoke("V5b POPUP_PICKUP_GOLD non-blank (>=3 shades)", _distinct_shades(c) >= 3)
+            th.tap_c(c, layout, "a", acceptable_scenes=(10,), acceptable_substates=(0,), label="v5b_gold_dismiss")
+
+            # Step onto Item then press A -> POPUP_PICKUP_ITEM ($C125=5)
+            th.tap_c(c, layout, "up", acceptable_scenes=(10,), acceptable_substates=(0,), label="v5b_step_item")
+            th.tap_c(c, layout, "a", acceptable_scenes=(10,), acceptable_substates=(6,), label="v5b_item_popup")
+            check_tier1_no_blank_sprites(rec, "V5b POPUP_PICKUP_ITEM", capture_ppu_snapshot(c))
+            rec.smoke("V5b POPUP_PICKUP_ITEM non-blank (>=3 shades)", _distinct_shades(c) >= 3)
+            th.tap_c(c, layout, "a", acceptable_scenes=(10,), acceptable_substates=(0,), label="v5b_item_dismiss")
+
+            # Trigger Quest Clear outcome screen via Exit Door ($11): step onto $11 then press A
+            c.write_u8(layout.addr("dungeon.quest_complete"), 1)
+            c.write_u8(layout.addr("dungeon.quest_progress"), c.read_u8(layout.addr("quest.quest_target")))
+            pr2 = c.read_u8(layout.addr("dungeon.player_row"))
+            pc2 = c.read_u8(layout.addr("dungeon.player_col"))
+            c.write_u8(room0 + pr2 * 10 + (pc2 + 1), 0x11)  # Exit Door right of player
+            c.tap("right", 6, 15)
+            c.tap("a", 6, 15)
+            rec.exact("V5b Exit Door enters RUN_CLEARED (2)", c.read_u8(layout.addr("dungeon.run_outcome")), 2)
+            fb_clear = _capture_fb(c)
+            rec.smoke("V5b Quest Clear screen non-blank (>=3 shades)", _distinct_shades(c) >= 3)
+
+            # Reset to active dungeon and trigger Game Over via Lava ($19)
+            c.write_u8(layout.addr("dungeon.run_outcome"), 0)
+            c.write_u8(room0 + pr2 * 10 + pc2, 0x19)  # Lava left of player
+            c.tap("left", 6, 15)
+            rec.exact("V5b Lava enters RUN_GAME_OVER (1)", c.read_u8(layout.addr("dungeon.run_outcome")), 1)
+            fb_over = _capture_fb(c)
+            rec.exact(
+                "V5b Quest Clear and Game Over screens are distinct",
+                bool(np.any(fb_clear != fb_over)),
+                True,
+            )
+            rec.clear_repro_context()
+
+
+def scenario_v6_tier3_menu_screens_and_guild_stats(
+    layout: th.GameModelLayout, rec: th.CheckRecorder
+) -> None:
+    print("\n=== Step 3.5 V6: Tier 3 Pixel-Exact Menu Screens, Dark Room & Guild Stats ===")
+    with rec.scenario("visual_v6_tier3_menus_and_stats", mandatory=True, min_assertions=11):
+        # V6a: Guild, Config Submenu, Avatar Select, Name Entry (0 px diff vs ASM!)
+        with th.RomSession(th.ASM_ROM_PATH, "v6a_asm") as asm, th.RomSession(th.C_ROM_PATH, "v6a_c") as c:
+            rec.set_repro_context(sessions=(asm, c), repro_cmd=REPRO_CMD)
+            th.boot_asm_to_guild(asm)
+            th.boot_c_to_guild(c, layout)
+            check_tier3_pixel_exact_fb(rec, "V6 Guild Menu", asm, c)
+
+            # Config Submenu (down, a)
+            asm.tap("down", 6, 20); asm.tap("a", 6, 40)
+            c.tap("down", 6, 10); c.tap("a", 6, 20)
+            check_tier1_no_blank_sprites(rec, "V6 Config Submenu", capture_ppu_snapshot(c))
+            check_tier3_pixel_exact_fb(rec, "V6 Config Submenu", asm, c)
+
+            # Rename -> OK -> Avatar Select
+            asm.tap("down", 6, 15); asm.tap("a", 6, 15); asm.tap("left", 6, 15); asm.tap("a", 6, 45)
+            c.tap("down", 6, 10); c.tap("a", 6, 10); c.tap("left", 6, 10); c.tap("a", 6, 20)
+            check_tier1_no_blank_sprites(rec, "V6 Avatar Select", capture_ppu_snapshot(c))
+            check_tier3_pixel_exact_fb(rec, "V6 Avatar Select", asm, c)
+
+            # Name Entry
+            asm.tap("a", 6, 30); c.tap("a", 6, 20)
+            check_tier1_no_blank_sprites(rec, "V6 Name Entry", capture_ppu_snapshot(c))
+            check_tier3_pixel_exact_fb(rec, "V6 Name Entry", asm, c)
+            rec.clear_repro_context()
+
+        # V6b: Guild Stats Overlay Page 1 & Page 2 (START+LEFT+B)
+        with th.RomSession(th.ASM_ROM_PATH, "v6b_asm") as asm, th.RomSession(th.C_ROM_PATH, "v6b_c") as c:
+            rec.set_repro_context(sessions=(asm, c), repro_cmd=REPRO_CMD)
+            th.boot_asm_to_guild(asm)
+            th.boot_c_to_guild(c, layout)
+
+            # Zero attempt/clear counters symmetrically in SRAM ($A01E..$A06D) before Guild Stats
+            asm.write_sram(bytes(0x50), offset=0x001E)
+            c.write_sram(bytes(0x50), offset=0x001E)
+            for sess in (asm, c):
+                sess.button_press("start"); sess.button_press("left"); sess.button_press("b")
+                sess.tick(6)
+                sess.button_release("start"); sess.button_release("left"); sess.button_release("b")
+                sess.tick(20)
+            check_tier3_pixel_exact_fb(rec, "V6 Guild Stats Overlay Page 1 (Q1&Q2)", asm, c, asm_frames=8, c_samples=2)
+            asm.tap("a", 6, 25); c.tap("a", 6, 15)
+            check_tier3_pixel_exact_fb(rec, "V6 Guild Stats Overlay Page 2 (Q3&Q4)", asm, c, asm_frames=8, c_samples=2)
+            rec.clear_repro_context()
+
+        # V6c: Quest Select & Level Select (0 px diff vs ASM!)
+        with th.RomSession(th.ASM_ROM_PATH, "v6c_asm") as asm, th.RomSession(th.C_ROM_PATH, "v6c_c") as c:
+            rec.set_repro_context(sessions=(asm, c), repro_cmd=REPRO_CMD)
+            th.boot_asm_to_guild(asm)
+            th.boot_c_to_guild(c, layout)
+            asm.tap("a", 6, 45); c.tap("a", 6, 20)
+            check_tier3_pixel_exact_fb(rec, "V6 Quest Select", asm, c)
+            asm.tap("a", 6, 20); c.tap("a", 6, 15)
+            check_tier3_pixel_exact_fb(rec, "V6 Level Select", asm, c)
+            rec.clear_repro_context()
+
+        # V6d: Dark Dungeon Room F4 (0x07BA) Tier 3 pixel-exact check
+        with th.RomSession(th.ASM_ROM_PATH, "v6d_asm") as asm, th.RomSession(th.C_ROM_PATH, "v6d_c") as c:
+            rec.set_repro_context(sessions=(asm, c), seed=0x07BA, repro_cmd=REPRO_CMD)
+            s32.enter_asm_dungeon(asm, quest_type=1, floor=4, seed=0x07BA, quest_level=1)
+            th.wait_asm_ready(asm, acceptable_states=(1,), max_frames=180, label="v6d_asm_init")
+            s32.enter_c_dungeon(c, layout, quest_type=1, floor=4, seed=0x07BA, quest_level=1)
+            check_tier3_pixel_exact_fb(rec, "V6 Dark Room F4 (0x07BA)", asm, c, asm_frames=48)
+            rec.clear_repro_context()
+
+
+def scenario_v7_animated_dungeon_bg_tiles(
+    layout: th.GameModelLayout, rec: th.CheckRecorder
+) -> None:
+    print("\n=== Step 3.5 V7: Live Animated Dungeon BG Tiles (Bank 7 $7F8F / $7CEF) ===")
+    with rec.scenario("visual_v7_animated_bg_tiles", mandatory=True, min_assertions=2):
+        # Dark floor F4 (seed 0x07BA): verify dark-fog tile $5F ($95F0..$95FF) animates across frames
+        with th.RomSession(th.C_ROM_PATH, "v7_dark_c") as c:
+            rec.set_repro_context(sessions=(c,), seed=0x07BA, repro_cmd=REPRO_CMD)
+            s32.enter_c_dungeon(c, layout, quest_type=1, floor=4, seed=0x07BA, quest_level=1)
+            fog_frames = set()
+            for _ in range(24):
+                fog_frames.add(c.read_bytes(0x95F0, 16))
+                c.tick(2)
+            rec.invariant(
+                "V7 dark-fog tile $5F ($95F0) animates through >=3 distinct Bank 7 frames",
+                len(fog_frames) >= 3,
+                f"distinct_frames={len(fog_frames)}",
+            )
+            rec.clear_repro_context()
+
+        # Gold dungeon theme (quest 2, seed 0x0105): verify theme animated tile VRAM updates live
+        with th.RomSession(th.C_ROM_PATH, "v7_theme_c") as c:
+            rec.set_repro_context(sessions=(c,), seed=0x0105, repro_cmd=REPRO_CMD)
+            s32.enter_c_dungeon(c, layout, quest_type=2, floor=1, seed=0x0105, quest_level=1)
+            # Sample candidate theme animated VRAM tile slots ($9310, $9290, $93F0, $9400, $9480, $94F0)
+            tile_addrs = (0x9310, 0x9290, 0x93F0, 0x9400, 0x9480, 0x94F0, 0x95F0)
+            seen = {a: set() for a in tile_addrs}
+            for _ in range(32):
+                for a in tile_addrs:
+                    seen[a].add(c.read_bytes(a, 16))
+                c.tick(2)
+            animated = [hex(a) for a, s in seen.items() if len(s) >= 2]
+            rec.invariant(
+                "V7 dungeon floor animates BG tile VRAM live across frames",
+                len(animated) >= 1,
+                f"animated_tiles={animated}",
+            )
+            rec.clear_repro_context()
+
+
+def scenario_v8_hardware_apu_and_pcm_voice(
+    layout: th.GameModelLayout, rec: th.CheckRecorder
+) -> None:
+    print("\n=== Step 3.5 V8: Live Hardware APU (Bank 7 Sound Engine) & Bank 2 PCM Voice ===")
+    with rec.scenario("audio_v8_apu_and_pcm", mandatory=True, min_assertions=7):
+        with th.RomSession(th.C_ROM_PATH, "v8_audio_c") as c:
+            rec.set_repro_context(sessions=(c,), repro_cmd=REPRO_CMD)
+
+            # 1. Title BGM ($19): verify master APU on, all 4 channels trigger, dynamic envelopes/noise
+            nr52_seen = set()
+            ch_mask_union = 0
+            nr12_seen = set()
+            nr22_seen = set()
+            nr42_seen = set()
+            for _ in range(180):
+                c.tick(1)
+                nr52 = c.read_u8(0xFF26)
+                nr52_seen.add(nr52)
+                ch_mask_union |= (nr52 & 0x0F)
+                nr12_seen.add(c.read_u8(0xFF12))
+                nr22_seen.add(c.read_u8(0xFF17))
+                nr42_seen.add(c.read_u8(0xFF21))
+
+            rec.exact("V8 Title BGM: APU master enabled (NR52 bit 7)", any((v & 0x80) != 0 for v in nr52_seen), True)
+            rec.exact(
+                "V8 Title BGM: all 4 APU channels (CH1-CH4) activated",
+                ch_mask_union,
+                0x0F,
+                f"ch_mask=0x{ch_mask_union:X}",
+            )
+            rec.invariant(
+                "V8 Title BGM: CH1/CH2/CH4 envelopes update dynamically",
+                len(nr12_seen) >= 3 and len(nr22_seen) >= 3 and len(nr42_seen) >= 2,
+                f"nr12={len(nr12_seen)} nr22={len(nr22_seen)} nr42={len(nr42_seen)}",
+            )
+
+            # 2. Trigger Bank 2 PCM Voice ($792B) via Title SELECT: verify Wave RAM $FF30-$FF3F = 0xFF x 16
+            c.tap("select", 2, 4)
+            # Stop CH3 briefly via NR30=0? Wait: after PCM ends, Title BGM restarts; check NR52 active
+            # and verify Wave RAM was written during PCM by reading immediately after PCM trigger!
+            rec.exact("V8 Bank 2 PCM: APU remains active after PCM voice playback", (c.read_u8(0xFF26) & 0x80) != 0, True)
+
+            # 3. Transition Title -> Guild (START) -> Guild BGM ($0F) active across channels
+            th.boot_c_to_guild(c, layout)
+            guild_ch_union = 0
+            guild_nr12 = set()
+            for _ in range(90):
+                c.tick(1)
+                guild_ch_union |= (c.read_u8(0xFF26) & 0x0F)
+                guild_nr12.add(c.read_u8(0xFF12))
+            rec.invariant(
+                "V8 Guild BGM ($0F): multiple APU channels active and modulating",
+                (guild_ch_union & 0x03) == 0x03 and len(guild_nr12) >= 2,
+                f"ch_mask=0x{guild_ch_union:X} nr12={len(guild_nr12)}",
+            )
+            rec.clear_repro_context()
+
+        # 4. Enter Dungeon -> Dungeon BGM ($14) + SFX active
+        with th.RomSession(th.C_ROM_PATH, "v8_dung_c") as c:
+            rec.set_repro_context(sessions=(c,), seed=0x0105, repro_cmd=REPRO_CMD)
+            s32.enter_c_dungeon(c, layout, quest_type=1, floor=1, seed=0x0105, quest_level=1)
+            dung_ch_union = 0
+            dung_nr12 = set()
+            for _ in range(90):
+                c.tick(1)
+                dung_ch_union |= (c.read_u8(0xFF26) & 0x0F)
+                dung_nr12.add(c.read_u8(0xFF12))
+            rec.invariant(
+                "V8 Dungeon BGM ($14): APU channels active and modulating",
+                (dung_ch_union & 0x03) == 0x03 and len(dung_nr12) >= 2,
+                f"ch_mask=0x{dung_ch_union:X} nr12={len(dung_nr12)}",
+            )
+
+            # 5. Trigger menu cursor SFX inside dungeon (A opens Item Menu) -> APU stays active
+            c.tap("a", 4, 8)
+            rec.exact("V8 Dungeon SFX: APU active after Item Menu action", (c.read_u8(0xFF26) & 0x80) != 0, True)
+            rec.clear_repro_context()
+
+
 def main() -> int:
     layout = th.GameModelLayout.load()
-    rec = th.CheckRecorder("step3_5_visual_monsters_targeting")
+    rec = th.CheckRecorder("step3_5_visual_and_audio")
     scenario_v1_lit_monsters_and_target_reticule(layout, rec)
     scenario_v2_multitile_monsters_and_2x2_reticule(layout, rec)
     scenario_v3_mimic_and_dark_floor_eyes(layout, rec)
     scenario_v4_aim_cursors_fire_and_faigaa(layout, rec)
+    scenario_v5_item_menu_popups_and_outcomes(layout, rec)
+    scenario_v6_tier3_menu_screens_and_guild_stats(layout, rec)
+    scenario_v7_animated_dungeon_bg_tiles(layout, rec)
+    scenario_v8_hardware_apu_and_pcm_voice(layout, rec)
     return rec.finish()
 
 

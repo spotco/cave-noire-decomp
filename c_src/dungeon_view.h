@@ -43,6 +43,11 @@ void     gb_core_event_buffer_init(CnEventBuffer *buf, CnEvent *storage, uint8_t
 void     gb_core_event_buffer_clear(CnEventBuffer *buf);
 void     gb_core_clear_view_dirty(CnGame *g, uint8_t dirty_mask);
 
+/* Bank-0 wrappers into Bank 14 (`menu_view.o`) for GBDK `main.c`. */
+void     gb_menu_view_enter_scene(const GameModel *m);
+void     gb_menu_view_update_sprites(const GameModel *m);
+void     gb_menu_view_show_guild_stats(uint8_t page);
+
 /* Generate a floor by switching into CODE_BANK_DUNGEON, calling the portable
  * C99 dungeon_generate_floor(), and restoring CURRENT_BANK cleanly.
  */

@@ -17,7 +17,9 @@
 #include "gfx_loader.h"
 #include "dungeon_common.h"
 #include "menu_logic.h"
+#include "menu_view.h"
 #include "sram_io.h"
+#include "dungeon_overlay.h"
 #include "dungeon_view.h"
 #include "gen/assets_en.h"
 
@@ -26,6 +28,20 @@
  */
 static uint8_t g_monster_vram_base[28];
 static uint8_t g_dungeon_anim_tick;
+
+/* Active dungeon overlay screen mode (DUNGEON_OV_*) and inventory snapshot
+ * so Item Menu slot icons refresh immediately when an item is dropped.
+ */
+static uint8_t g_dungeon_ov_mode;
+static uint8_t g_dungeon_ov_inv[MODEL_INVENTORY_SIZE];
+
+/* Port of Call_000_2082 / Call_000_20cd_UpdateTileAnimations ($D700 / $D800). */
+static uint8_t g_tile_anim_d700[256];
+static uint8_t g_tile_anim_d800[64];
+static uint8_t g_tile_anim_mode;
+static uint8_t g_tile_anim_c259;
+static uint8_t g_tile_anim_c25c;
+static uint8_t g_tile_anim_c25d;
 
 /* Exact Bank 1 $4CEE-$4D11 dark-floor glowing-eye OAM table:
  *   grp = (anim_idx >> 3) & 3 (0=1x1, 1=2x1, 2=1x2, 3=2x2),
@@ -448,6 +464,73 @@ void gb_core_clear_view_dirty(CnGame *g, uint8_t dirty_mask) {
     SWITCH_ROM(saved);
 }
 
+/* Bank-0 trampolines for Bank 14 UI view modules (`menu_view.o`, `dungeon_overlay.o`). */
+void gb_menu_view_enter_scene(const GameModel *m) {
+    uint8_t saved = CURRENT_BANK;
+    SWITCH_ROM(CODE_BANK_DATA);
+    menu_view_enter_scene(m);
+    SWITCH_ROM(saved);
+}
+
+void gb_menu_view_update_sprites(const GameModel *m) {
+    uint8_t saved = CURRENT_BANK;
+    SWITCH_ROM(CODE_BANK_DATA);
+    menu_view_update_sprites(m);
+    SWITCH_ROM(saved);
+}
+
+void gb_menu_view_show_guild_stats(uint8_t page) {
+    uint8_t clears[4][10];
+    uint8_t attempts[4][10];
+    const uint8_t *sram_ptr = (const uint8_t *)0xA000u;
+    uint8_t q, l;
+    uint8_t saved = CURRENT_BANK;
+
+    SWITCH_RAM(0u);
+    ENABLE_RAM;
+    for (q = 0u; q < 4u; q++) {
+        for (l = 0u; l < 10u; l++) {
+            clears[q][l]   = sram_tramp_read_clears(sram_ptr, (uint8_t)(q + 1u), (uint8_t)(l + 1u));
+            attempts[q][l] = sram_tramp_read_attempts(sram_ptr, (uint8_t)(q + 1u), (uint8_t)(l + 1u));
+        }
+    }
+    DISABLE_RAM;
+
+    SWITCH_ROM(CODE_BANK_DATA);
+    menu_view_enter_guild_stats(page, clears, attempts);
+    SWITCH_ROM(saved);
+}
+
+static uint8_t tramp_overlay_mode_for(const GameModel *m) {
+    uint8_t saved = CURRENT_BANK;
+    uint8_t mode;
+    SWITCH_ROM(CODE_BANK_DATA);
+    mode = dungeon_overlay_mode_for(m);
+    SWITCH_ROM(saved);
+    return mode;
+}
+
+static void tramp_overlay_enter(const GameModel *m, uint8_t ov_mode) {
+    uint8_t saved = CURRENT_BANK;
+    SWITCH_ROM(CODE_BANK_DATA);
+    dungeon_overlay_enter(m, ov_mode);
+    SWITCH_ROM(saved);
+}
+
+static void tramp_overlay_refresh_slots(const GameModel *m) {
+    uint8_t saved = CURRENT_BANK;
+    SWITCH_ROM(CODE_BANK_DATA);
+    dungeon_overlay_refresh_item_slots(m);
+    SWITCH_ROM(saved);
+}
+
+static void tramp_overlay_update_sprites(const GameModel *m, uint8_t ov_mode, uint8_t anim_tick) {
+    uint8_t saved = CURRENT_BANK;
+    SWITCH_ROM(CODE_BANK_DATA);
+    dungeon_overlay_update_sprites(m, ov_mode, anim_tick);
+    SWITCH_ROM(saved);
+}
+
 /* -------------------------------------------------------------------------
  * VRAM / BG / HUD / OAM Rendering Helpers
  * ------------------------------------------------------------------------- */
@@ -850,7 +933,109 @@ void dungeon_view_update_sprites(const GameModel *m) {
     }
 }
 
+/* Port of Call_000_1302 -> Call_000_2082: load active room animated BG tile frames. */
+static void init_room_tile_animations(const GameModel *m) {
+    const DungeonState *d = &m->dungeon;
+    uint8_t mode = 0u;
+    if (d->active_room >= 1u && d->active_room <= d->room_count) {
+        const DungeonRoom *rm = &d->rooms[d->active_room - 1u];
+        uint16_t addr = (uint16_t)(0x54D5u + ((uint16_t)rm->template_id << 2) + (uint16_t)(d->theme_id & 3u));
+        mode = gb_rom_read_u8(ASSET_BANK_3, addr, 0);
+    }
+    g_tile_anim_mode = mode;
+    g_tile_anim_c259 = 0u;
+    g_tile_anim_c25c = 0u;
+    g_tile_anim_c25d = 0u;
+    gfx_load_tile_anim_buffers(mode, g_tile_anim_d700, g_tile_anim_d800);
+}
+
+/* Port of Call_000_20cd_UpdateTileAnimations (runs once per VBlank during live room view). */
+static void step_room_tile_animations(void) {
+    uint8_t t = ++g_tile_anim_c259;
+
+    if ((t & 1u) != 0u) {
+        if ((t & 2u) != 0u) {
+            uint8_t idx = (uint8_t)(((t >> 2) & 3u) << 4);
+            vmemcpy((uint8_t *)0x95F0u, &g_tile_anim_d800[idx], 16u);
+        }
+        return;
+    }
+
+    switch (g_tile_anim_mode) {
+        case 1u: {
+            uint8_t off = (uint8_t)(((--g_tile_anim_c25c) & 7u) << 1);
+            vmemcpy((uint8_t *)0x9310u, &g_tile_anim_d700[off], 16u);
+            vmemcpy((uint8_t *)0x9320u, &g_tile_anim_d700[0x20u + off], 16u);
+            break;
+        }
+        case 2u: {
+            uint8_t off = (uint8_t)(((--g_tile_anim_c25c) & 7u) << 1);
+            vmemcpy((uint8_t *)0x9290u, &g_tile_anim_d700[off], 16u);
+            vmemcpy((uint8_t *)0x92A0u, &g_tile_anim_d700[0x20u + off], 16u);
+            break;
+        }
+        case 3u: {
+            uint8_t s = (uint8_t)((--g_tile_anim_c25c) & 3u);
+            if (s == 1u) {
+                uint8_t idx = (uint8_t)(((++g_tile_anim_c25d) & 3u) << 4);
+                vmemcpy((uint8_t *)0x93F0u, &g_tile_anim_d700[idx], 16u);
+            } else if (s == 0u) {
+                uint8_t tmp[16];
+                uint8_t k;
+                vmemcpy(tmp, (uint8_t *)0x9400u, 16u);
+                for (k = 0u; k < 16u; k++) {
+                    tmp[k] = (uint8_t)((tmp[k] << 1) | (tmp[k] >> 7));
+                }
+                vmemcpy((uint8_t *)0x9400u, tmp, 16u);
+            }
+            break;
+        }
+        case 4u: {
+            uint8_t s = --g_tile_anim_c25c;
+            if ((s & 1u) == 0u) {
+                uint8_t idx = (uint8_t)(((s >> 1) & 3u) << 4);
+                vmemcpy((uint8_t *)0x93F0u, &g_tile_anim_d700[idx], 16u);
+            }
+            break;
+        }
+        case 5u: {
+            uint8_t s = ++g_tile_anim_c25c;
+            uint8_t idx = (uint8_t)(((s >> 1) & 7u) << 4);
+            if ((s & 1u) == 0u) {
+                vmemcpy((uint8_t *)0x9400u, &g_tile_anim_d700[idx], 16u);
+            } else {
+                vmemcpy((uint8_t *)0x9410u, &g_tile_anim_d700[0x80u + idx], 16u);
+            }
+            break;
+        }
+        case 6u:
+        case 7u:
+        case 8u:
+        case 9u: {
+            static const uint8_t PULSE_OFF[8] = {
+                0x00u, 0x10u, 0x00u, 0x10u, 0x00u, 0x10u, 0x20u, 0x10u
+            };
+            static const uint16_t PULSE_DST[4] = {
+                0x9480u, 0x9310u, 0x94F0u, 0x9500u
+            };
+            uint8_t off = PULSE_OFF[((++g_tile_anim_c25c) >> 2) & 7u];
+            vmemcpy((uint8_t *)PULSE_DST[g_tile_anim_mode - 6u], &g_tile_anim_d700[off], 16u);
+            break;
+        }
+        case 10u: {
+            uint8_t s = ++g_tile_anim_c25c;
+            uint8_t off = ((s & 8u) != 0u) ? 0x10u : 0x00u;
+            uint16_t dst = ((s & 1u) != 0u) ? 0x9330u : 0x9320u;
+            vmemcpy((uint8_t *)dst, &g_tile_anim_d700[off], 16u);
+            break;
+        }
+        default:
+            break;
+    }
+}
+
 void dungeon_view_enter(const GameModel *m) {
+    g_dungeon_ov_mode = DUNGEON_OV_NONE;
     core_lcd_off();
     core_clear_vram();
     core_clear_oam();
@@ -860,6 +1045,7 @@ void dungeon_view_enter(const GameModel *m) {
 
     load_dungeon_vram_tiles(m);
     load_active_room_monster_vram(m);
+    init_room_tile_animations(m);
     draw_active_room_bg(m);
     draw_dungeon_hud(m);
     dungeon_view_update_sprites(m);
@@ -868,8 +1054,26 @@ void dungeon_view_enter(const GameModel *m) {
 }
 
 void dungeon_view_sync(GameModel *m) {
+    uint8_t want_ov = tramp_overlay_mode_for(m);
     uint8_t dirty = m->dungeon.view_dirty;
-    if ((dirty & VIEW_DIRTY_FLOOR) != 0u) {
+
+    if (want_ov != DUNGEON_OV_NONE) {
+        g_dungeon_anim_tick++;
+        if (want_ov != g_dungeon_ov_mode) {
+            g_dungeon_ov_mode = want_ov;
+            memcpy(g_dungeon_ov_inv, m->inventory, MODEL_INVENTORY_SIZE);
+            tramp_overlay_enter(m, want_ov);
+        } else if (want_ov == DUNGEON_OV_ITEM_MENU &&
+                   memcmp(g_dungeon_ov_inv, m->inventory, MODEL_INVENTORY_SIZE) != 0) {
+            memcpy(g_dungeon_ov_inv, m->inventory, MODEL_INVENTORY_SIZE);
+            tramp_overlay_refresh_slots(m);
+        }
+        tramp_overlay_update_sprites(m, want_ov, g_dungeon_anim_tick);
+        m->dungeon.view_dirty = VIEW_DIRTY_NONE;
+        return;
+    }
+
+    if (g_dungeon_ov_mode != DUNGEON_OV_NONE || (dirty & VIEW_DIRTY_FLOOR) != 0u) {
         dungeon_view_enter(m);
     } else if ((dirty & (VIEW_DIRTY_ROOM | VIEW_DIRTY_HUD)) != 0u || active_room_needs_monster_vram(m)) {
         core_lcd_off();
@@ -877,6 +1081,7 @@ void dungeon_view_sync(GameModel *m) {
             load_active_room_monster_vram(m);
         }
         if ((dirty & VIEW_DIRTY_ROOM) != 0u) {
+            init_room_tile_animations(m);
             draw_active_room_bg(m);
         }
         if ((dirty & VIEW_DIRTY_HUD) != 0u) {
@@ -885,6 +1090,7 @@ void dungeon_view_sync(GameModel *m) {
         dungeon_view_update_sprites(m);
         core_lcd_on();
     } else {
+        step_room_tile_animations();
         dungeon_view_update_sprites(m);
     }
     m->dungeon.view_dirty = VIEW_DIRTY_NONE;

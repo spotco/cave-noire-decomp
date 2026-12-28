@@ -62,6 +62,10 @@ BANK_LAYOUTS: dict[int, list[tuple[int, int, str, str | None]]] = {
         (0x592C, 0x7F83, "loc", "bank6_screen_gfx_2.bin"),
         (0x7F84, 0x7FFF, "common", "bank6_tail.bin"),
     ],
+    7: [
+        (0x4000, 0x4CE5, "zero", None),  # Bank 7 Konami sound driver (code, ported to sound_gb.c)
+        (0x4CE6, 0x7FFF, "common", "bank7_audio_and_anim.bin"),
+    ],
 }
 
 BANK1_TABLES = [
@@ -125,9 +129,9 @@ def main() -> None:
         "\n".join(b1_parts), encoding="utf-8", newline="\n"
     )
 
-    # 2. Full 16 KB asset banks 2..6 -> ROM banks 2..6
+    # 2. Full 16 KB asset banks 2..7 -> ROM banks 2..7
     bank_externs = []
-    for bank in (2, 3, 4, 5, 6):
+    for bank in (2, 3, 4, 5, 6, 7):
         img = build_bank_image(bank, args.lang)
         c_src = "\n".join(
             [
@@ -161,6 +165,7 @@ def main() -> None:
             "#define ASSET_BANK_4 4u",
             "#define ASSET_BANK_5 5u",
             "#define ASSET_BANK_6 6u",
+            "#define ASSET_BANK_7 7u",
             "",
             *b1_externs,
             "",
@@ -176,7 +181,7 @@ def main() -> None:
         ]
     )
     (out_dir / "assets_en.h").write_text(header, encoding="utf-8", newline="\n")
-    print(f"Exported {args.lang.upper()} C assets (Banks 1-6) to {out_dir}")
+    print(f"Exported {args.lang.upper()} C assets (Banks 1-7) to {out_dir}")
 
 
 if __name__ == "__main__":
