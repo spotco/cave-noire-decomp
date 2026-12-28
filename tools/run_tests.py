@@ -329,6 +329,15 @@ def build_default_suite_specs() -> tuple[SuiteSpec, ...]:
             require_scenarios=True,
             requires_suites=("gbdk_c_build", "asm_det_build", "gbdk_c_det_build"),
         ),
+        SuiteSpec(
+            name="visual_parity",
+            tier="VISUAL+CADENCE+NC",
+            summary_kind="check_recorder",
+            fast_skip=True,
+            recorder_name="visual_parity",
+            require_scenarios=True,
+            requires_suites=("gbdk_c_build", "asm_det_build", "gbdk_c_det_build"),
+        ),
     )
 
 
@@ -778,6 +787,7 @@ def build_default_runners(seed: str, stress: int) -> dict[str, Callable[[], tupl
         "step3_5_1_hardening": sub([sys.executable, str(TOOLS_DIR / "verify_c_step3_5_1.py")], REPO_ROOT),
         "dual_parity": sub(dp_cmd, REPO_ROOT),
         "paired_play": sub([sys.executable, str(TOOLS_DIR / "verify_paired_play.py")], REPO_ROOT),
+        "visual_parity": sub([sys.executable, str(TOOLS_DIR / "verify_visual_parity.py")], REPO_ROOT),
     }
 
 

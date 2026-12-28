@@ -17,6 +17,41 @@
 #include "core.h"
 #include "gfx_loader.h"
 #include "dungeon_overlay.h"
+#include "gen/assets_en.h"
+
+/* Exact Bank 1 $5E84 resting portrait eye blink tiles (cycles every 32f). */
+static const uint8_t STATUS_EYE_TILES[4] = { 0x70u, 0x78u, 0x74u, 0x7Cu };
+
+/* Exact Bank 3 $6D6D..$6D8C Quest Clear progress digit X positions {tens_x, ones_x} for Q1..Q4. */
+static const uint8_t QC_DIGIT_X[4][2] = {
+    { 0x3Cu, 0x44u },
+    { 0x54u, 0x5Cu },
+    { 0x46u, 0x52u },
+    { 0x48u, 0x50u }
+};
+
+/* Exact settled Q3 (Orb) hero final X for quest_progress 1..9 (Bank1_6DF0..$6EA8). */
+static const uint8_t QC_Q3_HERO_X[9] = {
+    0x5Fu, 0x67u, 0x70u, 0x78u, 0x80u, 0x88u, 0x90u, 0x98u, 0xA0u
+};
+
+/* Exact settled Q4 (Fairy) rescued fairy final (Y, X) positions from Bank 3 $6F4C
+ * trajectory tables (flattened for counts n=1..9, start index = n*(n-1)/2).
+ */
+static const uint8_t QC_Q4_FAIRY_START[9] = {
+    0u, 1u, 3u, 6u, 10u, 15u, 21u, 28u, 36u
+};
+static const uint8_t QC_Q4_FAIRY_POS[45][2] = {
+    /* n=1 */ { 0x58u, 0x50u },
+    /* n=2 */ { 0x58u, 0x3Fu }, { 0x58u, 0x60u },
+    /* n=3 */ { 0x58u, 0x3Fu }, { 0x58u, 0x60u }, { 0x68u, 0x50u },
+    /* n=4 */ { 0x59u, 0x1Fu }, { 0x58u, 0x3Fu }, { 0x58u, 0x60u }, { 0x59u, 0x80u },
+    /* n=5 */ { 0x59u, 0x30u }, { 0x58u, 0x50u }, { 0x59u, 0x6Fu }, { 0x69u, 0x40u }, { 0x69u, 0x5Fu },
+    /* n=6 */ { 0x59u, 0x1Fu }, { 0x58u, 0x3Fu }, { 0x68u, 0x2Fu }, { 0x58u, 0x60u }, { 0x59u, 0x80u }, { 0x68u, 0x70u },
+    /* n=7 */ { 0x58u, 0x1Fu }, { 0x58u, 0x3Fu }, { 0x58u, 0x60u }, { 0x59u, 0x80u }, { 0x68u, 0x2Fu }, { 0x68u, 0x50u }, { 0x68u, 0x70u },
+    /* n=8 */ { 0x58u, 0x18u }, { 0x59u, 0x37u }, { 0x59u, 0x57u }, { 0x59u, 0x77u }, { 0x68u, 0x28u }, { 0x68u, 0x47u }, { 0x68u, 0x68u }, { 0x69u, 0x88u },
+    /* n=9 */ { 0x59u, 0x0Fu }, { 0x59u, 0x30u }, { 0x58u, 0x50u }, { 0x59u, 0x6Fu }, { 0x59u, 0x90u }, { 0x69u, 0x1Fu }, { 0x69u, 0x40u }, { 0x69u, 0x5Fu }, { 0x69u, 0x80u }
+};
 
 /* Exact Bank 0 $2D6B item icon-group table (high nibble = icon group 0..8). */
 static const uint8_t OV_ITEM_ICON_GROUP[32] = {
@@ -259,7 +294,12 @@ void dungeon_overlay_enter(const GameModel *m, uint8_t ov_mode) {
             core_lcd_on();
             break;
         case DUNGEON_OV_OUTCOME_CLEAR:
-            gfx_load_quest_clear_screen(m->profile.avatar);
+            gfx_load_quest_clear_screen(
+                m->quest.quest_type,
+                m->profile.avatar,
+                m->profile.name,
+                m->dungeon.quest_progress
+            );
             break;
         case DUNGEON_OV_OUTCOME_OVER:
             gfx_load_game_over_screen(m->profile.avatar);
@@ -364,7 +404,8 @@ void dungeon_overlay_update_sprites(const GameModel *m, uint8_t ov_mode, uint8_t
     } else if (ov_mode == DUNGEON_OV_POPUP_STAT) {
         uint16_t atk = (uint16_t)m->stats.attack + (uint16_t)m->combat.sword_bonus + (uint16_t)m->combat.temp_atk_bonus;
         uint16_t def = (uint16_t)m->stats.defense + (uint16_t)m->combat.shield_bonus + (uint16_t)m->combat.temp_def_bonus;
-        uint8_t sidx = 14u;
+        uint8_t foot_t = (m->combat.poison_turns != 0u) ? 0x1Au : 0x16u;
+        uint8_t sidx = 12u;
         if (atk > 99u) atk = 99u;
         if (def > 99u) def = 99u;
         ov_draw_two_digits(0u, 0x40u, 0x30u, 0x38u, m->stats.hp,     0x10u);
@@ -372,17 +413,59 @@ void dungeon_overlay_update_sprites(const GameModel *m, uint8_t ov_mode, uint8_t
         ov_draw_two_digits(4u, 0x60u, 0x40u, 0x48u, (uint8_t)atk,    0x10u);
         ov_draw_two_digits(6u, 0x80u, 0x40u, 0x48u, (uint8_t)def,    0x10u);
         ov_draw_two_digits(8u, 0x60u, 0x88u, 0x90u, m->stats.lucky,  0x10u);
-        /* Status footer icon (128, 136/144, tiles 0x16/0x18) & portrait eye (44, 124/132, 0x70/0x72) */
-        ov_set_oam(10u, 0x80u, 0x88u, 0x16u, 0x00u);
-        ov_set_oam(11u, 0x80u, 0x90u, 0x18u, 0x00u);
-        ov_set_oam(12u, 0x2Cu, 0x7Cu, 0x70u, 0x00u);
-        ov_set_oam(13u, 0x2Cu, 0x84u, 0x72u, 0x00u);
-        /* Player name OAM sprites at Y=32, X=24 + i*8 (exact Call_001_5d75) */
+        /* Status footer icon (Call_001_5e46: $1A/$1C when poisoned, else $16/$18) */
+        ov_set_oam(10u, 0x80u, 0x88u, foot_t, 0x00u);
+        ov_set_oam(11u, 0x80u, 0x90u, (uint8_t)(foot_t + 2u), 0x00u);
+        /* Player name OAM sprites at slots 12..19 ($DA30..$DA4F, exact Call_001_5e46) */
         for (i = 0u; i < MODEL_NAME_LEN; i++) {
             uint8_t ch = m->profile.name[i];
             if (ch != MODEL_NAME_CHAR_SPACE) {
-                ov_set_oam(sidx++, 0x20u, (uint8_t)(0x18u + (uint8_t)(i << 3)), (uint8_t)(0x80u + (ch << 1)), 0x00u);
+                ov_set_oam(sidx, 0x20u, (uint8_t)(0x18u + (uint8_t)(i << 3)), (uint8_t)(0x80u + (ch << 1)), 0x00u);
+            } else {
+                move_sprite(sidx, 0u, 0u);
             }
+            sidx++;
+        }
+        /* Portrait overlay at slots 20..25 ($DA50..$DA67):
+         *   - SUBSTATE_POPUP (POPUP_STAT, $C125=$0E): Call_000_1066 6-sprite reaction
+         *     from Bank 3 $7D7F (phase 0) / $7E05 (phase 1) indexed by stat_popup_kind (0..6)
+         *   - SUBSTATE_PAUSE_STATUS ($C125=$10): Call_001_5e2b 2-sprite resting eye blink
+         *     cycling {$70, $78, $74, $7C} every 32f
+         */
+        if (m->combat.substate == SUBSTATE_POPUP) {
+            uint8_t kind = m->combat.stat_popup_kind;
+            uint8_t phase;
+            uint16_t tbl_addr;
+            uint16_t rec_addr;
+            uint8_t buf[24];
+            if (kind > 6u) {
+                kind = 0u;
+            }
+            phase = (kind == 6u)
+                ? (uint8_t)((anim_tick & 0x10u) != 0u)
+                : (uint8_t)((anim_tick & 0x08u) != 0u);
+            tbl_addr = (phase != 0u) ? 0x7E05u : 0x7D7Fu;
+            rec_addr = gfx_read_bank_u16(ASSET_BANK_3, (uint16_t)(tbl_addr + ((uint16_t)kind << 1)));
+            gfx_read_bank_bytes(ASSET_BANK_3, rec_addr, buf, 24u);
+            /* Atomic 6-sprite shadow-OAM update so VBlank OAM DMA cannot tear phases */
+            disable_interrupts();
+            for (i = 0u; i < 6u; i++) {
+                uint8_t sy = buf[i * 4u];
+                uint8_t sx = buf[i * 4u + 1u];
+                uint8_t st = buf[i * 4u + 2u];
+                uint8_t sa = buf[i * 4u + 3u];
+                if (sy == 0u) {
+                    move_sprite(sidx, 0u, 0u);
+                } else {
+                    ov_set_oam(sidx, sy, sx, st, sa);
+                }
+                sidx++;
+            }
+            enable_interrupts();
+        } else {
+            uint8_t et = STATUS_EYE_TILES[(anim_tick >> 5) & 3u];
+            ov_set_oam(sidx++, 0x2Cu, 0x7Cu, et, 0x00u);
+            ov_set_oam(sidx++, 0x2Cu, 0x84u, (uint8_t)(et + 2u), 0x00u);
         }
         for (i = sidx; i < 40u; i++) {
             move_sprite(i, 0u, 0u);
@@ -420,8 +503,64 @@ void dungeon_overlay_update_sprites(const GameModel *m, uint8_t ov_mode, uint8_t
         for (i = 2u; i < 40u; i++) {
             move_sprite(i, 0u, 0u);
         }
+    } else if (ov_mode == DUNGEON_OV_OUTCOME_CLEAR) {
+        /* Exact settled Quest Clear ($C008=9, $C009=4, Bank1_6B95 / Bank1_6F8B):
+         *   - Slots 0..1  : Progress digits (Bank 3 $6D6D..$6D8C, y=0x30, OBP1)
+         *   - Slots 2..3  : Standing hero toggling +4/-4 every 32f (Bank3_6E5A)
+         *   - Slots 4..21 : 18-sprite QUEST CLEAR banner (Bank 5 $7EED, attr=0x80)
+         *   - Slots 22+   : Q4 rescued fairies flapping $60/$62 <-> $64/$66 every 16f
+         */
+        uint8_t qidx = (m->quest.quest_type >= 1u && m->quest.quest_type <= 4u)
+            ? (uint8_t)(m->quest.quest_type - 1u) : 0u;
+        uint8_t prog = m->dungeon.quest_progress;
+        uint8_t hy, hx, ht;
+        uint8_t r, c, slot;
+
+        ov_draw_two_digits(0u, 0x30u, QC_DIGIT_X[qidx][0], QC_DIGIT_X[qidx][1], prog, 0x10u);
+
+        if (qidx == 0u) {
+            hy = 0x89u; hx = 0x76u; ht = 0x48u;
+        } else if (qidx == 1u) {
+            hy = 0x89u; hx = 0x2Au; ht = 0x48u;
+        } else if (qidx == 2u) {
+            uint8_t n = (prog < 1u) ? 1u : ((prog > 9u) ? 9u : prog);
+            hy = 0x60u; hx = QC_Q3_HERO_X[n - 1u]; ht = 0x48u;
+        } else {
+            hy = 0x89u; hx = 0x76u; ht = 0x54u;
+        }
+        if ((anim_tick & 0x20u) != 0u) {
+            ht = (uint8_t)(ht + 4u);
+        }
+        ov_set_oam(2u, hy, hx, ht, 0x00u);
+        ov_set_oam(3u, hy, (uint8_t)(hx + 8u), (uint8_t)(ht + 2u), 0x00u);
+
+        slot = 4u;
+        for (r = 0u; r < 3u; r++) {
+            uint8_t by = (uint8_t)(0x18u + (uint8_t)(r << 4));
+            for (c = 0u; c < 6u; c++) {
+                uint8_t bx = (uint8_t)(0x70u + (uint8_t)(c << 3));
+                uint8_t bt = (uint8_t)(0x16u + (uint8_t)((slot - 4u) << 1));
+                ov_set_oam(slot++, by, bx, bt, 0x80u);
+            }
+        }
+
+        if (qidx == 3u && prog >= 1u) {
+            uint8_t n = (prog > 9u) ? 9u : prog;
+            uint8_t base = QC_Q4_FAIRY_START[n - 1u];
+            uint8_t ft = ((anim_tick & 0x10u) != 0u) ? 0x64u : 0x60u;
+            for (i = 0u; i < n && (uint8_t)(slot + 2u) <= 40u; i++) {
+                uint8_t fy = QC_Q4_FAIRY_POS[base + i][0];
+                uint8_t fx = QC_Q4_FAIRY_POS[base + i][1];
+                ov_set_oam(slot++, fy, fx, ft, 0x10u);
+                ov_set_oam(slot++, fy, (uint8_t)(fx + 8u), (uint8_t)(ft + 2u), 0x10u);
+            }
+        }
+
+        for (i = slot; i < 40u; i++) {
+            move_sprite(i, 0u, 0u);
+        }
     } else {
-        /* DUNGEON_OV_POPUP_SCAN / OUTCOME: clear OAM */
+        /* DUNGEON_OV_POPUP_SCAN / OUTCOME_OVER: clear OAM */
         for (i = 0u; i < 40u; i++) {
             move_sprite(i, 0u, 0u);
         }

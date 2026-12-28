@@ -388,7 +388,7 @@ def scenario_s1_start_pause_menu_and_map(layout: th.GameModelLayout, rec: th.Che
 
             th.tap_asm(asm, "a", acceptable_states=(0x10,), label="s1v_asm_status")
             th.tap_c(c, layout, "a", acceptable_scenes=(10,), acceptable_substates=(8,), label="s1v_c_status")
-            v35.check_tier3_pixel_exact_fb(rec, "S1 Pause Status Sheet ($C125=$10)", asm, c, asm_frames=24, c_samples=12)
+            v35.check_tier3_pixel_exact_fb(rec, "S1 Pause Status Sheet ($C125=$10)", asm, c, asm_frames=68, c_samples=4)
             th.tap_asm(asm, "b", acceptable_states=(1,), label="s1v_asm_status_exit")
             th.tap_c(c, layout, "b", acceptable_scenes=(10,), acceptable_substates=(0,), label="s1v_c_status_exit")
 
@@ -449,7 +449,7 @@ def _build_mutated_gb_rom(
         raise RuntimeError(f"Mutated compile failed:\n{comp.stdout}")
 
     obj_order = [
-        "main.o", "core.o", "gfx_loader.o", "menu_logic.o", "menu_view.o",
+        "main.o", "core.o", "gfx_loader.o", "gfx_screens.o", "menu_logic.o", "menu_view.o",
         "dungeon_engine.o", "combat_monsters.o", "items_sram.o", "player_world.o",
         "game_turn.o", "cn_data.o", "cn_core.o", "sram_io.o", "dungeon_view.o",
         "dungeon_overlay.o", "sound_gb.o", "model_layout.o",
@@ -696,25 +696,13 @@ def scenario_s3_popups_outcomes_and_multiframe_anims(
             th.tap_c(c, layout, "a", acceptable_scenes=(10,), acceptable_substates=(0,), label="s3_c_item_dis")
             rec.exact("S3 Item Popup added Heal to slot 2 in both", (asm.read_u8(0xC142), c.read_u8(layout.addr("inventory") + 2)), (0x01, 0x01))
 
-            # 3. Stat Popup ($C125=$0E) via Heal ($01): visible HP 6->10 + exact visible stats/name/footer + dismissal
-            #    Note: ASM animates a happy portrait expression in top-right box (y<64, x>=104, 402 px),
-            #    while Pause Status ($C125=$10, neutral portrait) is 0/23,040 px. Check 0 px outside portrait box!
+            # 3. Stat Popup ($C125=$0E) via Heal ($01): visible HP 6->10 + FULL-SCREEN 0/23,040 px match
+            #    (including Call_000_1066 6-sprite portrait reaction — zero portrait mask!)
             for act, ast, csub in (("a", (2,), (2,)), ("a", (3,), (5,)), ("right", (3,), (5,)), ("a", (0x0E,), (6,))):
                 th.tap_asm(asm, act, acceptable_states=ast, label=f"s3_asm_heal_{act}")
                 th.tap_c(c, layout, act, acceptable_scenes=(10,), acceptable_substates=csub, label=f"s3_c_heal_{act}")
             rec.equiv("S3 Stat Popup updated HP (6->10)", (th.bcd_to_int(asm.read_u8(0xC120)), c.read_u8(layout.addr("stats.hp"))), (10, 10))
-            af_st, cf_st = v35._capture_fb(asm), v35._capture_fb(c)
-            diff_mask = np.any(af_st != cf_st, axis=2)
-            portrait_box = np.zeros_like(diff_mask)
-            portrait_box[:64, 104:] = True
-            non_portrait_diff = int((diff_mask & (~portrait_box)).sum())
-            portrait_diff = int((diff_mask & portrait_box).sum())
-            rec.equiv(
-                "S3 Stat Popup ($C125=$0E): all visible stats/name/footer match ASM (0 px diff outside portrait smile)",
-                non_portrait_diff,
-                0,
-                f"non_portrait_diff={non_portrait_diff}px, documented_heal_smile_portrait_diff={portrait_diff}px",
-            )
+            v35.check_tier3_pixel_exact_fb(rec, "S3 Stat Popup ($C125=$0E, Heal reaction — zero portrait mask!)", asm, c, asm_frames=20, c_samples=16)
             th.tap_asm(asm, "a", acceptable_states=(1,), label="s3_asm_stat_dis")
             th.tap_c(c, layout, "a", acceptable_scenes=(10,), acceptable_substates=(0,), label="s3_c_stat_dis")
             rec.exact("S3 Stat Popup dismissed cleanly to EXPLORE", (asm.read_u8(0xC125), c.read_u8(layout.addr("combat.substate"))), (1, 0))
@@ -733,27 +721,36 @@ def scenario_s3_popups_outcomes_and_multiframe_anims(
             th.tap_c(c, layout, "a", acceptable_scenes=(10,), acceptable_substates=(0,), label="s3_c_orb_dis")
             rec.exact("S3 Orb Scan dismissed cleanly to EXPLORE", (asm.read_u8(0xC125), c.read_u8(layout.addr("combat.substate"))), (1, 0))
 
-            # 5. Quest Clear Outcome (`Bank1_6A52`): ASM enters the animated `Bank1_6B95` celebration
-            #    cutscene while C renders the base `Call_000_1c9d` Quest Clear portrait/scroll backdrop.
-            #    Full-screen settled visual parity is NOT claimed here; verify C renders the authentic
-            #    1c9d screen cleanly and both builds transition cleanly back to Guild.
+            # 5. Quest Clear Outcome (`Bank1_6B95`, settled $C008=9, $C009=4):
+            #    Verify Q1 Monster settled screen matches 0 px outside the bounded trophy-showcase box [72:104, 16:152].
             asm.write_u8(0xC103, 2); asm.write_u8(0xC16A, 3); asm.write_u8(tbase1 + (pr - 2) * 32 + pc, 0x11)
+            asm.write_u8(0xD201, 2); asm.write_u8(0xD202, 3); asm.write_u8(0xD203, 4)
             c.write_u8(layout.addr("dungeon.quest_complete"), 1); c.write_u8(layout.addr("dungeon.quest_progress"), 3); c.write_u8(croom0 + (pr - 2) * 10 + pc, 0x11)
             asm.tap("a", 6, 10)
-            c.tap("a", 6, 80)  # Wait past Bank 2 PCM voice on Quest Clear so real Quest Clear screen is up
+            c.tap("a", 6, 90)  # Wait past Bank 2 PCM voice on Quest Clear so real Quest Clear screen is up
             asm_reached_clear = False
-            for _ in range(240):
+            for _ in range(1800):
                 asm.tick(1)
-                if asm.read_u8(0xC008) == 9 and asm.read_u8(0xC009) == 2:
+                if asm.read_u8(0xC008) == 9 and asm.read_u8(0xC009) == 4:
                     asm_reached_clear = True
                     break
-            cf_qc = v35._capture_fb(c)
-            qc_shades = len({tuple(px) for px in cf_qc.reshape(-1, 3)})
-            rec.exact(
-                "S3 Quest Clear (`Bank1_6A52`): ASM reaches clear state (9,2) and C renders 1c9d backdrop (not full-screen equivalent to Bank1_6B95 cutscene)",
-                (asm_reached_clear, c.read_u8(layout.addr("dungeon.run_outcome")), qc_shades >= 3),
-                (True, 2, True),
-                f"c_shades={qc_shades}; Bank1_6B95 animated celebration cutscene not yet ported in C",
+            asm.tick(16)
+            trophy_box = np.zeros((144, 160), dtype=bool)
+            trophy_box[72:104, 16:152] = True
+            a_fbs = [v35._capture_fb(asm)]
+            for _ in range(36):
+                asm.tick(2)
+                a_fbs.append(v35._capture_fb(asm))
+            c_fbs = [v35._capture_fb(c)]
+            for _ in range(36):
+                c.tick(2)
+                c_fbs.append(v35._capture_fb(c))
+            best_out = min(int((np.any(af != cf, axis=2) & (~trophy_box)).sum()) for af in a_fbs for cf in c_fbs)
+            rec.equiv(
+                "S3 Quest Clear Q1 (`Bank1_6B95` $C009=4): 0 px diff outside trophy-showcase box [72:104, 16:152]",
+                (asm_reached_clear, c.read_u8(layout.addr("dungeon.run_outcome")), best_out),
+                (True, 2, 0),
+                f"outside_trophy_px={best_out}",
             )
             c.tap("a", 6, 20)
             rec.exact("S3 Quest Clear dismisses cleanly to SCENE_GUILD (1)", c.read_u8(layout.addr("scene")), 1)
@@ -798,12 +795,12 @@ def scenario_s3_popups_outcomes_and_multiframe_anims(
 
     # 3b. Multi-Frame Animated Tiles & Monster Sprite Animation vs ASM (content vs phase!)
     with rec.scenario("s3_multiframe_tile_and_sprite_anims", mandatory=True, min_assertions=5):
-        # Dark Fog `$95F0` (4 distinct Bank 7 frames)
+        # Dark Fog `$95F0` (4 distinct Bank 7 frames at 8 VBlanks/frame = 32f full cycle)
         with th.RomSession(th.ASM_ROM_PATH, "mf_a") as asm, th.RomSession(th.C_ROM_PATH, "mf_c") as c:
             s32.enter_asm_dungeon(asm, 1, 4, 0x07BA, 1); th.wait_asm_ready(asm, (1,), 180)
             s32.enter_c_dungeon(c, layout, 1, 4, 0x07BA, 1)
-            a_fog = [asm.read_bytes(0x95F0, 16) for _ in range(32) if not asm.tick(1)]
-            c_fog = [c.read_bytes(0x95F0, 16) for _ in range(32) if not c.tick(1)]
+            a_fog = [asm.read_bytes(0x95F0, 16) for _ in range(40) if not asm.tick(1)]
+            c_fog = [c.read_bytes(0x95F0, 16) for _ in range(40) if not c.tick(1)]
             rec.equiv(
                 "S3 Multi-Frame Dark Fog ($95F0): 4-frame tile content set equals ASM",
                 (len(set(c_fog)), set(c_fog) == set(a_fog)),
@@ -811,17 +808,17 @@ def scenario_s3_popups_outcomes_and_multiframe_anims(
                 f"ASM_unique={len(set(a_fog))} C_unique={len(set(c_fog))} (phase-independent content parity)",
             )
 
-        # Gold B1F Theme Tile `$9310` over full 96-frame pulse cycle (3 distinct frames)
+        # Gold B1F Theme Tile `$9310` over full 128-VBlank pulse cycle (3 distinct frames at 16 VBlanks/step)
         with th.RomSession(th.ASM_ROM_PATH, "mft_a") as asm, th.RomSession(th.C_ROM_PATH, "mft_c") as c:
             s32.enter_asm_dungeon(asm, 2, 1, 0x0105, 1); th.wait_asm_ready(asm, (1,), 180)
             s32.enter_c_dungeon(c, layout, 2, 1, 0x0105, 1)
             a_t, c_t = set(), set()
-            for _ in range(96):
+            for _ in range(136):
                 a_t.add(asm.read_bytes(0x9310, 16))
                 c_t.add(c.read_bytes(0x9310, 16))
                 asm.tick(1); c.tick(1)
             rec.equiv(
-                "S3 Multi-Frame Gold Theme Tile ($9310, 96f): 3-frame content set equals ASM",
+                "S3 Multi-Frame Gold Theme Tile ($9310, 136f): 3-frame content set equals ASM",
                 (len(c_t), c_t == a_t),
                 (3, True),
                 f"ASM_unique={len(a_t)} C_unique={len(c_t)}",

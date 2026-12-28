@@ -1,0 +1,130 @@
+# Cave Noire C Port — Visual Parity Inventory
+
+This document catalogs every screen, HUD element, dungeon overlay, popup, outcome screen, dungeon theme, animation, documented original-ROM quirk, and non-compared transient cutscene in the Cave Noire GBDK-2020 C port (`c_src/cave_noire_c.gb` / `c_src/cave_noire_c_deterministic.gb`) compared against the unmodified English ASM oracle (`src/game.gb` / `src/asm_deterministic.gb`).
+
+Every classification below is enforced automatically by `tools/verify_visual_parity.py` (`visual_parity` mandatory suite in `tools/run_tests.py`), `tools/verify_dual_parity.py`, `tools/paired_session.py`, `tools/verify_c_step3_5_visual.py`, and `tools/verify_c_step3_5_1.py`.
+
+---
+
+## Classification Taxonomy
+
+| Classification | Exact Definition |
+| --- | --- |
+| **`PIXEL-EXACT`** | `0 / 23,040` differing pixels (`160×144` RGB framebuffer) on a single settled frame vs. ASM. |
+| **`ANIM-CYCLE`** | `0 / 23,040` minimum differing pixels across a phase-aligned frame pair within the active animation/blink cycle vs. ASM. |
+| **`FRAME-LOCKED-CADENCE`** | Verified live VBlank-to-VBlank period/half-period parity between ASM and C (measured directly over consecutive PyBoy VBlanks), in addition to identical animated tile/sprite content sets. |
+| **`ANIM-FROZEN-PHASE`** | In dungeon substates where both ASM and C freeze monster idle frames on entry (`TARGET_ADJ`, `AIM_CURSOR`, `ADJ_ITEM`, `POPUP_ORB` when monsters are present): `0` differing pixels across ALL BG, HUD (`y >= 128`), player, and reticule/overhead pixels outside frozen monster cells, plus exact 4-corner reticule OAM parity. |
+| **`DOCUMENTED-EXCEPTION`** | Strictly bounded, mathematically verified pixel mask tied to a specific documented original-ROM bug or an explicitly unported sub-region (such as Q1 Monster Quest Clear's cycling trophy-parade showcase), with `0` differing pixels everywhere outside the exact mask and dedicated negative controls proving outside/adjacent corruption fails. |
+| **`NOT-MEASURED-LIVE`** | Code-verified against ASM disassembly only; unreachable in standard dungeon gameplay (e.g., Ending-only animation mode) and not measured live at runtime. |
+| **`NOT-COMPARED`** | Explicitly disclosed transient cutscene/animation or unported sub-region not compared pixel-for-pixel (never hidden behind a tolerance). |
+
+---
+
+## 1. Menus & Title Screens
+
+| Screen / Substate | ASM Provenance | C Implementation | Classification | Verified Diff |
+| --- | --- | --- | --- | --- |
+| Settled Cave Noire Title Screen (`$C008=1, $C009=2..4`) | `Call_000_1ec3` / `Call_000_1f15` (Bank 6 `$4000`, Bank 2 `$4055`, Bank 5 `$7E4E`→`$9860`, Bank 5 `$404A`, `"PUSH START KEY"` at `$99E3`, `"©KONAMI 1991"` at `$9964`) | `gfx_load_title_banner_screen()` (`c_src/gfx_screens.c`, Bank 14) | **`PIXEL-EXACT`** | `0 / 23,040 px` |
+| Guild Menu (`$C008=4, $C009=2`) | `Bank1_6487` / `Call_000_1c7f` | `gfx_load_guild_screen()` + `draw_guild_sprites()` | **`PIXEL-EXACT`** | `0 / 23,040 px` |
+| Config Submenu — Options 1..3 & Confirm OK/NO (`$C008=4, $C009=3`) | `Bank1_67B0` / `Call_000_1c49` + Bank 1 `$6896` sprite text | `gfx_load_config_menu_screen()` + `draw_config_menu_sprites()` | **`PIXEL-EXACT`** | `0 / 23,040 px` |
+| Avatar Select — Pentaro & Hinako (`$C008=4, $C009=5`) | `Bank1_6231` / `Call_000_1bf5` + Bank 1 `$62C4` | `gfx_load_name_entry_screen()` + `draw_config_avatar_sprites()` | **`PIXEL-EXACT`** | `0 / 23,040 px` |
+| Name Entry Grid (`$C008=4, $C009=6`) | `Bank1_6303` / `Call_001_63af` | `gfx_load_name_entry_screen()` + `draw_config_name_sprites()` | **`PIXEL-EXACT`** | `0 / 23,040 px` |
+| Guild Stats Overlay Pages 1 & 2 (`$C008=4, $C009=7..8`) | `Bank1_7812` / `Call_000_1a9a` | `gfx_load_guild_stats_screen()` + `menu_view_enter_guild_stats()` | **`PIXEL-EXACT`** | `0 / 23,040 px` |
+| Quest Select Map (`$C008=5, $C009=2`) | `Bank1_5F7D` / `Call_000_1bc5` | `gfx_load_quest_select_screen()` + `draw_quest_select_sprites()` | **`ANIM-CYCLE`** | `0 / 23,040 px` (16f bracket blink) |
+| Level Select (`$C008=5, $C009=3`) | `Bank1_5F7D` / `$6030` | `draw_quest_select_sprites()` | **`ANIM-CYCLE`** | `0 / 23,040 px` (16f 4-corner bracket blink, solid arrow `0x1C/0x1E`) |
+| Quest Confirm Scroll — All 4 Quests (`$C008=5, $C009=5`) | `Bank1_60FB` / `Call_000_1bd7` + Bank 6 `$7C43` EN text | `gfx_load_quest_confirm_screen_for()` + `draw_quest_confirm_sprites()` | **`PIXEL-EXACT`** | `0 / 23,040 px` |
+| Character Sheet (`$C008=5, $C009=7`) | `Call_001_5d75` / `Call_000_1b5d` + `Call_001_5e2b` 32f eyes | `gfx_load_character_sheet_screen()` + `draw_character_sheet_sprites()` | **`ANIM-CYCLE`** | `0 / 23,040 px` (32f eye cycle `{$70,$78,$74,$7C}`) |
+| Item Loadout — All 4 Revealed Items (`$C008=6, $C009=1`) | `Bank1_5E88` / `Call_000_1b9f` + Bank 3 `$7EA3` | `gfx_load_item_loadout_screen()` + `draw_item_loadout_sprites()` | **`PIXEL-EXACT`** | `0 / 23,040 px` |
+
+---
+
+## 2. Dungeon Themes, Fog-of-War, HUD & Overlays
+
+| Visual Surface | ASM Provenance | C Implementation | Classification | Verified Diff |
+| --- | --- | --- | --- | --- |
+| Theme 0 (Monster), Theme 1 (Gold), Theme 2 (Orb), Theme 3 (Fairy) Lit Rooms | Bank 5 `$4000/$4006/$400C/$4012`, Bank 2 `$63E0` metatiles | `load_dungeon_vram_tiles()` + `draw_active_room_bg()` (`c_src/dungeon_view.c`) | **`ANIM-CYCLE`** (or `DOCUMENTED-EXCEPTION` when `$9497` quirk fires) | `0 / 23,040 px` |
+| Dark Floor Fog-of-War + 3×3 Reveal + Glowing Eyes | Bank 1 `$4CE6-$4D11` (`$8C/$46/$48/$4A`) | `draw_active_room_bg()` + `DARK_EYE_OAM_*` | **`ANIM-CYCLE`** | `0 / 23,040 px` |
+| Bottom 2-Row HUD (`y >= 128`): HP/MaxHP, Quest Progress/Target, Floor Digits | `Call_000_2ae6` / `Call_000_2c52` | `draw_dungeon_hud()` + `dungeon_view_update_sprites()` | **`PIXEL-EXACT`** | `0 px` across `y >= 128` |
+| HUD Status/Buff Icons: Poison (`$96..$99` + turns `$9A2C`), Attack/Defense/Cloak (`$A8..$AB` + vertical turns `$9A0F/$9A2F`, Cloak hero `+0x30` silhouette tiles), Active Item (`$AC..$AF`) | `Call_000_2bc2` / `Call_000_2c45` / `Call_000_32b9` (`$32E5`) | `draw_dungeon_hud()` + `dungeon_view_update_sprites()` | **`PIXEL-EXACT`** | `0 / 23,040 px` |
+| Overhead Icons: Secret `?` (`$42`), Crack `!!` (`$5A`), Trap (`$56`), Orb Scan (`$70/$74/$78`) | `Call_000_330d` / `Call_000_332d` (OBP1) | `dungeon_view_update_sprites()` | **`PIXEL-EXACT`** | `0 / 23,040 px` |
+| Targeting & Aim Reticules (`TARGET_ADJ`, `AIM_CURSOR`, `ADJ_ITEM`) — 1×1, 1×2, 2×1, 2×2 | Bank 1 `$580F-$58D4` (`$2C`/`$2E`, 16f blink) | `dungeon_view_update_sprites()` | **`ANIM-CYCLE`** / **`ANIM-FROZEN-PHASE`** | `0 px` outside frozen monsters + exact 4-corner OAM |
+| Dungeon Item Menu — Action (`$C125=2`) & 2×4 Slot Grid (`$C125=3`) | `Bank1_4DBF`, Bank 0 `$3A33/$3A50/$3B4E` | `gfx_load_dungeon_item_menu_bg()` + `DUNGEON_OV_ITEM_MENU` | **`ANIM-CYCLE`** | `0 / 23,040 px` |
+| Pause Menu (`$C125=$0F`, Map/Status/BGM ON-OFF/Retire) | `Bank1_650F` / `Call_001_6535` | `gfx_load_pause_menu_bg()` + `DUNGEON_OV_PAUSE_MENU` | **`PIXEL-EXACT`** | `0 / 23,040 px` |
+| Pause Visited Floor Map (`$C125=$11`) | `Call_001_661e` / `Call_001_6637` / `Call_001_6737` | `gfx_load_floor_map_bg()` + `ov_draw_floor_map_grid()` | **`PIXEL-EXACT`** | `0 / 23,040 px` |
+| Pause Status Sheet (`$C125=$10`, incl. Poison footer `$1A/$1C` & 32f eye blink) | `Call_001_5e2b` / `Call_001_5e46` | `DUNGEON_OV_POPUP_STAT` (`SUBSTATE_PAUSE_STATUS`) | **`ANIM-CYCLE`** | `0 / 23,040 px` |
+
+---
+
+## 3. Popups & Terminal Outcome Screens
+
+| Screen / Popup | ASM Provenance | C Implementation | Classification | Verified Diff |
+| --- | --- | --- | --- | --- |
+| Gold Pickup Popup (`$C125=4`) | `Jump_001_5003` / `Call_000_1af2` | `gfx_load_pickup_gold_bg()` + `DUNGEON_OV_POPUP_GOLD` | **`PIXEL-EXACT`** | `0 / 23,040 px` |
+| Item Pickup Popup (`$C125=5`) | `Bank1_503F` / `Call_000_1b16` | `gfx_load_pickup_item_bg()` + `DUNGEON_OV_POPUP_ITEM` | **`ANIM-CYCLE`** | `0 / 23,040 px` |
+| Stat Popup (`$C125=$0E`) — Heal (`$01`, kind 0), MaxHP (`$12`, kind 1), Attack/Sword (`$08`, kind 2), Defense/Shield (`$09`, kind 3), Luck (`$06`, kind 4), Antidote (`$02`, kind 5), Heal-B (`$0B`, kind 6) + Poison Footer Icon (`$1A/$1C`) | `Call_001_5d96` + `Call_001_5e46` + `Call_000_1066` (Bank 3 `$7D7F`/`$7E05` 6-sprite reactions, 8f/16f) | `DUNGEON_OV_POPUP_STAT` (`combat.stat_popup_kind`) | **`ANIM-CYCLE`** | **`0 / 23,040 px`** (zero portrait mask!) |
+| Orb Scan (`$C125=$18`, live room + HUD `$AC..$AF` + overhead icon) | `Bank1_44E4`, Bank 0 `$330D`, `Call_000_2bc2` | `draw_dungeon_hud()` + `dungeon_view_update_sprites()` | **`PIXEL-EXACT`** / **`ANIM-CYCLE`** / **`ANIM-FROZEN-PHASE`** | `0 / 23,040 px` (full screen incl. HUD) |
+| Quest Clear — Q2 Gold (`$C008=9, $C009=4`) | `Bank1_6AFC` + `Bank1_6B95` (name `$9845`, gold bags `$9920`/coins `$9960`, hero `(0x89,0x2A)` 32f, 18-sprite banner) | `gfx_load_quest_clear_screen()` + `DUNGEON_OV_OUTCOME_CLEAR` | **`ANIM-CYCLE`** | **`0 / 23,040 px`** |
+| Quest Clear — Q3 Orb (`$C008=9, $C009=4`) | `Bank1_6AFC` + `Bank1_6B95` (name `$9845`, orbs `$9940`, hero `(0x60, QC_Q3_HERO_X[n-1])` 32f, 18-sprite banner) | `gfx_load_quest_clear_screen()` + `DUNGEON_OV_OUTCOME_CLEAR` | **`ANIM-CYCLE`** | **`0 / 23,040 px`** |
+| Quest Clear — Q4 Fairy (`$C008=9, $C009=4`) | `Bank1_6AFC` + `Bank1_6B95` (name `$9845`, hero `(0x89,0x76)` `$54/$56↔$58/$5A` 32f, 18-sprite banner, Bank 3 `$6F4C` fairy positions 16f flap) | `gfx_load_quest_clear_screen()` + `DUNGEON_OV_OUTCOME_CLEAR` | **`ANIM-CYCLE`** | **`0 / 23,040 px`** |
+| Quest Clear — Q1 Monster (`$C008=9, $C009=4`) | `Bank1_6AFC` + `Bank1_6B95` + `Bank1_6F8B` (LY-IRQ trophy monster parade) | `gfx_load_quest_clear_screen()` + `DUNGEON_OV_OUTCOME_CLEAR` (trophy-parade showcase inside box is NOT ported) | **`DOCUMENTED-EXCEPTION`** (`NOT-COMPARED` inside `[72:104, 16:152]`) | `0 / 18,688 px` outside unported trophy box `[y=72..103, x=16..151]` |
+| Game Over — Avatar 0 (Pentaro, `$C008=10, $C009=2`) | `Bank1_70AE` / `Call_000_1dde` (Bank 6 `$7D0F` 879B RLE) | `gfx_load_game_over_screen(0)` | **`DOCUMENTED-EXCEPTION`** | `0 / 23,032 px` outside exact 8-px `$936F` quirk (`y=127, x=80..87`) |
+| Game Over — Avatar 1 (Hinako, `$C008=10, $C009=2`) | `Bank1_70AE` / `Call_000_1dde` + Bank 6 `$7D15` | `gfx_load_game_over_screen(1)` | **`PIXEL-EXACT`** | **`0 / 23,040 px`** |
+
+---
+
+## 4. Animation Cadence & Timing Parity (`FRAME-LOCKED-CADENCE`)
+
+In ASM, the live dungeon main loop runs on a 2-VBlank split (`$C025` in `jr_000_0210`), driving `Call_000_20cd_UpdateTileAnimations`, monster idle ticks, and reticule blinks at an effective **30 Hz** tick rate. C locks all dungeon tile animations, monster idle toggles, and overlay/reticule timers directly to GBDK's hardware 60 Hz VBlank ISR counter (`sys_time`), ensuring frame-locked VBlank cadence parity regardless of per-room monster count.
+
+| Animation | ASM Provenance | Measured ASM Period (VBlanks) | Measured C Period (VBlanks) | Classification |
+| --- | --- | --- | --- | --- |
+| Dark-Fog Tile `$95F0` (4 Bank 7 frames) | `Call_000_20cd` (`t & 3 == 3` at 30 Hz) | `8` VBlanks / step (`32`f full cycle) | `8` VBlanks / step (`32`f full cycle, ±1f `vmemcpy` jitter, 0 drift) | **`FRAME-LOCKED-CADENCE`** |
+| Theme Tile Anim Mode 1 (Theme 0 `$9310`/`$9320`, 8-step scroll) | `Call_000_20ec` (even ticks at 30 Hz) | `4` VBlanks / step (`32`f cycle) | `4` VBlanks / step (`32`f cycle) | **`FRAME-LOCKED-CADENCE`** |
+| Theme Tile Anim Mode 2 (Theme 1 `$9290`/`$92A0`, 8-step scroll) | `Call_000_2108` (even ticks at 30 Hz) | `4` VBlanks / step (`32`f cycle) | `4` VBlanks / step (`32`f cycle) | **`FRAME-LOCKED-CADENCE`** |
+| Theme Tile Anim Mode 3 (Theme 3 `$93F0` + `$9400` 8-bit rot) | `Call_000_2124` (even ticks at 30 Hz) | `16` VBlanks / step (`64`f `$93F0`, `128`f `$9400`) | `16` VBlanks / step (`64`f `$93F0`, `128`f `$9400`) | **`FRAME-LOCKED-CADENCE`** |
+| Theme Tile Anim Mode 4 (Theme 2 `$93F0`, 4-frame) | `Call_000_217d` (even ticks at 30 Hz) | `8` VBlanks / step (`32`f cycle) | `8` VBlanks / step (`32`f cycle) | **`FRAME-LOCKED-CADENCE`** |
+| Theme Tile Anim Modes 6–9 (Themes 0–3 `$9480`/`$9310`/`$94F0`/`$9500`, 8-entry pulse) | `Call_000_21bf..$21e3` (`(++c25c >> 2) & 7` at 15 Hz) | `16` VBlanks / step (`128`f cycle) | `16` VBlanks / step (`128`f cycle) | **`FRAME-LOCKED-CADENCE`** |
+| Theme Tile Anim Mode 10 (`$9320` + `$9330` at `$D720+off`) | `Call_000_2201` (Ending-only in ASM; never used in dungeon rooms; fixed `$D720` offset for `$9330`) | `32` VBlanks (disassembly, unmeasured live) | `32` VBlanks (code-verified, unmeasured live) | **`NOT-MEASURED-LIVE`** (code-verified only; Ending-only in ASM) |
+| Monster 2-Frame Idle Toggle | Bank 1 `Call_001_4bb5` (30 Hz bit 4) | `32` VBlanks half-period (`64`f cycle) | `32` VBlanks half-period (`64`f cycle) | **`FRAME-LOCKED-CADENCE`** |
+| Targeting / Aim Reticule Blink (`$2C`/`$2E`) | Bank 1 `$580F` (30 Hz bit 3) | `16` VBlanks half-period (`32`f cycle) | `16` VBlanks half-period (`32`f cycle) | **`FRAME-LOCKED-CADENCE`** |
+| Quest Select & Level Select 4-Corner Bracket Blink (`0x16`, arrow `0x1C/0x1E` solid) | Bank 1 `$5F7D` (60 Hz bit 4) | `16` VBlanks half-period (`32`f cycle) | `16` VBlanks half-period (`32`f cycle) | **`FRAME-LOCKED-CADENCE`** |
+| Item Menu Hand (`$C125=2`) & Slot Box (`$C125=3`) Blink | Bank 0 `$3A33` / `$3A50` (60 Hz bit 3) | `8` VBlanks half-period (`16`f cycle) | `8` VBlanks half-period (`16`f cycle) | **`FRAME-LOCKED-CADENCE`** |
+| Stat Popup 6-Sprite Portrait Reaction | `Call_000_1066` (60 Hz bit 3 for kinds 0..5, bit 4 for kind 6) | `8`f (kind 0 Heal) / `16`f (kind 6 Heal-B) | `8`f (kind 0 Heal) / `16`f (kind 6 Heal-B) | **`FRAME-LOCKED-CADENCE`** |
+| Character Sheet & Pause Status Eye Blink | `Call_001_5e2b` (60 Hz `(tick >> 5) & 3`) | `32` VBlanks / frame (`128`f cycle) | `32` VBlanks / frame (`128`f cycle) | **`FRAME-LOCKED-CADENCE`** |
+| Quest Clear Standing Hero & Q4 Rescued Fairy Flap | `Bank3_6E5A` (32f) / `Call_001_6f6d` (16f) | `32`f hero / `16`f fairy | `32`f hero / `16`f fairy | **`FRAME-LOCKED-CADENCE`** |
+
+---
+
+## 5. Documented Original-ROM Quirks & Strictly Bounded Exceptions (`DOCUMENTED-EXCEPTION`)
+
+1. **Warp-Absent VRAM `$9497` Quirk (`Call_000_2a46` / `Call_000_2a6c`):**
+   - **Condition:** Active floor has no warp pair (`$C427 == $FF`), ASM `$9497 == 0x20`, C `$9497 != 0x20`, and all other 15 bytes of tile `0x49` (`$9490..$9496`, `$9498..$949F`) match identically.
+   - **Root Cause:** Konami's 1991 ASM omits a bounds check when `$C427 == $FF`, indexing past the `$2047`/`$206B` room-address table so `BC = $9497` and writing `A = $20` (`TILE_WARP`) directly into live VRAM row 3, plane 1 of BG tile `0x49` (e.g., `0xE7 → 0x20` on Theme 0, corrupting 5 pixel columns `{0,1,5,6,7}` on row 3 of tile `0x49`).
+   - **Mask & Negative Control:** Masks ONLY the exact differing bit-columns `(c_9497 ^ 0x20)` on row 3 (`y = tr * 8 + 3`) of tile `0x49`. Negative controls (`verify_dual_parity.py` P6-N7b) prove corrupting adjacent row 2 (`$9495`) or unmasked columns on the same row (`$9496`) FAILS parity.
+
+2. **Game Over Avatar 0 Uninitialized VRAM `$936F` Quirk (`Call_000_1dde`):**
+   - **Condition:** Avatar 0 (Pentaro) Game Over (`$C008=10, $C009=2`), BG cell `(15, 10)` uses tile `0x36`, ASM `$936F != 0`, C `$936F == 0`.
+   - **Root Cause:** Bank 6 `$7D0F` RLE stream is 879 bytes (`$9000..$936E`), stopping 1 byte short of the last byte of tile `0x36` (`$936F`, row 7 plane 1). Because ASM does not clear VRAM before `Call_000_1dde`, stale `0xFF` from the dungeon tileset leaks onto the 8 pixels `y=127, x=80..87`. Avatar 1 (Hinako) overwrites tile `0x36` via Bank 6 `$7D15` and is `0 / 23,040 px` `PIXEL-EXACT`.
+   - **Mask & Negative Control:** Masks ONLY the exact 8 pixels `y=127, x=80..87` (`23,032 / 23,040 px` strictly checked). Negative control (`verify_visual_parity.py` V5-7) proves corrupting adjacent pixel `y=126` or `x=79` FAILS parity.
+
+3. **Quest Clear Q1 Monster Trophy Showcase (`Bank1_6F8B`, `$C008=9, $C009=4` — Unported Sub-Region):**
+   - **Condition:** Settled Quest Clear for Quest 1 (Monster) only.
+   - **Root Cause & Honesty Disclosure:** ASM runs a continuous LY scanline-IRQ + suppressed-`$16DE` cosmetic RNG monster trophy-parade showcase inside the center area (`y=72..103, x=16..151`: BG monster portrait at `$9922..$9965` and trophy index/name/HP/ATK/DEF OAM at `$DA60..$DA9F`). **C intentionally does NOT port this cycling monster trophy-parade showcase** — so the `4,352 px` sub-region `[y=72..103, x=16..151]` is unported / **`NOT-COMPARED`**.
+   - **Mask & Negative Control:** Masks ONLY `[y=72..103, x=16..151]` (`4,352 px`). All remaining `18,688 px` outside the box (centered player name, kill count, 18-sprite QUEST CLEAR banner, standing hero toggling every 32f, brick borders, candles/floor) ARE verified `0 px` diff. Negative control (`verify_visual_parity.py` V5-6) proves corrupting a representative outside-box tile (`$9845` player name) FAILS parity.
+
+4. **Post-`CLEARED` (`$C008=9, $C009=4`) ASM WRAM Scratch-Reuse State Exception (`tools/diff_engine.py`, `tools/paired_session.py`):**
+   - Because Quest Clear visual parity now runs live after ASM reaches `$C008=9, $C009=4`, ASM's celebration setup has already reused specific dungeon WRAM buffers as scratch (empirically verified across Q1–Q4):
+     - **Q1 Monster:** overwrites ONLY room 1 tilemap (`$C800`, `active_room == 1`) and monster slot 0 (`$C5C0..$C5CF`, `Call_001_7016` trophy stats). Rooms `2..room_count`, monster slots `1..35`, and `dark_rows` (`$C460+`) are untouched and remain compared.
+     - **Q2 Gold & Q3 Orb:** clobbers NOTHING (`active_room_tiles`, `all_rooms`, `dark_rows`, and all 36 monster slots remain compared!).
+     - **Q4 Fairy:** On a 0-kill clear (`$C16A == 0`), `Call_000_16b2` wraps 256 iterations × 2 bytes = exact 512 bytes (`$C800..$C9FF`), overwriting **Rooms 1–6** (`$2049..$2053`). Rooms `7..9` (`$CA00..$CAFD`), `dark_rows` (`$C460+`), and all 36 monster slots are untouched and remain compared.
+   - Both `tools/diff_engine.py` and `tools/paired_session.py` restrict the post-`CLEARED` skip strictly to those exact clobbered buffers (also documented in `docs/STATE_PARITY_INVENTORY.md`).
+
+---
+
+## 6. Explicitly Non-Compared Transient Cutscenes (`NOT-COMPARED`)
+
+The following transient, non-interactive cutscenes are explicitly disclosed as `NOT-COMPARED` (C executes immediate state transitions or renders the settled interactive screen directly, preserving exact gameplay state and RNG call-stream parity):
+
+- **Konami Boot Logo & Pre-Title Crawl (`$C008=0, $C009=0..1` and `$C008=1, $C009=0..1`):** C boots directly to the settled Cave Noire Title Screen (`$C008=1, $C009=2..4`, which IS verified `0 / 23,040 px` `PIXEL-EXACT`).
+- **Synchronous In-Dungeon Action Cutscenes:** Per-turn melee slash/hit flash frames, Fire/Faigaa/Change spell particle animations, Fairy Cage unlock celebration animation, Staircase fade/wipe transitions, Stat Popup 1-pt/16f incremental number roll-up frames, and Antidote's `$C51C=$40` (~67f) poison-cure footer icon countdown animation (the settled Stat Popup screen with final stats, settled footer icon, and 6-sprite portrait reaction IS verified `0 / 23,040 px` `ANIM-CYCLE`).
+- **Quest Clear Pre-Settled Fly-In (`$C008=9, $C009=0..3`), Q1 Trophy-Parade Sub-Region (`[72:104, 16:152]`), and Post-Dismiss Certificate / Shrine Ending:** C transitions directly to the settled `$C008=9, $C009=4` Quest Clear celebration screen (verified `0 / 23,040 px` for Q2/Q3/Q4 and `0 / 18,688 px` outside the unported trophy-parade box for Q1) and returns to Guild on `A`.

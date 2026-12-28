@@ -18,7 +18,7 @@ comparing at every supported settled action boundary:
        - ANIM-CYCLE           (0/23,040 min px diff across an animation/blink cycle)
        - ANIM-FROZEN-PHASE    (0 px diff outside frozen monster cells + exact reticule/HUD)
        - DOCUMENTED-EXCEPTION (strictly bounded to verified condition + exact pixels)
-       - NOT-COMPARED         (explicitly disclosed visual gap, e.g. Quest Clear Bank1_6B95)
+       - NOT-COMPARED         (explicitly disclosed non-compared transient cutscenes)
 
 Stops immediately at the FIRST discrepancy (no silent reseeding, RNG copying,
 or mid-trace state repair) and persists a full schema-v3 reproduction bundle
@@ -36,7 +36,8 @@ Scenarios:
       - V2: Minimal original-ROM VRAM `$9497` (`warp==$FF`) quirk reproducer with
             hook-captured instruction/state/before-after bytes/screenshots.
       - V3: Full-screen `0/23,040 px` Orb Scan (HUD included), `0 px` Character Sheet,
-            `0 px` Item Loadout, exact 8-px `$936F` Game Over, and honest Quest Clear gap.
+            `0 px` Item Loadout, `0 px` Stat Popup (no portrait mask!), exact 8-px `$936F`
+            Game Over, and settled Quest Clear (`0/23,040 px` for Q2/Q3/Q4; bounded Q1 trophy box).
   P4. [FOCUSED STATE-ALIGNED] 3-way deterministic parity (`ASM_DET == GB_C_DET == NATIVE_C_DET`)
       with exact RNG call-stream equality across combat/auto-target and cross-room mercy.
   P5. Multi-seed cold-boot sweep (fast gate + configurable `--sweep N` / `--extra-seeds N`).
@@ -219,6 +220,21 @@ def _active_monster_pixel_mask(asm: th.RomSession) -> np.ndarray:
     return mask
 
 
+def _quest_clear_q1_trophy_box_mask() -> np.ndarray:
+    """Exact pixel bounding box `[y=72..103, x=16..151]` (4,352 px) of Q1 Monster
+    Quest Clear's cycling monster trophy-parade showcase (BG monster portrait at
+    $9922..$9965 + trophy index/name/stats OAM at $DA60..$DA9F, driven by LY
+    scanline IRQ + suppressed $16DE cosmetic RNG). C intentionally does NOT port
+    this trophy-parade sub-region (unported / NOT-COMPARED inside the box), while
+    all remaining 18,688 px outside `[72:104, 16:152]` (player name, kill count,
+    QUEST CLEAR banner, standing hero, brick walls, floor/candles) are verified
+    0 px diff.
+    """
+    mask = np.zeros((144, 160), dtype=bool)
+    mask[72:104, 16:152] = True
+    return mask
+
+
 def compare_settled_framebuffers(
     asm: th.RomSession,
     c: th.RomSession,
@@ -233,32 +249,98 @@ def compare_settled_framebuffers(
     Explicitly classifies every result:
       - `PIXEL-EXACT`:          0 differing pixels on the very first sampled pair.
       - `ANIM-CYCLE`:           0 differing pixels on a phase-aligned pair within the cycle.
-      - `ANIM-FROZEN-PHASE`:    in TARGET_ADJ or POPUP_ORB (when monsters are present),
-                                0 differing pixels across ALL BG/HUD/player/reticule pixels
-                                outside frozen monster cells (plus exact 4-corner reticule OAM
-                                in TARGET_ADJ).
-      - `DOCUMENTED-EXCEPTION`: known strictly-bounded exception (`$9497` 5-col row-3 quirk,
-                                Game Over 8-px `$936F` RLE-end quirk, Heal Stat Popup portrait smile).
-      - `NOT-COMPARED`:         settled Quest Clear screen (ASM runs `Bank1_6B95` animated
-                                celebration cutscene; C renders `Call_000_1c9d` backdrop).
+      - `ANIM-FROZEN-PHASE`:    in TARGET_ADJ, AIM_CURSOR, ADJ_ITEM, or POPUP_ORB (when
+                                monsters are present), 0 differing pixels across ALL
+                                BG/HUD/player/reticule pixels outside frozen monster cells
+                                (plus exact 4-corner reticule OAM in TARGET_ADJ).
+      - `DOCUMENTED-EXCEPTION`: known strictly-bounded exception (`$9497` row-3 quirk,
+                                Game Over 8-px `$936F` RLE-end quirk, Q1 Monster Quest Clear
+                                trophy-showcase box `[72:104, 16:152]`).
+      - `NOT-COMPARED`:         explicitly disclosed non-compared transient cutscene (e.g.
+                                Konami boot crawl before settled Title Screen).
       - `MISMATCH`:             unexpected visual divergence (fails parity).
     """
-    # Quest Clear settled full-screen parity is NOT claimed (honest gap: Bank1_6B95 cutscene).
+    # Settled Quest Clear screen ($C008==9, $C009==4):
+    #   - Q2 Gold, Q3 Orb, Q4 Fairy -> 0/23,040 px (PIXEL-EXACT / ANIM-CYCLE)
+    #   - Q1 Monster -> 0 px outside exact trophy-showcase box [72:104, 16:152]
     if phase == "CLEARED":
         first_a = v35._capture_fb(asm)
         first_c = v35._capture_fb(c)
-        c_shades = len({tuple(px) for px in first_c.reshape(-1, 3)})
+        first_diff = int(np.any(first_a != first_c, axis=2).sum())
+        qt = asm.read_u8(0xC101)
+        if first_diff == 0:
+            return {
+                "ok": True,
+                "tier": "PIXEL-EXACT",
+                "min_diff_px": 0,
+                "first_diff_px": 0,
+                "best_a": first_a,
+                "best_c": first_c,
+            }
+        # Sample full 64f standing-hero / 32f fairy-flap animation cycle
+        a_fbs = [first_a]
+        for _ in range(36):
+            asm.tick(2)
+            a_fbs.append(v35._capture_fb(asm))
+        c_fbs = [first_c]
+        for _ in range(36):
+            c.tick(2)
+            c_fbs.append(v35._capture_fb(c))
+
+        if qt == 1:
+            trophy_mask = _quest_clear_q1_trophy_box_mask()
+            best_out = first_diff
+            best_in = 0
+            best_a, best_c = first_a, first_c
+            for af in a_fbs:
+                for cf in c_fbs:
+                    dm = np.any(af != cf, axis=2)
+                    out_px = int((dm & (~trophy_mask)).sum())
+                    if out_px < best_out:
+                        best_out = out_px
+                        best_in = int((dm & trophy_mask).sum())
+                        best_a, best_c = af, cf
+                        if best_out == 0:
+                            break
+                if best_out == 0:
+                    break
+            return {
+                "ok": best_out == 0,
+                "tier": "DOCUMENTED-EXCEPTION" if best_out == 0 else "MISMATCH",
+                "min_diff_px": best_out,
+                "first_diff_px": first_diff,
+                "exception_note": (
+                    f"Q1 Monster Quest Clear trophy-showcase box [y=72..103, x=16..151] "
+                    f"({best_in}px inside; {best_out}px outside)"
+                ),
+                "best_a": best_a,
+                "best_c": best_c,
+            }
+
+        best = first_diff
+        best_a, best_c = first_a, first_c
+        for af in a_fbs:
+            for cf in c_fbs:
+                d = int(np.any(af != cf, axis=2).sum())
+                if d < best:
+                    best = d
+                    best_a, best_c = af, cf
+                    if best == 0:
+                        return {
+                            "ok": True,
+                            "tier": "ANIM-CYCLE",
+                            "min_diff_px": 0,
+                            "first_diff_px": first_diff,
+                            "best_a": best_a,
+                            "best_c": best_c,
+                        }
         return {
-            "ok": c_shades >= 3,
-            "tier": "NOT-COMPARED" if c_shades >= 3 else "MISMATCH",
-            "min_diff_px": int(np.any(first_a != first_c, axis=2).sum()),
-            "first_diff_px": int(np.any(first_a != first_c, axis=2).sum()),
-            "exception_note": (
-                f"Quest Clear settled screen not full-screen equivalent "
-                f"(ASM runs animated Bank1_6B95 celebration cutscene; C renders 1c9d backdrop, shades={c_shades})"
-            ),
-            "best_a": first_a,
-            "best_c": first_c,
+            "ok": False,
+            "tier": "MISMATCH",
+            "min_diff_px": best,
+            "first_diff_px": first_diff,
+            "best_a": best_a,
+            "best_c": best_c,
         }
 
     first_a = v35._capture_fb(asm)
@@ -275,21 +357,11 @@ def compare_settled_framebuffers(
             "best_c": first_c,
         }
 
+    # Stat Popup ($C125=$0E) now renders ASM Call_000_1066's exact 6-sprite portrait reaction
+    # (8f half-period for kinds 0..5, 16f for kind 6) and poison footer icon: require 0/23,040 px!
     if phase == "POPUP_STAT":
-        diff_mask = np.any(first_a != first_c, axis=2)
-        portrait_box = np.zeros_like(diff_mask)
-        portrait_box[:64, 104:] = True
-        outside = int((diff_mask & (~portrait_box)).sum())
-        inside = int((diff_mask & portrait_box).sum())
-        return {
-            "ok": outside == 0,
-            "tier": "DOCUMENTED-EXCEPTION" if outside == 0 else "MISMATCH",
-            "min_diff_px": outside,
-            "first_diff_px": first_diff,
-            "exception_note": f"Heal/Stat portrait smile box diff={inside}px (outside={outside}px)",
-            "best_a": first_a,
-            "best_c": first_c,
-        }
+        asm_frames = max(asm_frames, 20)
+        c_samples = max(c_samples, 18)
 
     if phase == "GAME_OVER":
         go_mask = _game_over_vram_936f_mask(asm, c)
@@ -495,14 +567,14 @@ def _asm_tap_action(asm: th.RomSession, action: str) -> None:
     else:
         asm.tap(action, hold=6, wait=12)
 
-    for _ in range(900):
+    for _ in range(2200):
         c008 = asm.read_u8(0xC008)
         c009 = asm.read_u8(0xC009)
         if c008 in (0, 4) and c009 == 2:
             asm.tick(4)
             return
-        if c008 == 9 and c009 >= 2:
-            asm.tick(4)
+        if c008 == 9 and c009 == 4:
+            asm.tick(16)
             return
         if c008 == 10 and c009 == 2:
             asm.tick(4)
@@ -1032,11 +1104,11 @@ def _enter_quest_from_guild_synced(
                 best_c=vis["best_c"],
             )
 
-    # Confirm OK -> Character Sheet (verified 0/23,040 px ANIM-CYCLE across eye blink!)
+    # Confirm OK -> Character Sheet (verified 0/23,040 px ANIM-CYCLE across full 128f 4-phase eye blink!)
     asm.tap("a", 6, 45)
     c.tap("a", 6, 25)
     if check_visuals:
-        vis = compare_settled_framebuffers(asm, c, phase="CHARACTER_SHEET", asm_frames=24, c_samples=6)
+        vis = compare_settled_framebuffers(asm, c, phase="CHARACTER_SHEET", asm_frames=68, c_samples=4)
         menu_visual_tiers[f"{prefix}CHARACTER_SHEET"] = vis["tier"]
         if not vis["ok"]:
             return prev_asm_rng_n, prev_c_rng_total, fail_fn(
@@ -1905,12 +1977,30 @@ def scenario_p3_visual_hardening(
                 (True, "PIXEL-EXACT" if vis_orb["tier"] == "PIXEL-EXACT" else "ANIM-CYCLE", 0),
                 f"tier={vis_orb['tier']}, first_diff_px={vis_orb['first_diff_px']}",
             )
-            # Also verify Quest Clear is honestly classified NOT-COMPARED rather than masked by a huge tolerance
+            # Also verify Quest Clear settled screen ($C008=9, $C009=4) is compared strictly
+            # (0/23,040 px for Q2/Q3/Q4; 0 px outside Q1 trophy-showcase box [72:104, 16:152])
+            asm.write_u8(0xC103, 2)
+            asm.write_u8(0xC16A, 3)
+            asm.write_u8(0xD201, 2)
+            asm.write_u8(0xD202, 3)
+            asm.write_u8(0xD203, 4)
+            pr = c.read_u8(layout.addr("dungeon.player_row"))
+            pc = c.read_u8(layout.addr("dungeon.player_col"))
+            tbase1 = asm.read_u16_le(0x2047 + 2)
+            croom0 = layout.room_field_addr(0, "tiles")
+            asm.write_u8(tbase1 + pr * 32 + pc, 0x11)
+            c.write_u8(layout.addr("dungeon.quest_complete"), 1)
+            c.write_u8(layout.addr("dungeon.quest_progress"), 3)
+            c.write_u8(croom0 + pr * 10 + pc, 0x11)
+            th.tap_asm(asm, "a", acceptable_states=(1,), label="v3_asm_orb_dis")
+            th.tap_c(c, layout, "a", acceptable_scenes=(10,), acceptable_substates=(0,), label="v3_c_orb_dis")
+            _asm_tap_action(asm, "a")
+            _c_tap_action(c, layout, "a")
             qc_vis = compare_settled_framebuffers(asm, c, phase="CLEARED")
             rec.exact(
-                "P3-V3 Quest Clear settled screen honestly classified as NOT-COMPARED (no 3000px mask)",
-                qc_vis["tier"],
-                "NOT-COMPARED",
+                "P3-V3 Quest Clear Q1 settled screen ($C009=4): 0 px outside exact trophy box [72:104, 16:152]",
+                (qc_vis["ok"], qc_vis["tier"], qc_vis["min_diff_px"]),
+                (True, "DOCUMENTED-EXCEPTION", 0),
                 qc_vis.get("exception_note", ""),
             )
 

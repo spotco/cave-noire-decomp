@@ -386,6 +386,7 @@ bool game_turn_enter_floor(GameModel *m, const GameTurnOps *ops) {
     m->combat.item_menu_cursor    = 0u;
     m->combat.item_menu_action    = ITEM_ACTION_USE;
     m->combat.popup_kind          = POPUP_NONE;
+    m->combat.stat_popup_kind     = 0u;
     m->combat.pending_pickup_id   = ITEM_NONE;
     m->combat.pending_item_id     = ITEM_NONE;
 
@@ -555,8 +556,9 @@ WorldEvent game_turn_step(GameModel *m, uint8_t pressed_input, const GameTurnOps
                 if (ev == WORLD_EVENT_ITEM_DROPPED) {
                     /* Exact Bank 0 $3881 -> $528A/$52CD: dropping Sword/Shield shows $C125=$0E stat popup */
                     if (dropped_id >= ITEM_SWORD_1 && dropped_id <= ITEM_SHIELD_4) {
-                        m->combat.substate   = SUBSTATE_POPUP;
-                        m->combat.popup_kind = POPUP_STAT;
+                        m->combat.substate        = SUBSTATE_POPUP;
+                        m->combat.popup_kind      = POPUP_STAT;
+                        m->combat.stat_popup_kind = (dropped_id <= ITEM_SWORD_4) ? 2u : 3u;
                     } else {
                         m->combat.substate = SUBSTATE_EXPLORE;
                         run_inplace_post_turn(m, ops);

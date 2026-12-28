@@ -29,6 +29,7 @@
 static uint8_t g_monster_vram_base[28];
 static uint8_t g_dungeon_anim_tick;
 static uint8_t g_monster_anim_tick;
+static uint16_t g_sprite_last_vbl;
 
 /* Active dungeon overlay screen mode (DUNGEON_OV_*) and inventory snapshot
  * so Item Menu slot icons refresh immediately when an item is dropped.
@@ -40,6 +41,7 @@ static uint8_t g_dungeon_ov_inv[MODEL_INVENTORY_SIZE];
 static uint8_t g_tile_anim_d700[256];
 static uint8_t g_tile_anim_d800[64];
 static uint8_t g_tile_anim_mode;
+static uint16_t g_tile_anim_last_vbl;
 static uint8_t g_tile_anim_c259;
 static uint8_t g_tile_anim_c25c;
 static uint8_t g_tile_anim_c25d;
@@ -580,6 +582,7 @@ static void load_dungeon_vram_tiles(const GameModel *m) {
     uint8_t avatar = m->profile.avatar & 1u;
     uint16_t hud_rle_addr;
     uint16_t spr_cmd_addr;
+    uint16_t cloak_cmd_addr;
 
     if (quest < QUEST_MONSTER || quest > QUEST_FAIRY) {
         quest = QUEST_MONSTER;
@@ -593,8 +596,9 @@ static void load_dungeon_vram_tiles(const GameModel *m) {
 
     /* Quest-specific HUD objective label tiles (Bank 5 word[$4054 + quest*2] -> $8800) */
     SWITCH_ROM(ASSET_BANK_5);
-    hud_rle_addr = read_u16_le(asset_bank5_data + (0x4054u - 0x4000u) + ((uint16_t)quest << 1));
-    spr_cmd_addr = read_u16_le(asset_bank5_data + (0x5CC0u - 0x4000u) + ((uint16_t)avatar << 1));
+    hud_rle_addr   = read_u16_le(asset_bank5_data + (0x4054u - 0x4000u) + ((uint16_t)quest << 1));
+    spr_cmd_addr   = read_u16_le(asset_bank5_data + (0x5CC0u - 0x4000u) + ((uint16_t)avatar << 1));
+    cloak_cmd_addr = read_u16_le(asset_bank5_data + (0x5CC0u - 0x4000u) + ((uint16_t)(avatar | 2u) << 1));
     SWITCH_ROM(saved);
 
     gfx_decompress_rle_banked(ASSET_BANK_5, 0x8800u, hud_rle_addr);
@@ -602,8 +606,9 @@ static void load_dungeon_vram_tiles(const GameModel *m) {
     /* Theme-specific dungeon wall/floor/terrain tileset (Bank 5 $4000/$4006/$400C/$4012) */
     gfx_execute_command_stream(ASSET_BANK_5, THEME_CMD_STREAM[theme]);
 
-    /* Player sprite tiles (Bank 5 $5CC0 + avatar*2 -> $8000+) */
+    /* Player sprite tiles: normal ($8000+) & Cloak silhouette ($8300+, Call_000_3213) */
     gfx_execute_command_stream(ASSET_BANK_5, spr_cmd_addr);
+    gfx_execute_command_stream(ASSET_BANK_5, cloak_cmd_addr);
 }
 
 /* Port of Call_000_28d5_DrawTilemapBlock (8x10 cells -> 20x16 BG tiles at $9800). */
@@ -838,19 +843,22 @@ void dungeon_view_update_sprites(const GameModel *m) {
     uint8_t oam_idx = 6u;
     uint8_t i;
 
-    g_dungeon_anim_tick++;
-    if (m->combat.substate == SUBSTATE_EXPLORE) {
-        g_monster_anim_tick++;
+    {
+        uint16_t now = sys_time;
+        uint8_t dt = (uint8_t)(now - g_sprite_last_vbl);
+        g_sprite_last_vbl = now;
+        g_dungeon_anim_tick = (uint8_t)now;
+        if (m->combat.substate == SUBSTATE_EXPLORE) {
+            g_monster_anim_tick = (uint8_t)(g_monster_anim_tick + dt);
+        }
     }
 
-    /* Player 8x16 sprite pair (Provenance: Call_000_32b9; blinks when cloaked $0A). */
-    if (m->combat.active_buff == BUFF_CLOAK && (g_dungeon_anim_tick & 4u) != 0u) {
-        move_sprite(0u, 0u, 0u);
-        move_sprite(1u, 0u, 0u);
-    } else {
-        set_oam(0u, py, px, p_tile, 0x00u);
-        set_oam(1u, py, (uint8_t)(px + 8u), (uint8_t)(p_tile + 2u), 0x00u);
+    /* Player 8x16 sprite pair (Provenance: Call_000_32b9 $32E5: Cloak $0A adds +0x30). */
+    if (m->combat.active_buff == BUFF_CLOAK) {
+        p_tile = (uint8_t)(p_tile + 0x30u);
     }
+    set_oam(0u, py, px, p_tile, 0x00u);
+    set_oam(1u, py, (uint8_t)(px + 8u), (uint8_t)(p_tile + 2u), 0x00u);
 
     /* Floor number digits on right side of bottom HUD (Provenance: Call_000_2c52). */
     if (fl_tens > 0u) {
@@ -924,7 +932,8 @@ void dungeon_view_update_sprites(const GameModel *m) {
         bx    = (uint8_t)(col * 16u + 8u);
         dx_r  = (fp == 2u || fp == 4u) ? 24u : 8u;
         dy_b  = (fp == 3u || fp == 4u) ? 24u : 8u;
-        if ((g_dungeon_anim_tick & 8u) != 0u) {
+        /* Exact ASM 16-VBlank half-period reticule blink (30 Hz loop bit 3). */
+        if ((g_dungeon_anim_tick & 0x10u) != 0u) {
             ctile = 0x2Eu;
             cpal  = 0x10u;
         } else {
@@ -959,7 +968,8 @@ void dungeon_view_update_sprites(const GameModel *m) {
                 continue;
             }
             anim_idx = (uint8_t)(ms->anim_state & 0x7Fu);
-            if ((g_monster_anim_tick & 0x10u) != 0u) {
+            /* Exact ASM 32-VBlank half-period monster idle toggle (30 Hz loop bit 4). */
+            if ((g_monster_anim_tick & 0x20u) != 0u) {
                 anim_idx = (uint8_t)(anim_idx ^ ms->anim_mask);
             }
             read_monster_metasprite_rec(anim_idx, part_count, rec);
@@ -1010,14 +1020,15 @@ static void init_room_tile_animations(const GameModel *m) {
         mode = gb_rom_read_u8(ASSET_BANK_3, addr, 0);
     }
     g_tile_anim_mode = mode;
+    g_tile_anim_last_vbl = sys_time;
     g_tile_anim_c259 = 0u;
     g_tile_anim_c25c = 0u;
     g_tile_anim_c25d = 0u;
     gfx_load_tile_anim_buffers(mode, g_tile_anim_d700, g_tile_anim_d800);
 }
 
-/* Port of Call_000_20cd_UpdateTileAnimations (runs once per VBlank during live room view). */
-static void step_room_tile_animations(void) {
+/* Advance one 30 Hz tick of Call_000_20cd_UpdateTileAnimations. */
+static void step_room_tile_anim_once(void) {
     uint8_t t = ++g_tile_anim_c259;
 
     if ((t & 1u) != 0u) {
@@ -1092,8 +1103,11 @@ static void step_room_tile_animations(void) {
         case 10u: {
             uint8_t s = ++g_tile_anim_c25c;
             uint8_t off = ((s & 8u) != 0u) ? 0x10u : 0x00u;
-            uint16_t dst = ((s & 1u) != 0u) ? 0x9330u : 0x9320u;
-            vmemcpy((uint8_t *)dst, &g_tile_anim_d700[off], 16u);
+            if ((s & 1u) != 0u) {
+                vmemcpy((uint8_t *)0x9330u, &g_tile_anim_d700[0x20u + off], 16u);
+            } else {
+                vmemcpy((uint8_t *)0x9320u, &g_tile_anim_d700[off], 16u);
+            }
             break;
         }
         default:
@@ -1101,9 +1115,29 @@ static void step_room_tile_animations(void) {
     }
 }
 
+/* Port of Call_000_20cd_UpdateTileAnimations locked to true 30 Hz hardware
+ * VBlank cadence (every 2 sys_time VBlanks, matching ASM $C025 split VBlank)
+ * regardless of whether the main loop takes 1 or 2 VBlanks per iteration.
+ */
+static void step_room_tile_animations(void) {
+    uint16_t now = sys_time;
+    uint8_t steps = (uint8_t)((uint16_t)(now - g_tile_anim_last_vbl) >> 1);
+    if (steps == 0u) {
+        return;
+    }
+    g_tile_anim_last_vbl = (uint16_t)(g_tile_anim_last_vbl + ((uint16_t)steps << 1));
+    if (steps > 4u) {
+        steps = 4u;
+    }
+    while (steps--) {
+        step_room_tile_anim_once();
+    }
+}
+
 void dungeon_view_enter(const GameModel *m) {
     g_dungeon_ov_mode = DUNGEON_OV_NONE;
     g_monster_anim_tick = 0u;
+    g_sprite_last_vbl = sys_time;
     core_lcd_off();
     core_clear_vram();
     core_clear_oam();
@@ -1126,10 +1160,8 @@ void dungeon_view_sync(GameModel *m) {
     uint8_t dirty = m->dungeon.view_dirty;
 
     if (want_ov != DUNGEON_OV_NONE) {
-        g_dungeon_anim_tick++;
-    if (m->combat.substate == SUBSTATE_EXPLORE) {
-        g_monster_anim_tick++;
-    }
+        g_sprite_last_vbl = sys_time;
+        g_dungeon_anim_tick = (uint8_t)g_sprite_last_vbl;
         if (want_ov != g_dungeon_ov_mode) {
             g_dungeon_ov_mode = want_ov;
             memcpy(g_dungeon_ov_inv, m->inventory, MODEL_INVENTORY_SIZE);

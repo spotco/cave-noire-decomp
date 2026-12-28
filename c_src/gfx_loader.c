@@ -383,6 +383,27 @@ void gfx_read_bank1_sprite_text_oam(uint8_t out[68]) {
     SWITCH_ROM(saved_bank);
 }
 
+void gfx_read_bank_bytes(uint8_t bank, uint16_t gb_addr, uint8_t *out, uint16_t len) {
+    uint8_t saved_bank = CURRENT_BANK;
+    if (gb_addr < 0x4000u || gb_addr >= 0x8000u) {
+        return;
+    }
+    SWITCH_ROM(bank);
+    memcpy(out, bank_base_ptr(bank) + (gb_addr - 0x4000u), len);
+    SWITCH_ROM(saved_bank);
+}
+
+uint16_t gfx_read_bank_u16(uint8_t bank, uint16_t gb_addr) {
+    uint8_t saved_bank = CURRENT_BANK;
+    uint16_t val = 0u;
+    if (gb_addr >= 0x4000u && gb_addr < 0x7FFFu) {
+        SWITCH_ROM(bank);
+        val = read_u16_le(bank_base_ptr(bank) + (gb_addr - 0x4000u));
+        SWITCH_ROM(saved_bank);
+    }
+    return val;
+}
+
 /* Port of Call_000_2082: decompress Bank 7 $7F8F dark-fog frames (64B) into
  * d800_buf and Bank 7 word[$7CEF + anim_mode*2] into d700_buf (when mode > 0).
  */
@@ -403,230 +424,7 @@ void gfx_load_tile_anim_buffers(uint8_t anim_mode, uint8_t d700_buf[256], uint8_
     SWITCH_ROM(saved_bank);
 }
 
-/* -------------------------------------------------------------------------
- * High-Level English Screen Loaders (ported directly from Bank 0 / Bank 1)
- * Exact ASM Call_000_0e71 palette convention: BGP = B, OBP0 = B, OBP1 = C.
- * ------------------------------------------------------------------------- */
-
-/* Guild Menu (Bank1_6487 -> Call_000_1c7f_LoadVramGraphics) */
-void gfx_load_guild_screen(void) {
-    core_lcd_off();
-    core_clear_vram();
-    core_clear_oam();
-    core_set_scroll(0u, 0u, 7u, 0x90u);
-    core_set_palettes(0xE4u, 0xE4u, 0x64u);
-    gfx_decompress_rle_banked(ASSET_BANK_6, 0x8000u, 0x45C4u);
-    gfx_execute_command_stream(ASSET_BANK_4, 0x6E1Cu);
-    gfx_decompress_rle_with_dest_banked(ASSET_BANK_4, 0x760Fu);
-    core_lcd_on();
-}
-
-/* Config Submenu (Bank1_67B0 -> Call_000_1c49_LoadScreenData) */
-void gfx_load_config_menu_screen(void) {
-    core_lcd_off();
-    core_clear_vram();
-    core_clear_oam();
-    core_set_scroll(0u, 0u, 7u, 0x90u);
-    core_set_palettes(0xE4u, 0xE4u, 0x90u);
-    gfx_decompress_rle_banked(ASSET_BANK_6, 0x8000u, 0x45C4u);
-    gfx_execute_command_stream(ASSET_BANK_6, 0x4AAEu);
-    gfx_execute_command_stream(ASSET_BANK_4, 0x77E3u);
-    gfx_decompress_rle_with_dest_banked(ASSET_BANK_4, 0x78B6u);
-    core_lcd_on();
-}
-
-/* Guild Stats Overlay (Bank1_7812 -> Call_000_1a9a_ExecuteCommandStreamSequence) */
-void gfx_load_guild_stats_screen(void) {
-    core_lcd_off();
-    core_clear_vram();
-    core_clear_oam();
-    core_set_scroll(0u, 0u, 7u, 0x90u);
-    core_set_palettes(0xE4u, 0xE4u, 0xD0u);
-    gfx_execute_command_stream(ASSET_BANK_5, 0x6DD7u);
-    gfx_execute_command_stream(ASSET_BANK_5, 0x4018u);
-    gfx_decompress_rle_with_dest_banked(ASSET_BANK_5, 0x6ED0u);
-    gfx_execute_command_stream(ASSET_BANK_6, 0x400Bu);
-}
-
-/* Quest / Level Select Map (Bank1_5F7D -> Call_000_1bc5).
- * Note: ASM Call_000_1bc5 preserves VRAM from Guild (including tile $7F byte 15
- * at $97FF = 0x8F), which carries through to Quest Confirm (Call_000_1bd7).
- */
-void gfx_load_quest_select_screen(void) {
-    core_lcd_off();
-    core_clear_oam();
-    core_set_scroll(0u, 0u, 7u, 0x90u);
-    core_set_palettes(0xE4u, 0xE4u, 0xD0u);
-    gfx_execute_command_stream(ASSET_BANK_6, 0x67DDu);
-    gfx_decompress_rle_with_dest_banked(ASSET_BANK_6, 0x6E93u);
-    core_lcd_on();
-}
-
-/* Quest Confirmation Scroll + Mission Text (Bank1_60FB -> Call_000_1bd7).
- * Note: ASM Call_000_1bd7 intentionally does NOT clear VRAM between Quest Select
- * and Quest Confirm; Bank 6 $701A decompresses 2,047 bytes ($9000..$97FE),
- * preserving tile $7F byte 15 ($97FF = 0x8F) from Quest Select.
- */
-void gfx_load_quest_confirm_screen_for(uint8_t quest_type) {
-    core_lcd_off();
-    core_clear_oam();
-    core_set_scroll(0u, 0u, 7u, 0x90u);
-    core_set_palettes(0xE4u, 0xE4u, 0xD0u);
-    gfx_execute_command_stream(ASSET_BANK_6, 0x7005u);
-    gfx_decompress_rle_with_dest_banked(ASSET_BANK_6, 0x7B4Cu);
-    gfx_print_quest_confirm_text(quest_type);
-    core_lcd_on();
-}
-
-/* Name Entry Grid with 8x16 English Font (Bank1_6231 -> Call_000_1bf5) */
-void gfx_load_name_entry_screen(void) {
-    core_lcd_off();
-    core_clear_vram();
-    core_clear_oam();
-    core_set_scroll(0u, 0u, 7u, 0x90u);
-    core_set_palettes(0xE4u, 0xE4u, 0x40u);
-    gfx_copy_raw_banked(ASSET_BANK_5, 0x8600u, 0x5CF0u, 0x0100u);
-    gfx_copy_raw_banked(ASSET_BANK_5, 0x8700u, 0x5F70u, 0x0100u);
-    gfx_execute_command_stream(ASSET_BANK_2, 0x4491u);
-    gfx_decompress_rle_with_dest_banked(ASSET_BANK_2, 0x4933u);
-    core_lcd_on();
-}
-
-/* Character Sheet (Call_001_5d75 -> Call_000_1b5d_LoadVariantGraphics) */
-void gfx_load_character_sheet_screen(uint8_t avatar) {
-    core_lcd_off();
-    core_clear_vram();
-    core_clear_oam();
-    core_set_scroll(0u, 0u, 7u, 0x90u);
-    core_set_palettes(0xE4u, 0xE4u, 0xD0u);
-    gfx_copy_raw_banked(
-        ASSET_BANK_5,
-        0x8700u,
-        (avatar == 0u) ? 0x5CF0u : 0x5F70u,
-        0x0100u
-    );
-    gfx_execute_command_stream(ASSET_BANK_2, 0x44A0u);
-    gfx_execute_command_stream(ASSET_BANK_6, 0x5D91u);
-    gfx_execute_command_stream(ASSET_BANK_6, (avatar == 0u) ? 0x5DA6u : 0x5DACu);
-    gfx_decompress_rle_with_dest_banked(ASSET_BANK_6, 0x668Cu);
-    core_lcd_on();
-}
-
-/* Item Loadout Screen (Bank1_5E88 -> Call_000_1b9f + item sprite tiles) */
-void gfx_load_item_loadout_screen(void) {
-    core_lcd_off();
-    core_clear_vram();
-    core_clear_oam();
-    core_set_scroll(0u, 0u, 7u, 0x90u);
-    core_set_palettes(0xE4u, 0xE4u, 0x64u);
-    gfx_execute_command_stream(ASSET_BANK_5, 0x6673u);
-    gfx_decompress_rle_with_dest_banked(ASSET_BANK_5, 0x6A38u);
-    gfx_load_all_item_sprite_tiles();
-    core_lcd_on();
-}
-
-/* Dungeon Item Menu BG (Bank1_4DBF -> Call_000_1abb + Call_000_1ac7).
- * Caller keeps LCD off to load slot icons & BG indices, then calls core_lcd_on().
- */
-void gfx_load_dungeon_item_menu_bg(void) {
-    core_lcd_off();
-    core_clear_oam();
-    core_set_scroll(0u, 0u, 7u, 0x90u);
-    core_set_palettes(0xE4u, 0xE4u, 0xD0u);
-    gfx_execute_command_stream(ASSET_BANK_6, 0x4A94u);
-    gfx_decompress_rle_with_dest_banked(ASSET_BANK_6, 0x4D97u);
-}
-
-/* Dungeon Pause Menu BG (Bank1_650F -> Call_000_1c22_LoadTilePatterns). */
-void gfx_load_pause_menu_bg(void) {
-    core_lcd_off();
-    core_clear_vram();
-    core_clear_oam();
-    core_set_scroll(0u, 0u, 7u, 0x90u);
-    core_set_palettes(0xE4u, 0xE4u, 0xD0u);
-    gfx_decompress_rle_banked(ASSET_BANK_6, 0x8000u, 0x45C4u);
-    gfx_decompress_rle_banked(ASSET_BANK_6, 0x8040u, 0x448Eu);
-    gfx_execute_command_stream(ASSET_BANK_5, 0x6170u);
-    gfx_decompress_rle_with_dest_banked(ASSET_BANK_5, 0x6534u);
-    core_lcd_on();
-}
-
-/* Gold Pickup Popup BG (Jump_001_5003 -> Call_000_1af2). */
-void gfx_load_pickup_gold_bg(void) {
-    core_lcd_off();
-    core_clear_oam();
-    core_set_scroll(0u, 0u, 7u, 0x90u);
-    core_set_palettes(0xE4u, 0xE4u, 0xD0u);
-    gfx_execute_command_stream(ASSET_BANK_6, 0x4AD7u);
-    gfx_load_item_icon_to_vram(0x10u, 0x9100u);
-    gfx_decompress_rle_with_dest_banked(ASSET_BANK_6, 0x5B96u);
-    core_lcd_on();
-}
-
-/* Item Pickup Popup BG (Bank1_503F -> Call_000_1b16). */
-void gfx_load_pickup_item_bg(uint8_t item_id) {
-    core_lcd_off();
-    core_clear_oam();
-    core_set_scroll(0u, 0u, 7u, 0x90u);
-    core_set_palettes(0xE4u, 0xE4u, 0x64u);
-    gfx_execute_command_stream(ASSET_BANK_6, 0x4AD7u);
-    gfx_load_item_icon_to_vram(item_id, 0x9100u);
-    gfx_execute_command_stream(ASSET_BANK_6, 0x4AAEu);
-    gfx_decompress_rle_with_dest_banked(ASSET_BANK_6, 0x5CABu);
-    core_lcd_on();
-}
-
-/* Floor Map / Orb Scan Popup BG (Call_001_661e -> Call_000_1c6d).
- * Caller draws centered metatile grid with LCD off, then calls core_lcd_on().
- */
-void gfx_load_floor_map_bg(void) {
-    core_lcd_off();
-    core_clear_oam();
-    core_set_scroll(0u, 0u, 7u, 0x90u);
-    core_set_palettes(0xE4u, 0xE4u, 0xD0u);
-    gfx_execute_command_stream(ASSET_BANK_5, 0x6B86u);
-    gfx_decompress_rle_with_dest_banked(ASSET_BANK_5, 0x6D2Fu);
-}
-
-/* Quest Clear Outcome Screen (Bank1_6A52 -> Call_000_1c9d). */
-void gfx_load_quest_clear_screen(uint8_t avatar) {
-    core_lcd_off();
-    core_clear_vram();
-    core_clear_oam();
-    core_set_scroll(0u, 0u, 7u, 0x90u);
-    core_set_palettes(0xE4u, 0xE4u, 0xD0u);
-    gfx_execute_command_stream(ASSET_BANK_4, 0x4000u);
-    gfx_decompress_rle_with_dest_banked(ASSET_BANK_4, 0x592Du);
-    gfx_execute_command_stream(ASSET_BANK_4, (avatar == 0u) ? 0x402Au : 0x4030u);
-    core_lcd_on();
-}
-
-/* Game Over / Retry Screen (Bank1_70AE -> Call_000_1dde). */
-void gfx_load_game_over_screen(uint8_t avatar) {
-    core_lcd_off();
-    core_clear_vram();
-    core_clear_oam();
-    core_set_scroll(0u, 0u, 7u, 0x90u);
-    core_set_palettes(0xE4u, 0xE4u, 0x64u);
-    gfx_decompress_rle_with_dest_banked(ASSET_BANK_5, 0x7E98u);
-    gfx_execute_command_stream(ASSET_BANK_6, 0x7D0Fu);
-    if (avatar != 0u) {
-        gfx_execute_command_stream(ASSET_BANK_6, 0x7D15u);
-    }
-    core_lcd_on();
-}
-
-/* Konami / Intro Logo Banner (Call_000_1e8a) */
-void gfx_load_title_banner_screen(void) {
-    core_lcd_off();
-    core_clear_vram();
-    core_clear_oam();
-    core_set_scroll(0u, 0u, 7u, 0x90u);
-    core_set_palettes(0xE4u, 0xE4u, 0xD0u);
-    gfx_execute_command_stream(ASSET_BANK_6, 0x42B3u);
-    gfx_decompress_rle_with_dest_banked(ASSET_BANK_6, 0x4463u);
-    core_lcd_on();
-}
+/* High-level English screen loaders now live in Bank 14 (c_src/gfx_screens.c). */
 
 /* -------------------------------------------------------------------------
  * Bank-0 Sound Helpers & Bank-15 Trampolines (`sound_gb.c`) + Bank-2 PCM

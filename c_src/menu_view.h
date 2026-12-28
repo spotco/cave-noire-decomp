@@ -22,7 +22,4 @@ void menu_view_enter_guild_stats(
     const uint8_t attempts[4][10]
 );
 
-/* Outcome screens (Bank1_6A52 Quest Clear / Bank1_70AE Game Over). */
-void menu_view_enter_outcome_screen(uint8_t outcome, uint8_t avatar);
-
 #endif /* CAVE_NOIRE_MENU_VIEW_H */

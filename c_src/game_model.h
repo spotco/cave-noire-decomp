@@ -428,6 +428,7 @@ typedef struct {
     uint8_t     item_menu_cursor;             /* $C031: 0..7 selected slot in 2x4 item grid */
     uint8_t     item_menu_action;             /* $C02B: ItemMenuAction (0=Use,1=Drop,2=Close) */
     uint8_t     popup_kind;                   /* PopupKind when substate==SUBSTATE_POPUP */
+    uint8_t     stat_popup_kind;              /* $C51B: 0=Heal,1=MaxHP,2=Atk/Sw,3=Def/Sh,4=Luck,5=Antidote,6=Heal-B */
     uint8_t     pending_pickup_id;            /* $C516: item ID awaiting $C125=5 A-confirm */
     uint8_t     pending_item_id;              /* $C514 item ID awaiting cursor confirm */
     uint8_t     last_damage;                  /* Most recent combat damage (0xFF=poison) */

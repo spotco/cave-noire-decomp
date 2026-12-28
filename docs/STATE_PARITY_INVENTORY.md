@@ -1,6 +1,6 @@
 # Cave Noire — Gameplay-State Parity Inventory (`docs/STATE_PARITY_INVENTORY.md`)
 
-This document inventories gameplay-relevant state across the original Game Boy ASM disassembly (`src/bank_000.asm`–`src/bank_007.asm`) and the portable C99 port (`c_src/game_model.h`, introspected via compile-time `_g_model_layout` v8 with zero hardcoded offsets).
+This document inventories gameplay-relevant state across the original Game Boy ASM disassembly (`src/bank_000.asm`–`src/bank_007.asm`) and the portable C99 port (`c_src/game_model.h`, introspected via compile-time `_g_model_layout` v9 — 116 fields, `sizeof(GameModel) = 2,018 B` SM83 — with zero hardcoded offsets).
 
 Each entry records its **ASM source**, **C source**, **semantic mapping**, **comparison boundary**, and honest classification:
 - **COMPARED** — Actively compared at every applicable action boundary in paired dual parity (`tools/paired_session.py`, `tools/diff_engine.py`, `tools/verify_paired_play.py`, `tools/verify_dual_parity.py`).
@@ -55,6 +55,7 @@ Each entry records its **ASM source**, **C source**, **semantic mapping**, **com
 | Per-room monster encounter spawn bucket | `$C449–$C451` (Bank 0 `$2308`) | `combat.room_spawn_bucket[0..room_count-1]` | Exact bucket indices (`0..7`, `5` for tier-5 room) | Every dungeon boundary (`hidden_state`) | **COMPARED** |
 | Last Orb Scan (`$07`) floor-scan hint code | `$C268` (Bank 0 `$330D`, Bank 1 `$55D7`) | `combat.last_orb_scan_result` | Exact hint code (`0..3`) | Every dungeon boundary (`hidden_state`) | **COMPARED** |
 | Equipment & temporary ATK/DEF bonuses | `$C12D` (sword), `$C12E` (temp ATK), `$C12F` (shield), `$C130` (temp DEF) (BCD) | `combat.{sword_bonus,temp_atk_bonus,shield_bonus,temp_def_bonus}` | ASM BCD decoded to binary | Every dungeon boundary (`hidden_state`) | **COMPARED** |
+| Stat Popup reaction kind | `$C51B` (`0=Heal`, `1=MaxHP`, `2=Atk/Sword`, `3=Def/Shield`, `4=Luck`, `5=Antidote`, `6=Heal-B`) | `combat.stat_popup_kind` (`_g_model_layout` v9) | Exact integer (`0..6`) driving `Call_000_1066` 6-sprite portrait reaction | Indirect / visual (`0/23,040 px` across all 7 kinds `0..6` in `verify_visual_parity.py` V3; `$C51B` not read directly by state diff) | **INTENTIONALLY NON-COMPARABLE** (verified indirectly via visual parity + layout v9) |
 | Transient turn/UI/event scratch (`turn_count`, `last_world_event`, `warning_flags`, `last_damage`, `last_combat_actor`, `pending_pickup_id`, `pending_item_id`, `auto_target_pending`, `view_dirty`, `frame_ticks`, `crack_tap_*`) | Transient per-frame scratch (`$C126`, `$C514`, `$C516`, `$C532`, `$C00B`) or C-only frontend signals | `dungeon.{turn_count,last_world_event,warning_flags,view_dirty,crack_tap_*}`, `combat.{last_damage,last_combat_actor,pending_*,auto_target_pending}` | `auto_target_pending` reflected in ASM `$C125` (`6` vs `7`); `warning_flags` verified visually via overhead OAM (`?`/`!!`); `last_damage` reflected in HP deltas; `turn_count` / `view_dirty` are C-only | Indirect / visual / HP delta | **INTENTIONALLY NON-COMPARABLE** |
 
 ---
@@ -86,7 +87,7 @@ Each entry records its **ASM source**, **C source**, **semantic mapping**, **com
 
 ## 6. Monster Behavior State (All 36 Floor-Wide Slots `$C5C0–$C7FF`)
 
-| Field / Concept | ASM Source (`$C5C0 + slot*16`) | C Source (`combat.monsters[slot]`, `_g_model_layout` v8) | Semantic Mapping & Normalization | Comparison Boundary | Status |
+| Field / Concept | ASM Source (`$C5C0 + slot*16`) | C Source (`combat.monsters[slot]`, `_g_model_layout` v9) | Semantic Mapping & Normalization | Comparison Boundary | Status |
 |---|---|---|---|---|---|
 | Active presence, species, room, coordinates, current HP | `+$00` (`class_id`), `+$01` (`room_id`), `+$02` (`row`), `+$03` (`col`), `+$06` (`hp` BCD) | `class_id`, `room_id`, `row`, `col`, `hp` | Exact across all 36 slots (active & inactive rooms); ASM BCD `hp` decoded | Every dungeon boundary (`monsters`) | **COMPARED** |
 | Combat stats & drop item | `+$07` (`attack` BCD), `+$08` (`combat_table`), `+$09` (`defense` BCD), `+$0A` (`drop_item`) | `attack`, `combat_table`, `defense`, `drop_item` | Exact across all 36 slots; ASM BCD `attack`/`defense` decoded | Every dungeon boundary (`monsters_extended`) | **COMPARED** |
@@ -96,8 +97,19 @@ Each entry records its **ASM source**, **C source**, **semantic mapping**, **com
 
 ---
 
-## 7. Honest Scope Summary (What Is NOT Claimed)
+## 7. Post-`CLEARED` (`$C008=9, $C009=4`) ASM WRAM Scratch-Reuse Exception
+
+When both ASM and C settle on the Quest Clear celebration screen (`CLEARED`, ASM `$C008=9, $C009=4`), ASM's celebration setup (`Bank1_6B95` / `Bank1_6F8B`) reuses specific dungeon WRAM scratch regions (verified empirically across Q1–Q4):
+- **Q1 Monster:** ASM overwrites ONLY room 1 tilemap (`$C800`) and monster slot 0 (`$C5C0..$C5CF`, `Call_001_7016` trophy-parade monster stats). Rooms `2..room_count`, monster slots `1..35`, and `dark_rows` (`$C460+`) are untouched and remain compared.
+- **Q2 Gold & Q3 Orb:** ASM overwrites NOTHING — `active_room_tiles`, `all_rooms`, `dark_rows`, and all 36 monster slots remain compared.
+- **Q4 Fairy:** On a 0-kill clear (`$C16A == 0`), `Call_000_16b2` wraps 256 iterations × 2 bytes = exact 512 bytes (`$C800..$C9FF`), overwriting **Rooms 1–6** (`$2049..$2053`: `$C800..$C8FD` and `$C900..$C9FD`). Rooms `7..9` (`$CA00..$CAFD`), `dark_rows` (`$C460+`), and all 36 monster slots are untouched and remain compared.
+
+Both `tools/diff_engine.py` (`compare_snapshots`) and `tools/paired_session.py` (`_compare_extended_dungeon_state`) scope their post-`CLEARED` skip strictly to those exact clobbered buffers (never skipping `dark_rows`, never skipping Q2/Q3 tiles or monsters, never skipping Q4 rooms `7..9`, and never skipping Q1 rooms `2..N` or monster slots `1..35`).
+
+---
+
+## 8. Honest Scope Summary (What Is NOT Claimed)
 
 Even with the expanded state coverage above (`floor_meta`, `all_rooms` including inactive rooms and 128-slot overlays, `hidden_state`, `monsters_extended`, and `512/512` `sram_low_nibbles`), this is **not** a claim of exhaustive whole-WRAM or full-system equivalence:
 - **Unmapped / Non-Compared Gameplay Internals:** Per-class ASM monster scratch bytes `+$0B..+$0F` (`ai_state`/telegraph/wander sub-counters on inactive/idle turns before they manifest as movement or attacks), `profile.name_len` (`$C53C`) outside `step3_4_5f_persistence`, and transient single-frame animation/cutscene sub-states.
-- **Audio & Remaining Visuals:** Live audio is not yet compared in paired interactive mode (`audio_compared: false`, queued under Item 3); Quest Clear (`Bank1_6B95`) and Title crawl visuals remain `NOT-COMPARED` (queued under Item 2).
+- **Audio & Remaining Visuals:** Live audio is not yet compared in paired interactive mode (`audio_compared: false`, queued under Item 3); visual parity across all interactive screens, HUDs, themes, popups, Quest Clear (Q2/Q3/Q4 `0/23,040 px`, Q1 `0/18,688 px` outside unported trophy-parade sub-region), Game Over, and live animation cadences is documented in `docs/VISUAL_PARITY_INVENTORY.md` (with pre-title Konami crawl, transient cutscenes, and Q1 trophy-parade sub-region explicitly `NOT-COMPARED`).

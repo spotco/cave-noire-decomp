@@ -89,7 +89,7 @@ ASM_RET_PC_TO_RNG_SITE: dict[int, int] = {
 }
 
 LAYOUT_MAGIC = b"CNLY"
-LAYOUT_VERSION = 8
+LAYOUT_VERSION = 9
 LAYOUT_TRAILER = 0xA5
 LAYOUT_WRAM_BUDGET_MAX = 4096
 
@@ -185,6 +185,7 @@ LAYOUT_FIELDS = (
     "combat.item_menu_cursor",
     "combat.item_menu_action",
     "combat.popup_kind",
+    "combat.stat_popup_kind",
     "combat.pending_pickup_id",
     "combat.pending_item_id",
     "combat.last_damage",

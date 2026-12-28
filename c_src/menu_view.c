@@ -189,11 +189,16 @@ static void draw_quest_select_sprites(const GameModel *m) {
         : ((m->ui.map_col == 0u) ? QUEST_MONSTER : QUEST_FAIRY);
     uint8_t qidx = (uint8_t)(qkind - 1u);
     uint8_t lvl = m->quest.selected_level[qidx];
-    uint8_t blink_hide = (uint8_t)((m->ui.frame_ticks & 0x10u) != 0u);
+    /* Exact ASM Bank 1 $5F7D / $6030: 4-corner bracket blinks every 16 VBlanks
+     * in BOTH Quest Select and Level Select; bottom arrow stays solid and shifts
+     * from X=0x18/0x20 (Quest Select) to X=0x58/0x60 (Level Select).
+     */
+    uint8_t blink_hide = (uint8_t)(((uint8_t)sys_time & 0x10u) != 0u);
+    uint8_t arrow_x = (m->scene == SCENE_LEVEL_SELECT) ? 0x58u : 0x18u;
     uint8_t i;
 
     for (i = 0; i < 4u; i++) {
-        if (m->scene == SCENE_QUEST_SELECT && blink_hide) {
+        if (blink_hide) {
             move_sprite(i, 0u, 0u);
         } else {
             set_oam_sprite(
@@ -209,19 +214,8 @@ static void draw_quest_select_sprites(const GameModel *m) {
     /* Quest digit & Level digit at bottom (Provenance: Bank 1 $5FBE-$5FD0, $6030) */
     set_oam_sprite(4u, 0x90u, 0x48u, (uint8_t)(qkind * 2u), 0x10u);
     set_oam_sprite(5u, 0x90u, 0x88u, (uint8_t)(lvl * 2u), 0x10u);
-
-    if (m->scene == SCENE_LEVEL_SELECT) {
-        if (blink_hide) {
-            move_sprite(6u, 0u, 0u);
-            move_sprite(7u, 0u, 0u);
-        } else {
-            set_oam_sprite(6u, 0x90u, 0x58u, 0x1Cu, 0x00u);
-            set_oam_sprite(7u, 0x90u, 0x60u, 0x1Eu, 0x00u);
-        }
-    } else {
-        set_oam_sprite(6u, 0x90u, 0x18u, 0x1Cu, 0x00u);
-        set_oam_sprite(7u, 0x90u, 0x20u, 0x1Eu, 0x00u);
-    }
+    set_oam_sprite(6u, 0x90u, arrow_x,                0x1Cu, 0x00u);
+    set_oam_sprite(7u, 0x90u, (uint8_t)(arrow_x + 8u), 0x1Eu, 0x00u);
     hide_oam_from(8u);
 }
 
@@ -257,8 +251,11 @@ static void draw_quest_confirm_sprites(const GameModel *m) {
 static void draw_character_sheet_sprites(const GameModel *m) {
     /* Provenance: Bank 3 $7D27 (HP, MaxHP, Atk, Def, Luck digit sprites),
      * Bank 3 $6DD1 (player name OAM at Y=32, X=24+i*8, tile=0x80+ch*2),
-     * status footer icon (0x16/0x18), and portrait eye blink (0x78/0x7A resting).
+     * status footer icon (0x16/0x18), and Bank 1 $5E2B/$5E84 portrait eye blink
+     * cycling {$70, $78, $74, $7C} every 32f.
      */
+    static const uint8_t CHAR_EYE_TILES[4] = { 0x70u, 0x78u, 0x74u, 0x7Cu };
+    uint8_t et = CHAR_EYE_TILES[((uint8_t)sys_time >> 5) & 3u];
     uint8_t sidx = 14u;
     uint8_t i;
     draw_two_digit_sprites(0u, 0x40u, 0x30u, 0x38u, m->stats.hp,      0x10u);
@@ -268,8 +265,8 @@ static void draw_character_sheet_sprites(const GameModel *m) {
     draw_two_digit_sprites(8u, 0x60u, 0x88u, 0x90u, m->stats.lucky,   0x10u);
     set_oam_sprite(10u, 0x80u, 0x88u, 0x16u, 0x00u);
     set_oam_sprite(11u, 0x80u, 0x90u, 0x18u, 0x00u);
-    set_oam_sprite(12u, 0x2Cu, 0x7Cu, 0x78u, 0x00u);
-    set_oam_sprite(13u, 0x2Cu, 0x84u, 0x7Au, 0x00u);
+    set_oam_sprite(12u, 0x2Cu, 0x7Cu, et, 0x00u);
+    set_oam_sprite(13u, 0x2Cu, 0x84u, (uint8_t)(et + 2u), 0x00u);
     for (i = 0u; i < MODEL_NAME_LEN; i++) {
         uint8_t ch = m->profile.name[i];
         if (ch != MODEL_NAME_CHAR_SPACE) {
@@ -337,14 +334,6 @@ void menu_view_enter_guild_stats(
     write_stats_col_bg(0x98EDu, clears[q0 + 1u]);
     write_stats_col_bg(0x98F0u, attempts[q0 + 1u]);
     core_lcd_on();
-}
-
-void menu_view_enter_outcome_screen(uint8_t outcome, uint8_t avatar) {
-    if (outcome == RUN_CLEARED) {
-        gfx_load_quest_clear_screen(avatar);
-    } else {
-        gfx_load_game_over_screen(avatar);
-    }
 }
 
 void menu_view_enter_scene(const GameModel *m) {

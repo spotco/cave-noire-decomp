@@ -475,17 +475,44 @@ def compare_snapshots(
     )
     chk("inventory", left.inventory, right.inventory, force_allow=inv_allow)
 
-    chk("active_room_tiles", left.active_room_tiles, right.active_room_tiles)
+    # Empirically scoped post-CLEARED ($C008=9, $C009=4) ASM WRAM scratch-reuse exception
+    # (documented in docs/STATE_PARITY_INVENTORY.md & docs/VISUAL_PARITY_INVENTORY.md):
+    #   - `active_room_dark_rows` ($C460+) is NEVER clobbered on any quest -> ALWAYS compared.
+    #   - `active_room_tiles` ($C800+): ASM leaves Q2/Q3 untouched, clobbers Q1 room 1
+    #     ($C800), and on Q4 0-kill clear Call_000_16b2 writes $C800..$C9FF (rooms 1..6),
+    #     leaving Q4 rooms 7..9 ($CA00+) and Q1 rooms 2..9 untouched.
+    #   - `monsters` ($C5C0+): ASM leaves Q2/Q3/Q4 untouched and overwrites ONLY Q1 slot 0
+    #     ($C5C0..$C5CF, Call_001_7016 trophy stats) -> still compared on Q2/Q3/Q4 and Q1 slots 1..35.
+    both_cleared_with_asm = (
+        left.turn_phase == "CLEARED"
+        and right.turn_phase == "CLEARED"
+        and ("ASM" in (li, ri))
+    )
+    cleared_qt = left.quest.get("quest_type")
+    cleared_ar = left.player.get("active_room")
+
     chk("active_room_dark_rows", left.active_room_dark_rows, right.active_room_dark_rows)
+    skip_cleared_tiles = both_cleared_with_asm and (
+        (cleared_qt == 4 and cleared_ar is not None and cleared_ar <= 6)
+        or (cleared_qt == 1 and cleared_ar == 1)
+    )
+    if not skip_cleared_tiles:
+        chk("active_room_tiles", left.active_room_tiles, right.active_room_tiles)
+
+    skip_q1_slot0 = both_cleared_with_asm and cleared_qt == 1
 
     def strip_ai(mons: tuple[dict[str, Any], ...]) -> list[tuple[Any, ...]]:
-        return [(m["slot"], m["class_id"], m["room_id"], m["row"], m["col"], m["hp"]) for m in mons]
+        return [
+            (m["slot"], m["class_id"], m["room_id"], m["row"], m["col"], m["hp"])
+            for m in mons
+            if not (skip_q1_slot0 and m["slot"] == 0)
+        ]
 
     chk("monsters_core", strip_ai(left.monsters), strip_ai(right.monsters))
     chk(
         "monsters_ai_state",
-        [(m["slot"], m["ai_state"]) for m in left.monsters],
-        [(m["slot"], m["ai_state"]) for m in right.monsters],
+        [(m["slot"], m["ai_state"]) for m in left.monsters if not (skip_q1_slot0 and m["slot"] == 0)],
+        [(m["slot"], m["ai_state"]) for m in right.monsters if not (skip_q1_slot0 and m["slot"] == 0)],
     )
     rng_allow = _pair_allowed("rng_state", li, ri) or (
         compare_rng_with_asm and ("ASM" in (li, ri))

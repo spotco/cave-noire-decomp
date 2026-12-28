@@ -359,8 +359,9 @@ bool item_confirm_pickup(GameModel *m) {
      */
     if (item_id >= ITEM_SWORD_1 && item_id <= ITEM_SHIELD_4) {
         inv_recalc_equipment(m);
-        m->combat.substate   = SUBSTATE_POPUP;
-        m->combat.popup_kind = POPUP_STAT;
+        m->combat.substate        = SUBSTATE_POPUP;
+        m->combat.popup_kind      = POPUP_STAT;
+        m->combat.stat_popup_kind = (item_id <= ITEM_SWORD_4) ? 2u : 3u;
         m->dungeon.turn_count++;
         m->dungeon.view_dirty |= VIEW_DIRTY_HUD;
         return true;
@@ -368,8 +369,9 @@ bool item_confirm_pickup(GameModel *m) {
     if (item_id == ITEM_LUCK) {
         (void)inv_consume_type(m, ITEM_LUCK);
         m->stats.lucky = cn_clamp_99((uint16_t)m->stats.lucky + 1u);
-        m->combat.substate   = SUBSTATE_POPUP;
-        m->combat.popup_kind = POPUP_STAT;
+        m->combat.substate        = SUBSTATE_POPUP;
+        m->combat.popup_kind      = POPUP_STAT;
+        m->combat.stat_popup_kind = 4u;
         m->dungeon.turn_count++;
         m->dungeon.view_dirty |= VIEW_DIRTY_HUD;
         return true;
@@ -378,8 +380,9 @@ bool item_confirm_pickup(GameModel *m) {
         (void)inv_consume_type(m, ITEM_HP_UP);
         m->stats.max_hp = cn_clamp_99((uint16_t)m->stats.max_hp + 1u);
         m->stats.hp     = cn_clamp_99((uint16_t)m->stats.hp + 1u);
-        m->combat.substate   = SUBSTATE_POPUP;
-        m->combat.popup_kind = POPUP_STAT;
+        m->combat.substate        = SUBSTATE_POPUP;
+        m->combat.popup_kind      = POPUP_STAT;
+        m->combat.stat_popup_kind = 1u;
         m->dungeon.turn_count++;
         m->dungeon.view_dirty |= VIEW_DIRTY_HUD;
         return true;
@@ -518,6 +521,7 @@ void item_use_slot(
                 }
                 m->stats.hp = (uint8_t)nhp;
             }
+            m->combat.stat_popup_kind = (item_id == ITEM_HEAL) ? 0u : 6u;
             (void)inv_consume_type(m, item_id);
             m->dungeon.turn_count++;
             m->dungeon.view_dirty |= VIEW_DIRTY_HUD;
@@ -528,6 +532,7 @@ void item_use_slot(
         case ITEM_ANTIDOTE:
             /* $520A: cure poison, enters $C125=$0E stat popup */
             m->combat.poison_turns = 0u;
+            m->combat.stat_popup_kind = 5u;
             (void)inv_consume_type(m, item_id);
             m->dungeon.turn_count++;
             m->dungeon.view_dirty |= VIEW_DIRTY_HUD;
@@ -541,6 +546,7 @@ void item_use_slot(
             m->combat.temp_def_bonus = 0u;
             m->combat.active_buff    = BUFF_ATTACK;
             m->combat.buff_turns     = ATK_DEF_BUFF_TURNS[lidx];
+            m->combat.stat_popup_kind = 2u;
             (void)inv_consume_type(m, item_id);
             m->dungeon.turn_count++;
             m->dungeon.view_dirty |= VIEW_DIRTY_HUD;
@@ -554,6 +560,7 @@ void item_use_slot(
             m->combat.temp_def_bonus = ATK_DEF_BUFF_MAG[lidx];
             m->combat.active_buff    = BUFF_DEFENSE;
             m->combat.buff_turns     = ATK_DEF_BUFF_TURNS[lidx];
+            m->combat.stat_popup_kind = 3u;
             (void)inv_consume_type(m, item_id);
             m->dungeon.turn_count++;
             m->dungeon.view_dirty |= VIEW_DIRTY_HUD;

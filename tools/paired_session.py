@@ -311,7 +311,7 @@ def _is_asm_settled_menu_or_dungeon(asm: th.RomSession) -> bool:
         return True
     if c008 == 6 and c009 == 1 and asm.read_u8(0xC14D) >= 5:
         return True
-    if c008 == 9 and c009 >= 2:
+    if c008 == 9 and c009 == 4:
         return True
     if c008 == 10 and c009 >= 2:
         return True
@@ -348,8 +348,9 @@ def _compare_framebuffers_incremental(
     """Compare settled 160x144 framebuffers with fast early-exit on 0-px match,
     falling back to the exact `verify_dual_parity.compare_settled_framebuffers`
     classification (including Stage 2 136f Mode-3 rotation, surgical `$9497`/`$936F`
-    original-ROM quirks, `ANIM-FROZEN-PHASE` reticule OAM, and `NOT-COMPARED` for
-    `CLEARED`/`TITLE`).
+    original-ROM quirks, `ANIM-FROZEN-PHASE` reticule OAM, settled Quest Clear
+    `0/23,040 px` on Q2/Q3/Q4 + bounded Q1 trophy box, and `NOT-COMPARED` only
+    for pre-title Konami/intro crawl (`$C008=0` or `$C008=1, $C009<2`).
     """
     if visual_mode == "off":
         return {
@@ -362,18 +363,30 @@ def _compare_framebuffers_incremental(
             "best_c": v35._capture_fb(c),
         }
 
-    if phase in ("TITLE", "CLEARED"):
+    if phase == "CLEARED":
+        return vdp.compare_settled_framebuffers(asm, c, phase="CLEARED")
+
+    if phase == "TITLE":
         first_a = v35._capture_fb(asm)
         first_c = v35._capture_fb(c)
+        c008, c009 = asm.read_u8(0xC008), asm.read_u8(0xC009)
+        if c008 == 1 and c009 >= 2:
+            diff = int(np.any(first_a != first_c, axis=2).sum())
+            return {
+                "ok": diff == 0,
+                "tier": "PIXEL-EXACT" if diff == 0 else "MISMATCH",
+                "min_diff_px": diff,
+                "first_diff_px": diff,
+                "best_a": first_a,
+                "best_c": first_c,
+            }
         c_shades = len({tuple(px) for px in first_c.reshape(-1, 3)})
-        if phase == "CLEARED":
-            return vdp.compare_settled_framebuffers(asm, c, phase="CLEARED")
         return {
             "ok": c_shades >= 3,
             "tier": "NOT-COMPARED" if c_shades >= 3 else "MISMATCH",
             "min_diff_px": int(np.any(first_a != first_c, axis=2).sum()),
             "first_diff_px": int(np.any(first_a != first_c, axis=2).sum()),
-            "exception_note": f"Title screen scroll/crawl not compared (C shades={c_shades})",
+            "exception_note": f"Konami pre-title crawl ($C008={c008}, $C009={c009}) not compared (C shades={c_shades})",
             "best_a": first_a,
             "best_c": first_c,
         }
@@ -417,8 +430,8 @@ def _compare_framebuffers_incremental(
             }
 
     # Fast incremental phase search before full Stage 2: checks as frames arrive
-    # so common 2f-16f blink/idle phase mismatches resolve in ~10-25ms instead of >100ms!
-    if visual_mode == "fast" and phase not in ("POPUP_STAT", "GAME_OVER"):
+    # so common 2f-16f blink/idle/reaction phase mismatches resolve in ~10-25ms instead of >100ms!
+    if visual_mode == "fast" and phase != "GAME_OVER":
         def _check_pair(af: np.ndarray, cf: np.ndarray) -> dict[str, Any] | None:
             dm = np.any(af != cf, axis=2)
             if not dm.any():
@@ -523,13 +536,13 @@ def _compare_framebuffers_incremental(
                         }
 
     # Exact fallback to canonical dual-parity comparator (handles Stage 2 136f,
-    # surgical $9497 / $936F quirks, POPUP_STAT portrait box, and TARGET_ADJ/POPUP_ORB freeze)
+    # surgical $9497 / $936F quirks, 0-px POPUP_STAT reaction, and TARGET_ADJ/POPUP_ORB freeze)
     return vdp.compare_settled_framebuffers(
         asm,
         c,
         phase=phase,
-        asm_frames=24 if phase == "CHARACTER_SHEET" else 16,
-        c_samples=6 if phase == "CHARACTER_SHEET" else 8,
+        asm_frames=68 if phase in ("CHARACTER_SHEET", "PAUSE_STATUS") else 16,
+        c_samples=4 if phase in ("CHARACTER_SHEET", "PAUSE_STATUS") else 8,
     )
 
 
@@ -716,8 +729,8 @@ class PairedParitySession:
         else:
             _tap_buttons(asm, action, hold=6, wait=20)
 
-        # Wait until ASM reaches a settled interactive boundary (including Item Loadout reveal or B1F entry)
-        for _ in range(900):
+        # Wait until ASM reaches a settled interactive boundary (including Item Loadout reveal, B1F entry, or Quest Clear $C009=4)
+        for _ in range(2200):
             if _is_asm_settled_menu_or_dungeon(asm):
                 c008, c009 = asm.read_u8(0xC008), asm.read_u8(0xC009)
                 asm.tick(4)
@@ -1079,15 +1092,26 @@ class PairedParitySession:
             diffs["floor_meta"] = fm_diff
 
         # 2. all_rooms (active + inactive rooms 1..room_count)
+        # Empirically scoped post-CLEARED ($C008=9, $C009=4) ASM WRAM scratch-reuse:
+        # ASM leaves Q2/Q3 untouched, clobbers ONLY Q1 room 1 ($C800) and Q4 rooms 1..6
+        # ($C800..$C9FF from Call_000_16b2 256x2B wrap), leaving Q4 rooms 7..9 ($CA00+)
+        # and all dark_rows ($C460+) untouched.
         checks += 1
+        cleared_qtype = self.asm.read_u8(0xC101) if phase == "CLEARED" else 0
         ar_a, ar_c = a_ext["all_rooms"], c_ext["all_rooms"]
         if len(ar_a) != len(ar_c):
             diffs["all_rooms"] = {"room_count": {"ASM": len(ar_a), "C": len(ar_c)}}
         else:
             room_diffs: dict[str, Any] = {}
             for ra, rc in zip(ar_a, ar_c):
+                skip_cleared_room_tiles = phase == "CLEARED" and (
+                    (cleared_qtype == 4 and ra["room_id"] <= 6)
+                    or (cleared_qtype == 1 and ra["room_id"] == 1)
+                )
                 rd: dict[str, Any] = {}
                 for k in ra:
+                    if skip_cleared_room_tiles and k in ("tiles", "overlay_under_tiles"):
+                        continue
                     if ra[k] != rc[k]:
                         if k == "tiles":
                             cell_d = [
@@ -1114,12 +1138,16 @@ class PairedParitySession:
         if h_diff:
             diffs["hidden_state"] = h_diff
 
-        # 4. monsters_extended (all 36 slots across all rooms)
+        # 4. monsters_extended (all 36 slots across all rooms; skip only slot 0 on Q1 CLEARED
+        # where ASM Call_001_7016 writes trophy showcase stats into $C5C0..$C5CF)
         checks += 1
-        if a_ext["monsters_extended"] != c_ext["monsters_extended"]:
+        skip_q1_slot0 = phase == "CLEARED" and cleared_qtype == 1
+        ma_ext = [m for m in a_ext["monsters_extended"] if not (skip_q1_slot0 and m["slot"] == 0)]
+        mc_ext = [m for m in c_ext["monsters_extended"] if not (skip_q1_slot0 and m["slot"] == 0)]
+        if ma_ext != mc_ext:
             diffs["monsters_extended"] = {
-                "ASM": a_ext["monsters_extended"],
-                "C": c_ext["monsters_extended"],
+                "ASM": ma_ext,
+                "C": mc_ext,
             }
 
         # 5. Persistence (512/512 SRAM low-nibbles)

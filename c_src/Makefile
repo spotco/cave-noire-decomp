@@ -54,7 +54,7 @@ GEN_SRCS   := $(GEN)/assets_bank1.c $(GEN)/assets_bank2.c $(GEN)/assets_bank3.c 
               $(GEN)/assets_bank7.c
 GEN_HDR    := $(GEN)/assets_en.h
 
-CORE_SRCS  := main.c core.c gfx_loader.c menu_logic.c menu_view.c \
+CORE_SRCS  := main.c core.c gfx_loader.c gfx_screens.c menu_logic.c menu_view.c \
               dungeon_engine.c combat_monsters.c items_sram.c player_world.c \
               game_turn.c cn_data.c cn_core.c sram_io.c dungeon_view.c \
               dungeon_overlay.c sound_gb.c model_layout.c
@@ -128,6 +128,9 @@ $(BUILD)/cn_core.o: cn_core.c $(PORTABLE_HDRS) | $(BUILD)
 $(BUILD)/cn_data.o: cn_data.c $(PORTABLE_HDRS) | $(BUILD)
 	$(LCC) -Wf-bo14 -c -o $@ $<
 
+$(BUILD)/gfx_screens.o: gfx_screens.c $(GEN_HDR) core.h gfx_loader.h | $(BUILD)
+	$(LCC) -Wf-bo14 -c -o $@ $<
+
 $(BUILD)/menu_view.o: menu_view.c $(GEN_HDR) core.h gfx_loader.h menu_view.h $(PORTABLE_HDRS) | $(BUILD)
 	$(LCC) -Wf-bo14 -c -o $@ $<
 
@@ -169,6 +172,9 @@ $(BUILD_DET)/cn_core.o: cn_core.c $(PORTABLE_HDRS) | $(BUILD_DET)
 	$(LCC) $(DET_CFLAGS) -Wf-bo13 -c -o $@ $<
 
 $(BUILD_DET)/cn_data.o: cn_data.c $(PORTABLE_HDRS) | $(BUILD_DET)
+	$(LCC) $(DET_CFLAGS) -Wf-bo14 -c -o $@ $<
+
+$(BUILD_DET)/gfx_screens.o: gfx_screens.c $(GEN_HDR) core.h gfx_loader.h | $(BUILD_DET)
 	$(LCC) $(DET_CFLAGS) -Wf-bo14 -c -o $@ $<
 
 $(BUILD_DET)/menu_view.o: menu_view.c $(GEN_HDR) core.h gfx_loader.h menu_view.h $(PORTABLE_HDRS) | $(BUILD_DET)
