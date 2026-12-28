@@ -14,6 +14,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import re
 import subprocess
 import sys
 import time
@@ -30,10 +31,26 @@ import test_harness as th  # noqa: E402
 class SuiteResult:
     name: str
     tier: str
-    status: str  # PASS, FAIL, SKIP
+    status: str  # PASS, PASS(XFAIL), FAIL, SKIP
     duration_s: float
     detail: str = ""
     output: str = ""
+    known_divergences: int = 0
+    xpass: int = 0
+    skipped_checks: int = 0
+
+
+def _parse_suite_counters(output: str) -> tuple[int, int, int]:
+    """Extract (known_divergences, xpass, skipped) from the suite's final CheckRecorder summary line."""
+    matches = list(
+        re.finditer(
+            r"known_divergences=(\d+),\s*xpass=(\d+),\s*skipped=(\d+)", output
+        )
+    )
+    if not matches:
+        return 0, 0, 0
+    m = matches[-1]
+    return int(m.group(1)), int(m.group(2)), int(m.group(3))
 
 
 def _run_subprocess(cmd: list[str], cwd: Path) -> tuple[int, str]:
@@ -104,8 +121,29 @@ def run_suite(name: str, tier: str, fn) -> SuiteResult:
     dt = time.perf_counter() - t0
     if output:
         print(output.rstrip())
-    status = "PASS" if ok else "FAIL"
-    return SuiteResult(name=name, tier=tier, status=status, duration_s=dt, output=output)
+    kd, xp, sk = _parse_suite_counters(output)
+    notes: list[str] = []
+    if kd > 0:
+        notes.append(f"XFAIL={kd}")
+    if xp > 0:
+        notes.append(f"XPASS={xp}")
+    if sk > 0:
+        notes.append(f"SKIP={sk}")
+    if ok:
+        status = "PASS(XF)" if kd > 0 else "PASS"
+    else:
+        status = "FAIL"
+    return SuiteResult(
+        name=name,
+        tier=tier,
+        status=status,
+        duration_s=dt,
+        detail=", ".join(notes),
+        output=output,
+        known_divergences=kd,
+        xpass=xp,
+        skipped_checks=sk,
+    )
 
 
 def main() -> int:
@@ -125,6 +163,14 @@ def main() -> int:
 
     results.append(run_suite("asm_bit_identical", "BIT-IDENTICAL", sub(["make", "verify"], REPO_ROOT / "src")))
     results.append(run_suite("native_c_unit_tests", "UNIT", sub(["make", "test-native"], REPO_ROOT / "c_src")))
+    results.append(run_suite("native_c_sanitizers", "UNIT+SAN", sub(["make", "test-sanitizers"], REPO_ROOT / "c_src")))
+    results.append(
+        run_suite(
+            "mutation_sensitivity",
+            "MUTATION",
+            sub([sys.executable, str(TOOLS_DIR / "run_mutation_tests.py")], REPO_ROOT),
+        )
+    )
 
     c_build = run_suite("gbdk_c_build", "BUILD", sub(["make"], REPO_ROOT / "c_src"))
     results.append(c_build)
@@ -134,26 +180,42 @@ def main() -> int:
     else:
         results.append(SuiteResult("layout_manifest_check", "UNIT", "SKIP", 0.0, "gbdk_c_build failed"))
 
+    pyboy_suites = [
+        ("repro_infra_check", "REPRO+EXACT"),
+        ("harness_integrity", "HARNESS"),
+        ("diff_foundation", "DIFF+HOST-PAR+XF"),
+        ("c_screen_smoke", "SMOKE+EXACT"),
+        ("step3_1_oracle_diff", "EQUIV+REPRO+INV"),
+        ("step3_2_dungeon", "EQUIV+REPRO+INV"),
+        ("step3_3_player_world", "EQUIV+REPRO+EXACT"),
+        ("step3_4_combat_items", "EQUIV+REPRO+EXACT"),
+    ]
     if args.fast:
-        results.append(SuiteResult("repro_infra_check", "REPRO+EXACT", "SKIP", 0.0, "--fast"))
-        results.append(SuiteResult("c_screen_smoke", "SMOKE+EXACT", "SKIP", 0.0, "--fast"))
-        results.append(SuiteResult("step3_1_oracle_diff", "EQUIV+REPRO+INV", "SKIP", 0.0, "--fast"))
-        results.append(SuiteResult("step3_2_dungeon", "EQUIV+REPRO+INV", "SKIP", 0.0, "--fast"))
-        results.append(SuiteResult("step3_3_player_world", "EQUIV+REPRO+EXACT", "SKIP", 0.0, "--fast"))
-        results.append(SuiteResult("step3_4_combat_items", "EQUIV+REPRO+EXACT", "SKIP", 0.0, "--fast"))
+        for sname, stier in pyboy_suites:
+            results.append(SuiteResult(sname, stier, "SKIP", 0.0, "--fast"))
     elif c_build.status != "PASS":
-        results.append(SuiteResult("repro_infra_check", "REPRO+EXACT", "SKIP", 0.0, "gbdk_c_build failed"))
-        results.append(SuiteResult("c_screen_smoke", "SMOKE+EXACT", "SKIP", 0.0, "gbdk_c_build failed"))
-        results.append(SuiteResult("step3_1_oracle_diff", "EQUIV+REPRO+INV", "SKIP", 0.0, "gbdk_c_build failed"))
-        results.append(SuiteResult("step3_2_dungeon", "EQUIV+REPRO+INV", "SKIP", 0.0, "gbdk_c_build failed"))
-        results.append(SuiteResult("step3_3_player_world", "EQUIV+REPRO+EXACT", "SKIP", 0.0, "gbdk_c_build failed"))
-        results.append(SuiteResult("step3_4_combat_items", "EQUIV+REPRO+EXACT", "SKIP", 0.0, "gbdk_c_build failed"))
+        for sname, stier in pyboy_suites:
+            results.append(SuiteResult(sname, stier, "SKIP", 0.0, "gbdk_c_build failed"))
     else:
         results.append(
             run_suite(
                 "repro_infra_check",
                 "REPRO+EXACT",
                 sub([sys.executable, str(TOOLS_DIR / "verify_repro_infra.py")], REPO_ROOT),
+            )
+        )
+        results.append(
+            run_suite(
+                "harness_integrity",
+                "HARNESS",
+                sub([sys.executable, str(TOOLS_DIR / "verify_harness_integrity.py")], REPO_ROOT),
+            )
+        )
+        results.append(
+            run_suite(
+                "diff_foundation",
+                "DIFF+HOST-PAR+XF",
+                sub([sys.executable, str(TOOLS_DIR / "verify_diff_foundation.py"), "--seed", "0x0105"], REPO_ROOT),
             )
         )
         results.append(
@@ -195,20 +257,36 @@ def main() -> int:
             )
         )
 
-    print("\n" + "=" * 82)
-    print(f"{'SUITE':24s} {'TIER':18s} {'STATUS':8s} {'TIME':8s}  NOTE")
-    print("-" * 82)
+    print("\n" + "=" * 92)
+    print(f"{'SUITE':24s} {'TIER':18s} {'STATUS':10s} {'TIME':8s}  NOTE")
+    print("-" * 92)
     failed = 0
+    skipped_suites = 0
+    total_kd = 0
+    total_xp = 0
     for r in results:
         if r.status == "FAIL":
             failed += 1
-        print(f"{r.name:24s} {r.tier:18s} {r.status:8s} {r.duration_s:6.2f}s  {r.detail}")
-    print("=" * 82)
+        elif r.status == "SKIP":
+            skipped_suites += 1
+        total_kd += r.known_divergences
+        total_xp += r.xpass
+        print(f"{r.name:24s} {r.tier:18s} {r.status:10s} {r.duration_s:6.2f}s  {r.detail}")
+    print("=" * 92)
+    print(
+        f"Summary: suites={len(results)}, failed={failed}, skipped_suites={skipped_suites}, "
+        f"known_divergences(XFAIL)={total_kd}, unexpected_passes(XPASS)={total_xp}"
+    )
 
     if failed:
         print(f"TEST RUN FAILED: {failed} suite(s) failed.")
         return 1
-    print("ALL EXECUTED SUITES PASSED.")
+    if total_kd > 0:
+        print(
+            f"GATE PASSED WITH {total_kd} EXPLICIT KNOWN DIVERGENCE(S) (XFAIL — NOT passing equivalence)."
+        )
+    else:
+        print("ALL EXECUTED SUITES PASSED.")
     return 0
 
 

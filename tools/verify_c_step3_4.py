@@ -60,19 +60,13 @@ EV_QUEST_CLEARED   = 10
 
 
 def read_sram_bytes(session: th.RomSession, count: int = 512) -> bytes:
-    """Read MBC5 cartridge RAM ($A000..) via the standard MBC5 RAM-enable register."""
-    session.pb.memory[0x0000] = 0x0A
-    data = bytes(session.pb.memory[0xA000 + i] for i in range(count))
-    session.pb.memory[0x0000] = 0x00
-    return data
+    """Read MBC5 cartridge RAM ($A000..) via RomSession's logged MBC5 SRAM helper."""
+    return session.read_sram(count=count)
 
 
 def write_sram_bytes(session: th.RomSession, data: bytes) -> None:
-    """Populate MBC5 cartridge RAM ($A000..) via the standard MBC5 RAM-enable register."""
-    session.pb.memory[0x0000] = 0x0A
-    for i, b in enumerate(data):
-        session.pb.memory[0xA000 + i] = b & 0xFF
-    session.pb.memory[0x0000] = 0x00
+    """Populate MBC5 cartridge RAM ($A000..) via RomSession's logged MBC5 SRAM helper."""
+    session.write_sram(data)
 
 
 def scenario_1_starting_inventory_equiv(
@@ -81,51 +75,52 @@ def scenario_1_starting_inventory_equiv(
     print("\n=== Scenario 1: Starting Tree-Blessing Inventory Parity (ASM vs C) ===")
     lcg_seed = s32.canonical_lcg_seed(seed)
 
-    for quest_type, label in ((1, "Monster L1"), (4, "Fairy L1")):
-        with th.RomSession(th.ASM_ROM_PATH, f"ASM_inv_q{quest_type}") as asm, th.RomSession(
-            th.C_ROM_PATH, f"C_inv_q{quest_type}"
-        ) as c:
-            rec.set_repro_context(sessions=(asm, c), seed=lcg_seed, repro_cmd=repro_cmd)
+    with rec.scenario("s1_starting_inventory_equiv", mandatory=True, min_assertions=4):
+        for quest_type, label in ((1, "Monster L1"), (4, "Fairy L1")):
+            with th.RomSession(th.ASM_ROM_PATH, f"ASM_inv_q{quest_type}") as asm, th.RomSession(
+                th.C_ROM_PATH, f"C_inv_q{quest_type}"
+            ) as c:
+                rec.set_repro_context(sessions=(asm, c), seed=lcg_seed, repro_cmd=repro_cmd)
 
-            th.boot_asm_to_guild(asm)
-            asm.tap("a", 6, 40)
-            asm.replay(s32.QUEST_MAP_STEPS[quest_type])
-            asm.replay([("a", 6, 25), ("a", 6, 35), ("a", 6, 45)])  # CharSheet
-            # ASM ticks its main-loop RNG twice during the 5-frame screen fade after A
-            # before Bank1_5E88 calls Call_001_5f2c_RollStartingInventory on frame 6.
-            # Seed right at frame 4 so ASM enters $5F2C with the exact same lcg_seed as C.
-            asm.pb.button_press("a")
-            asm.tick(4)
-            th.seed_asm_rng(asm, lcg_seed)
-            asm.tick(2)
-            asm.pb.button_release("a")
-            asm.tick(260)
+                th.boot_asm_to_guild(asm)
+                asm.tap("a", 6, 40)
+                asm.replay(s32.QUEST_MAP_STEPS[quest_type])
+                asm.replay([("a", 6, 25), ("a", 6, 35), ("a", 6, 45)])  # CharSheet
+                # ASM ticks its main-loop RNG twice during the 5-frame screen fade after A
+                # before Bank1_5E88 calls Call_001_5f2c_RollStartingInventory on frame 6.
+                # Seed via logged RomSession ops at frame 4 so ASM enters $5F2C with exact lcg_seed.
+                asm.button_press("a")
+                asm.tick(4)
+                th.seed_asm_rng(asm, lcg_seed, reason="pre-roll alignment before Bank1_5E88 frame 6")
+                asm.tick(2)
+                asm.button_release("a")
+                asm.tick(260)
 
-            th.boot_c_to_guild(c, layout)
-            c.tap("a", 6, 25)
-            c.replay(s32.QUEST_MAP_STEPS[quest_type])
-            c.replay([("a", 6, 20), ("a", 6, 25), ("a", 6, 25)])  # CharSheet
-            th.seed_c_rng(c, layout, lcg_seed)
-            c.replay([("a", 6, 25), ("wait", 240)])
+                th.boot_c_to_guild(c, layout)
+                c.tap("a", 6, 25)
+                c.replay(s32.QUEST_MAP_STEPS[quest_type])
+                c.replay([("a", 6, 20), ("a", 6, 25), ("a", 6, 25)])  # CharSheet
+                th.seed_c_rng(c, layout, lcg_seed, reason="pre-roll alignment before menu_roll_starting_inventory")
+                c.replay([("a", 6, 25), ("wait", 240)])
 
-            a_snap = th.extract_asm_menu_state(asm)
-            c_snap = th.extract_c_menu_state(c, layout)
+                a_snap = th.extract_asm_menu_state(asm)
+                c_snap = th.extract_c_menu_state(c, layout)
 
-            rec.equiv(
-                f"{label} starting 4 slots match ASM ($6750 pool)",
-                c_snap.inventory,
-                a_snap.inventory,
-                f"inv={[hex(x) for x in c_snap.inventory]}",
-            )
-            a_pool = tuple(asm.read_u8(0xC190 + i) for i in range(32))
-            c_pool = tuple(c.read_u8(layout.addr("dungeon.item_pool") + i) for i in range(32))
-            rec.equiv(
-                f"{label} remaining 32-byte item_pool matches ASM",
-                c_pool,
-                a_pool,
-                f"remaining_sum={sum(c_pool)}",
-            )
-            rec.clear_repro_context()
+                rec.equiv(
+                    f"{label} starting 4 slots match ASM ($6750 pool)",
+                    c_snap.inventory,
+                    a_snap.inventory,
+                    f"inv={[hex(x) for x in c_snap.inventory]}",
+                )
+                a_pool = tuple(asm.read_u8(0xC190 + i) for i in range(32))
+                c_pool = tuple(c.read_u8(layout.addr("dungeon.item_pool") + i) for i in range(32))
+                rec.equiv(
+                    f"{label} remaining 32-byte item_pool matches ASM",
+                    c_pool,
+                    a_pool,
+                    f"remaining_sum={sum(c_pool)}",
+                )
+                rec.clear_repro_context()
 
 
 def scenario_2_monster_spawn_equiv(
@@ -139,165 +134,150 @@ def scenario_2_monster_spawn_equiv(
         ("Q4_Fairy_L4_F2",   4, 4, 2, s32.canonical_lcg_seed(seed ^ 0x0404)),
     )
 
-    for cname, qtype, qlvl, floor, lcg_seed in cases:
-        with th.RomSession(th.ASM_ROM_PATH, f"ASM_{cname}") as asm, th.RomSession(
-            th.C_ROM_PATH, f"C_{cname}"
-        ) as c:
-            rec.set_repro_context(sessions=(asm, c), seed=lcg_seed, repro_cmd=repro_cmd)
+    with rec.scenario("s2_monster_spawn_equiv", mandatory=True, min_assertions=8):
+        for cname, qtype, qlvl, floor, lcg_seed in cases:
+            with th.RomSession(th.ASM_ROM_PATH, f"ASM_{cname}") as asm, th.RomSession(
+                th.C_ROM_PATH, f"C_{cname}"
+            ) as c:
+                rec.set_repro_context(sessions=(asm, c), seed=lcg_seed, repro_cmd=repro_cmd)
 
-            s32.enter_asm_dungeon(asm, quest_type=qtype, floor=floor, seed=lcg_seed, quest_level=qlvl)
-            s33.wait_asm_idle(asm, 120)
-            s32.enter_c_dungeon(c, layout, quest_type=qtype, floor=floor, seed=lcg_seed, quest_level=qlvl)
+                s32.enter_asm_dungeon(asm, quest_type=qtype, floor=floor, seed=lcg_seed, quest_level=qlvl)
+                th.wait_asm_ready(asm, acceptable_states=(1,), max_frames=120, label=f"{cname}_asm_idle")
+                s32.enter_c_dungeon(c, layout, quest_type=qtype, floor=floor, seed=lcg_seed, quest_level=qlvl)
 
-            a_mons = th.extract_asm_monsters(asm)
-            c_mons = th.extract_c_monsters(c, layout)
+                a_mons = th.extract_asm_monsters(asm)
+                c_mons = th.extract_c_monsters(c, layout)
 
-            a_sig = tuple((m.slot, m.class_id, m.room_id, m.row, m.col, m.hp) for m in a_mons)
-            c_sig = tuple((m.slot, m.class_id, m.room_id, m.row, m.col, m.hp) for m in c_mons)
+                a_sig = tuple((m.slot, m.class_id, m.room_id, m.row, m.col, m.hp) for m in a_mons)
+                c_sig = tuple((m.slot, m.class_id, m.room_id, m.row, m.col, m.hp) for m in c_mons)
 
-            rec.invariant(
-                f"{cname} spawns non-empty floor monster set",
-                len(c_mons) > 0,
-                f"count={len(c_mons)}",
-            )
-            rec.equiv(
-                f"{cname} monster array (slot, class, room, r, c, hp) matches ASM",
-                c_sig,
-                a_sig,
-                f"count={len(c_sig)}",
-            )
-            rec.clear_repro_context()
+                rec.invariant(
+                    f"{cname} spawns non-empty floor monster set",
+                    len(c_mons) > 0,
+                    f"count={len(c_mons)}",
+                )
+                rec.equiv(
+                    f"{cname} monster array (slot, class, room, r, c, hp) matches ASM",
+                    c_sig,
+                    a_sig,
+                    f"count={len(c_sig)}",
+                )
+                rec.clear_repro_context()
 
 
 def scenario_3_live_melee_combat_equiv(
     layout: th.GameModelLayout, seed: int, out_dir: Path, rec: th.CheckRecorder, repro_cmd: str
 ) -> None:
-    print("\n=== Scenario 3: Live Melee Combat Parity (Select -> Confirm A, ASM vs C) ===")
-    # Use a deterministic floor where a stationary Barokusu (class 4) or low-HP monster
-    # sits in the active room, or navigate adjacent to an active-room monster in both builds.
+    print("\n=== Scenario 3: Live Approach (Known Auto-Target Divergence) & Melee Damage Formula ===")
+    # Deterministic seed 0x0105 on Q1 L1 F1 spawns Tarantulas at (3,3) and (3,5) with player at (6,4).
+    # No mid-scenario WRAM teleportation is permitted.
     lcg_seed = 0x0105
+    _ = seed
 
-    with th.RomSession(th.ASM_ROM_PATH, "ASM_combat") as asm, th.RomSession(
-        th.C_ROM_PATH, "C_combat"
-    ) as c:
-        rec.set_repro_context(sessions=(asm, c), seed=lcg_seed, repro_cmd=repro_cmd)
+    with rec.scenario("s3_live_melee_combat_equiv", mandatory=True, min_assertions=7):
+        with th.RomSession(th.ASM_ROM_PATH, "ASM_combat") as asm, th.RomSession(
+            th.C_ROM_PATH, "C_combat"
+        ) as c:
+            rec.set_repro_context(sessions=(asm, c), seed=lcg_seed, repro_cmd=repro_cmd)
 
-        s32.enter_asm_dungeon(asm, quest_type=1, floor=1, seed=lcg_seed, quest_level=1)
-        s33.wait_asm_idle(asm, 120)
-        c0 = s32.enter_c_dungeon(c, layout, quest_type=1, floor=1, seed=lcg_seed, quest_level=1)
+            s32.enter_asm_dungeon(asm, quest_type=1, floor=1, seed=lcg_seed, quest_level=1)
+            th.wait_asm_ready(asm, acceptable_states=(1,), max_frames=120, label="s3_init_idle")
+            c0 = s32.enter_c_dungeon(c, layout, quest_type=1, floor=1, seed=lcg_seed, quest_level=1)
 
-        # Find any monster in active_room (or spawn one directly on an adjacent open tile in C
-        # and verify C melee + ASM differential on an exact matched monster!).
-        # First check if a monster is already in active_room on floor 1.
-        c_mons = th.extract_c_monsters(c, layout)
-        a_mons = th.extract_asm_monsters(asm)
-        active_mons = [m for m in c_mons if m.room_id == c0.active_room]
-        rec.equiv(
-            "active-room monster spawns match ASM before combat",
-            tuple((m.slot, m.class_id, m.row, m.col, m.hp) for m in active_mons),
-            tuple((m.slot, m.class_id, m.row, m.col, m.hp) for m in a_mons if m.room_id == c0.active_room),
-        )
+            c_mons0 = th.extract_c_monsters(c, layout)
+            a_mons0 = th.extract_asm_monsters(asm)
+            rec.equiv(
+                "Step 0 active-room monster spawns match ASM before approach",
+                tuple((m.slot, m.class_id, m.row, m.col, m.hp) for m in c_mons0 if m.room_id == c0.active_room),
+                tuple((m.slot, m.class_id, m.row, m.col, m.hp) for m in a_mons0 if m.room_id == c0.active_room),
+            )
 
-        # Walk organically up twice in ASM to become adjacent to slot 0 Tarantula (class 3)
-        # and execute a live 2-step melee attack with matched RNG state entering CalculateDamage.
-        # On frame 4 after pressing A, ASM runs 1 main-loop LCG step (0x0042 -> 0x0F17) right
-        # before Call_001_5c00_CalculateDamage, so seeding ASM with 0x0042 at frame 3 and C
-        # with 0x0F17 feeds the exact same RNG state into CalculateDamage on both builds.
-        asm_pre_rng = 0x0042
-        calc_rng    = 0x0F17  # exact 1-step LCG successor of 0x0042
-        s33.tap_asm(asm, "up")
-        s33.tap_asm(asm, "up")
-        a_now = th.extract_asm_dungeon_state(asm)
-        a_mons_now = th.extract_asm_monsters(asm)
-        a_adj_btn = None
-        a_adj_mon = None
-        for _, btn, dr, dc in s33.DIRS:
-            nr, nc = a_now.player_row + dr, a_now.player_col + dc
-            for m in a_mons_now:
-                if m.room_id == a_now.active_room and m.row == nr and m.col == nc:
-                    a_adj_btn = btn
-                    a_adj_mon = m
-                    break
-            if a_adj_btn:
-                break
+            # Step 1 ("up"): player (6,4)->(5,4); both ASM & C remain in EXPLORE and advance both Tarantulas identically.
+            a_st1 = th.tap_asm(asm, "up", acceptable_states=(1, 7), label="s3_step1_up")
+            _, c_sub1 = th.tap_c(c, layout, "up", acceptable_substates=(0, 1), label="s3_step1_up")
+            a1 = th.extract_asm_dungeon_state(asm)
+            c1 = th.extract_c_dungeon_state(c, layout)
+            a_m1 = tuple((m.slot, m.class_id, m.row, m.col, m.hp) for m in th.extract_asm_monsters(asm) if m.room_id == a1.active_room)
+            c_m1 = tuple((m.slot, m.class_id, m.row, m.col, m.hp) for m in th.extract_c_monsters(c, layout) if m.room_id == c1.active_room)
+            rec.equiv(
+                "Step 1 ('up') parity (phase, pos, hp, active monsters)",
+                (c_sub1, c1.player_row, c1.player_col, c1.hp, c_m1),
+                (0 if a_st1 == 1 else a_st1, a1.player_row, a1.player_col, a1.hp, a_m1),
+            )
 
-        a_pre_hp = a_adj_mon.hp if a_adj_mon is not None else 0
-        a_post_hp = a_pre_hp
-        a_dmg = 0
-        if a_adj_btn is not None and a_adj_mon is not None:
-            s33.tap_asm(asm, a_adj_btn)
-            asm.pb.button_press("a")
-            asm.tick(3)
-            th.seed_asm_rng(asm, asm_pre_rng)
-            asm.tick(3)
-            asm.pb.button_release("a")
-            asm.tick(10)
-            a_post_hp = asm.read_u8(0xC5C0 + a_adj_mon.slot * 16 + 6)
+            # Step 2 ("up"): player (5,4)->(4,4) adjacent to slot 0 Tarantula at (3,4).
+            # ASM enters auto-target lock-on ($C125=7, hp=10, slot 1 stays at (3,6));
+            # C currently skips auto-target (substate=0, runs monster turn, hp drops, slot 1 moves to (3,7)).
+            a_st2 = th.tap_asm(asm, "up", acceptable_states=(1, 7), label="s3_step2_up")
+            _, c_sub2 = th.tap_c(c, layout, "up", acceptable_substates=(0, 1), label="s3_step2_up")
+            a2 = th.extract_asm_dungeon_state(asm)
+            c2 = th.extract_c_dungeon_state(c, layout)
+            a_m2 = tuple((m.slot, m.class_id, m.row, m.col, m.hp) for m in th.extract_asm_monsters(asm) if m.room_id == a2.active_room)
+            c_m2 = tuple((m.slot, m.class_id, m.row, m.col, m.hp) for m in th.extract_c_monsters(c, layout) if m.room_id == c2.active_room)
+
+            step2_asm = {"c125": a_st2, "phase": "TARGET_ADJ" if a_st2 == 7 else "EXPLORE", "pos": (a2.player_row, a2.player_col), "hp": a2.hp, "monsters": a_m2}
+            step2_c   = {"substate": c_sub2, "phase": "TARGET_ADJ" if c_sub2 == 1 else "EXPLORE", "pos": (c2.player_row, c2.player_col), "hp": c2.hp, "monsters": c_m2}
+            step2_diverged = (
+                step2_asm["phase"] != step2_c["phase"]
+                or step2_asm["hp"] != step2_c["hp"]
+                or step2_asm["monsters"] != step2_c["monsters"]
+            )
+            rec.expect_divergence(
+                "Step 2 ('up') seed 0x0105 auto-target lock-on & free-hit divergence",
+                diverged=step2_diverged,
+                detail=f"ASM={step2_asm} vs C={step2_c}",
+                state_diff={"ASM": step2_asm, "C": step2_c},
+                first_divergence={
+                    "step_index": 2,
+                    "action": "up",
+                    "before": {"ASM": {"hp": a1.hp, "phase": "EXPLORE", "monsters": a_m1}, "C": {"hp": c1.hp, "phase": "EXPLORE", "monsters": c_m1}},
+                    "after": {"ASM": step2_asm, "C": step2_c},
+                },
+                bug_id="3.4.5C-auto-target",
+            )
+
+            # Both ASM and C naturally have slot 0 Tarantula (class 3, hp=6, def=3) directly above at (3,4) —
+            # verify live CalculateDamage formula parity without ANY WRAM monster teleportation.
+            a_slot0 = next((m for m in th.extract_asm_monsters(asm) if m.room_id == a2.active_room and m.row == a2.player_row - 1 and m.col == a2.player_col), None)
+            c_slot0 = next((m for m in th.extract_c_monsters(c, layout) if m.room_id == c2.active_room and m.row == c2.player_row - 1 and m.col == c2.player_col), None)
+            rec.require_fixture(a_slot0 is not None, "asm_adjacent_tarantula", f"expected Tarantula at ({a2.player_row - 1},{a2.player_col}) in ASM")
+            rec.require_fixture(c_slot0 is not None, "c_adjacent_tarantula", f"expected Tarantula at ({c2.player_row - 1},{c2.player_col}) in C")
+            assert a_slot0 is not None and c_slot0 is not None
+
+            # ASM is already in $C125=7 targeting slot 0; confirm A with pre-press RNG seeding.
+            # On frames 1 & 3 before Call_001_5c00_CalculateDamage runs, ASM runs 2 VBlank LCG
+            # ticks (0x0042 -> 0x0F17 -> 0x1145), so seeding ASM with 0x0042 before pressing A
+            # and C with 0x1145 before pressing A feeds the exact same RNG state (0x1145 -> 0x0DE2,
+            # roll=2, Bank 2 table-0 entry 0x3E) into CalculateDamage on both builds.
+            asm_pre_rng = 0x0042
+            calc_rng = 0x1145
+            a_pre_hp = a_slot0.hp
+            th.seed_asm_rng(asm, asm_pre_rng, reason="pre-press seed (2 ASM VBlank ticks -> 0x1145 entering CalculateDamage)")
+            th.tap_asm(asm, "a", acceptable_states=(1, 7), max_wait=260, label="s3_asm_confirm_attack")
+            a_post_hp = th.bcd_to_int(asm.read_u8(0xC5C0 + a_slot0.slot * 16 + 6))
             a_dmg = a_pre_hp - a_post_hp
-            s33.wait_asm_idle(asm, 120)
 
-        # Now walk organically in C toward the exact same Tarantula class (class 3, hp=6, def=3)
-        # or align the same slot 0 directly above the player if wandering differed by 1 step.
-        s33.tap_c(c, layout, "up")
-        s33.tap_c(c, layout, "up")
-        c_now = th.extract_c_dungeon_state(c, layout)
-        c_mons_now = th.extract_c_monsters(c, layout)
-        c_adj_btn = None
-        c_adj_mon = None
-        for _, btn, dr, dc in s33.DIRS:
-            nr, nc = c_now.player_row + dr, c_now.player_col + dc
-            for m in c_mons_now:
-                if m.room_id == c_now.active_room and m.row == nr and m.col == nc and m.class_id == a_adj_mon.class_id:
-                    c_adj_btn = btn
-                    c_adj_mon = m
-                    break
-            if c_adj_btn:
-                break
-        if c_adj_btn is None and a_adj_mon is not None:
-            nr, nc = c_now.player_row - 1, c_now.player_col
-            c.write_u8(layout.monster_field_addr(0, "room_id"), c_now.active_room)
-            c.write_u8(layout.monster_field_addr(0, "row"), nr)
-            c.write_u8(layout.monster_field_addr(0, "col"), nc)
-            c.write_u8(layout.monster_field_addr(0, "hp"), a_pre_hp)
-            c_adj_btn = "up"
-            c_adj_mon = th.MonsterSnapshot(0, a_adj_mon.class_id, c_now.active_room, nr, nc, a_pre_hp, 0)
-
-        if c_adj_btn is not None and c_adj_mon is not None:
-            # Step 1: press direction -> TARGET_ADJ
-            s33.tap_c(c, layout, c_adj_btn)
-            rec.exact(
-                "direction toward monster enters SUBSTATE_TARGET_ADJ",
-                c.read_u8(layout.addr("combat.substate")),
-                SUBSTATE_TARGET_ADJ,
-            )
-            rec.exact(
-                "target_kind == TARGET_MONSTER",
-                c.read_u8(layout.addr("combat.target_kind")),
-                TARGET_MONSTER,
-            )
+            # C enters TARGET_ADJ via "up" toward slot 0, then confirms A with exact matching calc_rng (0x1145).
+            th.tap_c(c, layout, "up", acceptable_substates=(SUBSTATE_TARGET_ADJ,), label="s3_c_select_target")
+            rec.exact("direction toward monster enters SUBSTATE_TARGET_ADJ", c.read_u8(layout.addr("combat.substate")), SUBSTATE_TARGET_ADJ)
+            rec.exact("target_kind == TARGET_MONSTER", c.read_u8(layout.addr("combat.target_kind")), TARGET_MONSTER)
             _, shades = c.capture_screen(out_dir / "01_c_target_monster.png")
             rec.smoke("targeting screen non-blank", shades >= 3, f"shades={shades}")
 
-            # Step 2: seed exact calc_rng, press A -> verify exact ASM-vs-C EQUIV damage & HP!
-            # Measure monster HP delta directly (last_damage may subsequently hold counter-attack dmg).
-            c_pre_hp = c.read_u8(layout.monster_field_addr(c_adj_mon.slot, "hp"))
-            th.seed_c_rng(c, layout, calc_rng)
-            s33.tap_c(c, layout, "a")
-            c_post_hp = c.read_u8(layout.monster_field_addr(c_adj_mon.slot, "hp"))
+            c_pre_hp = c.read_u8(layout.monster_field_addr(c_slot0.slot, "hp"))
+            th.seed_c_rng(c, layout, calc_rng, reason="pre-press seed matching ASM RNG entering CalculateDamage (0x1145)")
+            th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_EXPLORE,), label="s3_c_confirm_attack")
+            c_post_hp = c.read_u8(layout.monster_field_addr(c_slot0.slot, "hp"))
             c_dmg = c_pre_hp - c_post_hp
-            rec.exact(
-                "returned to SUBSTATE_EXPLORE after attack",
-                c.read_u8(layout.addr("combat.substate")),
-                SUBSTATE_EXPLORE,
-            )
+            rec.exact("returned to SUBSTATE_EXPLORE after attack", c.read_u8(layout.addr("combat.substate")), SUBSTATE_EXPLORE)
             rec.equiv(
-                "live melee damage matches ASM CalculateDamage for identical seed & stats",
+                "live melee damage matches ASM CalculateDamage for identical seed & stats (no teleport)",
                 (c_dmg, c_post_hp),
                 (a_dmg, a_post_hp),
                 f"pre_hp=({c_pre_hp},{a_pre_hp}), dmg=({c_dmg},{a_dmg}), post_hp=({c_post_hp},{a_post_hp})",
             )
 
-        rec.clear_repro_context()
+            rec.clear_repro_context()
 
 
 def scenario_4_items_menu_spells_and_buffs(
@@ -306,86 +286,90 @@ def scenario_4_items_menu_spells_and_buffs(
     print("\n=== Scenario 4: C Emulator Item Menu, Heal, Buffs, Fire, Lamplit & Change ===")
     lcg_seed = s32.canonical_lcg_seed(seed)
 
-    with th.RomSession(th.C_ROM_PATH, "C_items") as c:
-        rec.set_repro_context(sessions=(c,), seed=lcg_seed, repro_cmd=repro_cmd)
-        # Enter dark floor (Q1 L1 F4) so we can also verify Lamplit ($0D) live!
-        snap0 = s32.enter_c_dungeon(c, layout, quest_type=1, floor=4, seed=lcg_seed, quest_level=1)
-        rec.exact("entered dark floor 4", snap0.is_dark_floor, 1)
+    with rec.scenario("s4_items_menu_spells_and_buffs", mandatory=True, min_assertions=15):
+        with th.RomSession(th.C_ROM_PATH, "C_items") as c:
+            rec.set_repro_context(sessions=(c,), seed=lcg_seed, repro_cmd=repro_cmd)
+            # Enter dark floor (Q1 L1 F4) so we can also verify Lamplit ($0D) live!
+            snap0 = s32.enter_c_dungeon(c, layout, quest_type=1, floor=4, seed=lcg_seed, quest_level=1)
+            rec.exact("entered dark floor 4", snap0.is_dark_floor, 1)
 
-        # Load deterministic test inventory: [Heal, Attack, Cloak, Lamplit, Change, Fire, 0, 0]
-        inv_addr = layout.addr("inventory")
-        test_inv = (ITEM_HEAL, ITEM_ATTACK, ITEM_CLOAK, ITEM_LAMPLIT, ITEM_CHANGE, ITEM_FIRE, 0, 0)
-        for idx, iid in enumerate(test_inv):
-            c.write_u8(inv_addr + idx, iid)
-        # Damage player to 4/10 HP (Lucky=4)
-        c.write_u8(layout.addr("stats.hp"), 4)
+            # Load deterministic test inventory: [Heal, Attack, Cloak, Lamplit, Change, Fire, 0, 0]
+            inv_addr = layout.addr("inventory")
+            test_inv = (ITEM_HEAL, ITEM_ATTACK, ITEM_CLOAK, ITEM_LAMPLIT, ITEM_CHANGE, ITEM_FIRE, 0, 0)
+            c.write_bytes(inv_addr, bytes(test_inv))
+            # Damage player to 4/10 HP (Lucky=4)
+            c.write_u8(layout.addr("stats.hp"), 4)
 
-        # 4a. Open item menu (B) -> slot 0 is Heal -> press A -> HP 4 + 4 = 8!
-        s33.tap_c(c, layout, "b")
-        rec.exact("B opens SUBSTATE_ITEM_MENU", c.read_u8(layout.addr("combat.substate")), SUBSTATE_ITEM_MENU)
-        s33.tap_c(c, layout, "a")
-        rec.exact("Heal ($01) restores HP by Lucky (4 -> 8)", c.read_u8(layout.addr("stats.hp")), 8)
-        rec.exact("Item menu closes after use", c.read_u8(layout.addr("combat.substate")), SUBSTATE_EXPLORE)
-        rec.exact("Inventory compacts (Attack now slot 0)", c.read_u8(inv_addr + 0), ITEM_ATTACK)
+            # 4a. Open item menu (B) -> slot 0 is Heal -> press A -> HP 4 + 4 = 8!
+            th.tap_c(c, layout, "b", acceptable_substates=(SUBSTATE_ITEM_MENU,), label="s4_open_menu_heal")
+            rec.exact("B opens SUBSTATE_ITEM_MENU", c.read_u8(layout.addr("combat.substate")), SUBSTATE_ITEM_MENU)
+            th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_EXPLORE,), label="s4_use_heal")
+            rec.exact("Heal ($01) restores HP by Lucky (4 -> 8)", c.read_u8(layout.addr("stats.hp")), 8)
+            rec.exact("Item menu closes after use", c.read_u8(layout.addr("combat.substate")), SUBSTATE_EXPLORE)
+            rec.exact("Inventory compacts (Attack now slot 0)", c.read_u8(inv_addr + 0), ITEM_ATTACK)
 
-        # 4b. Use Attack ($08) -> temp_atk_bonus=4, buff_turns=4 (5 set, then post-turn ticks to 4!)
-        s33.tap_c(c, layout, "b")
-        s33.tap_c(c, layout, "a")
-        rec.exact("Attack ($08) sets active_buff=0x08", c.read_u8(layout.addr("combat.active_buff")), ITEM_ATTACK)
-        rec.exact("Attack ($08) sets temp_atk_bonus=4", c.read_u8(layout.addr("combat.temp_atk_bonus")), 4)
-        rec.exact("Attack ($08) buff_turns=4 after post-turn tick", c.read_u8(layout.addr("combat.buff_turns")), 4)
+            # 4b. Use Attack ($08) -> temp_atk_bonus=4, buff_turns=4 (5 set, then post-turn ticks to 4!)
+            th.tap_c(c, layout, "b", acceptable_substates=(SUBSTATE_ITEM_MENU,), label="s4_open_menu_atk")
+            th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_EXPLORE,), label="s4_use_atk")
+            rec.exact("Attack ($08) sets active_buff=0x08", c.read_u8(layout.addr("combat.active_buff")), ITEM_ATTACK)
+            rec.exact("Attack ($08) sets temp_atk_bonus=4", c.read_u8(layout.addr("combat.temp_atk_bonus")), 4)
+            rec.exact("Attack ($08) buff_turns=4 after post-turn tick", c.read_u8(layout.addr("combat.buff_turns")), 4)
 
-        # 4c. Use Cloak ($0A) (now slot 0) -> clears temp_atk_bonus, sets active_buff=0x0A
-        s33.tap_c(c, layout, "b")
-        s33.tap_c(c, layout, "a")
-        rec.exact("Cloak ($0A) sets active_buff=0x0A", c.read_u8(layout.addr("combat.active_buff")), ITEM_CLOAK)
-        rec.exact("Cloak ($0A) clears temp_atk_bonus to 0", c.read_u8(layout.addr("combat.temp_atk_bonus")), 0)
+            # 4c. Use Cloak ($0A) (now slot 0) -> clears temp_atk_bonus, sets active_buff=0x0A
+            th.tap_c(c, layout, "b", acceptable_substates=(SUBSTATE_ITEM_MENU,), label="s4_open_menu_cloak")
+            th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_EXPLORE,), label="s4_use_cloak")
+            rec.exact("Cloak ($0A) sets active_buff=0x0A", c.read_u8(layout.addr("combat.active_buff")), ITEM_CLOAK)
+            rec.exact("Cloak ($0A) clears temp_atk_bonus to 0", c.read_u8(layout.addr("combat.temp_atk_bonus")), 0)
 
-        # 4d. Use Lamplit ($0D) (now slot 0) -> illuminates entire dark room!
-        s33.tap_c(c, layout, "b")
-        s33.tap_c(c, layout, "a")
-        snap_lit = th.extract_c_dungeon_state(c, layout)
-        rm_lit = snap_lit.rooms[snap_lit.active_room - 1]
-        rec.exact("Lamplit ($0D) clears all dark_rows in active room", sum(rm_lit.dark_rows), 0)
-        _, shades = c.capture_screen(out_dir / "02_c_after_lamplit.png")
-        rec.smoke("Lit room screen non-blank after Lamplit", shades >= 3, f"shades={shades}")
+            # 4d. Use Lamplit ($0D) (now slot 0) -> illuminates entire dark room!
+            th.tap_c(c, layout, "b", acceptable_substates=(SUBSTATE_ITEM_MENU,), label="s4_open_menu_lamplit")
+            th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_EXPLORE,), label="s4_use_lamplit")
+            snap_lit = th.extract_c_dungeon_state(c, layout)
+            rm_lit = snap_lit.rooms[snap_lit.active_room - 1]
+            rec.exact("Lamplit ($0D) clears all dark_rows in active room", sum(rm_lit.dark_rows), 0)
+            _, shades = c.capture_screen(out_dir / "02_c_after_lamplit.png")
+            rec.smoke("Lit room screen non-blank after Lamplit", shades >= 3, f"shades={shades}")
 
-        # 4e. Place a Crab (class 6) in active room, use Change ($13) (now slot 0) -> transforms!
-        c.write_u8(layout.monster_field_addr(34, "class_id"), 6)
-        c.write_u8(layout.monster_field_addr(34, "room_id"), snap_lit.active_room)
-        c.write_u8(layout.monster_field_addr(34, "row"), 2)
-        c.write_u8(layout.monster_field_addr(34, "col"), 2)
-        c.write_u8(layout.monster_field_addr(34, "hp"), 5)
-        rep_a = c.read_u8(layout.addr("combat.replace_class_a"))
-        s33.tap_c(c, layout, "b")
-        s33.tap_c(c, layout, "a")
-        rec.exact("Change ($13) transforms room Crab to replace_class_a", c.read_u8(layout.monster_field_addr(34, "class_id")), rep_a)
+            # 4e. Place a Crab (class 6) in active room, use Change ($13) (now slot 0) -> transforms!
+            c.write_u8(layout.monster_field_addr(34, "class_id"), 6)
+            c.write_u8(layout.monster_field_addr(34, "room_id"), snap_lit.active_room)
+            c.write_u8(layout.monster_field_addr(34, "row"), 2)
+            c.write_u8(layout.monster_field_addr(34, "col"), 2)
+            c.write_u8(layout.monster_field_addr(34, "hp"), 5)
+            rep_a = c.read_u8(layout.addr("combat.replace_class_a"))
+            th.tap_c(c, layout, "b", acceptable_substates=(SUBSTATE_ITEM_MENU,), label="s4_open_menu_change")
+            th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_EXPLORE,), label="s4_use_change")
+            rec.exact("Change ($13) transforms room Crab to replace_class_a", c.read_u8(layout.monster_field_addr(34, "class_id")), rep_a)
 
-        # 4f. Place a 6-HP Tarantula directly at player's cell? No, 1 cell right -> use Fire ($03)!
-        c_now = th.extract_c_dungeon_state(c, layout)
-        # Put monster at player's own (row, col) won't happen naturally; pick an open tile 1 step away
-        fire_btn = None
-        fr, fc = c_now.player_row, c_now.player_col
-        for _, btn, dr, dc in s33.DIRS:
-            nr, nc = fr + dr, fc + dc
-            if 1 <= nr <= 6 and 1 <= nc <= 8 and s33.is_safe_walkable(c_now, c_now.active_room, nr, nc):
-                fire_btn = btn
-                fr, fc = nr, nc
-                break
-        if fire_btn is not None:
+            # 4f. Place a 6-HP Tarantula 1 step away -> use Fire ($03)! (Mandatory fixture, never skipped!)
+            c_now = th.extract_c_dungeon_state(c, layout)
+            fire_btn = None
+            fr, fc = c_now.player_row, c_now.player_col
+            for _, btn, dr, dc in s33.DIRS:
+                nr, nc = fr + dr, fc + dc
+                if 1 <= nr <= 6 and 1 <= nc <= 8 and s33.is_safe_walkable(c_now, c_now.active_room, nr, nc):
+                    fire_btn = btn
+                    fr, fc = nr, nc
+                    break
+            rec.require_fixture(
+                fire_btn is not None,
+                "fire_target_open_tile",
+                f"no adjacent walkable tile around player ({c_now.player_row},{c_now.player_col}) for Fire ($03)",
+            )
+            assert fire_btn is not None
             c.write_u8(layout.monster_field_addr(33, "class_id"), 3)
             c.write_u8(layout.monster_field_addr(33, "room_id"), c_now.active_room)
             c.write_u8(layout.monster_field_addr(33, "row"), fr)
             c.write_u8(layout.monster_field_addr(33, "col"), fc)
             c.write_u8(layout.monster_field_addr(33, "hp"), 6)
-            s33.tap_c(c, layout, "b")
-            s33.tap_c(c, layout, "a")  # Fire is now slot 0 -> enters SUBSTATE_AIM_CURSOR
+            th.tap_c(c, layout, "b", acceptable_substates=(SUBSTATE_ITEM_MENU,), label="s4_open_menu_fire")
+            th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_AIM_CURSOR,), label="s4_enter_aim_fire")
             rec.exact("Fire ($03) enters SUBSTATE_AIM_CURSOR", c.read_u8(layout.addr("combat.substate")), SUBSTATE_AIM_CURSOR)
-            s33.tap_c(c, layout, fire_btn)
-            s33.tap_c(c, layout, "a")
+            th.tap_c(c, layout, fire_btn, acceptable_substates=(SUBSTATE_AIM_CURSOR,), label="s4_move_aim_fire")
+            th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_EXPLORE,), label="s4_confirm_fire")
             rec.exact("Fire ($03) 12-dmg one-shots 6-HP Tarantula", c.read_u8(layout.monster_field_addr(33, "class_id")), 0)
 
-        rec.clear_repro_context()
+            rec.clear_repro_context()
 
 
 def scenario_5_sram_persistence_across_reboot(
@@ -395,88 +379,87 @@ def scenario_5_sram_persistence_across_reboot(
     lcg_seed = s32.canonical_lcg_seed(seed)
     saved_sram: bytes = b""
 
-    # Session A: boot fresh -> verify blank SRAM init -> set Hinako + custom name "AB"
-    # -> enter dungeon -> clear Monster L1 -> verify SRAM updated (Hinako, "AB", L2 unlocked, 1 clear!)
-    with th.RomSession(th.C_ROM_PATH, "C_sram_save") as c1:
-        rec.set_repro_context(sessions=(c1,), seed=lcg_seed, repro_cmd=repro_cmd)
-        th.boot_c_to_guild(c1, layout)
+    with rec.scenario("s5_sram_persistence_across_reboot", mandatory=True, min_assertions=14):
+        # Session A: boot fresh -> verify blank SRAM init -> set Hinako + custom name "AB"
+        # -> enter dungeon -> clear Monster L1 -> verify SRAM updated (Hinako, "AB", L2 unlocked, 1 clear!)
+        with th.RomSession(th.C_ROM_PATH, "C_sram_save") as c1:
+            rec.set_repro_context(sessions=(c1,), seed=lcg_seed, repro_cmd=repro_cmd)
+            th.boot_c_to_guild(c1, layout)
 
-        sram0 = read_sram_bytes(c1)
-        rec.exact("fresh boot initializes Konami SRAM magic 0x01", sram0[0x000], 0x01)
-        rec.exact("fresh boot initializes SRAM unlocked Q1=1", sram0[0x002], 0x01)
-        rec.exact("C model sram_valid == 1", c1.read_u8(layout.addr("combat.sram_valid")), 1)
+            sram0 = read_sram_bytes(c1)
+            rec.exact("fresh boot initializes Konami SRAM magic 0x01", sram0[0x000], 0x01)
+            rec.exact("fresh boot initializes SRAM unlocked Q1=1", sram0[0x002], 0x01)
+            rec.exact("C model sram_valid == 1", c1.read_u8(layout.addr("combat.sram_valid")), 1)
 
-        # Guild Down -> Config -> Right (Hinako) -> A (Name Entry) -> 'A', Right, 'B', Start (save!)
-        c1.replay([
-            ("down", 6, 20),
-            ("a", 6, 25),     # Config Avatar
-            ("right", 6, 20), # Hinako (1)
-            ("a", 6, 25),     # Config Name
-            ("a", 6, 15),     # 'A' (0x00)
-            ("right", 6, 15),
-            ("a", 6, 15),     # 'B' (0x01)
-            ("start", 6, 30), # Save to SRAM & return to Guild!
-        ])
+            # Guild Down -> Config -> Right (Hinako) -> A (Name Entry) -> 'A', Right, 'B', Start (save!)
+            c1.replay([
+                ("down", 6, 20),
+                ("a", 6, 25),     # Config Avatar
+                ("right", 6, 20), # Hinako (1)
+                ("a", 6, 25),     # Config Name
+                ("a", 6, 15),     # 'A' (0x00)
+                ("right", 6, 15),
+                ("a", 6, 15),     # 'B' (0x01)
+                ("start", 6, 30), # Save to SRAM & return to Guild!
+            ])
 
-        sram1 = read_sram_bytes(c1)
-        rec.exact("Config save writes avatar=Hinako to SRAM $A001", sram1[0x001], 1)
-        rec.exact("Config save writes 'A' (0x00) nibbles at $A010-$A011", (sram1[0x010], sram1[0x011]), (0, 0))
-        rec.exact("Config save writes 'B' (0x01) nibbles at $A012-$A013", (sram1[0x012], sram1[0x013]), (1, 0))
+            sram1 = read_sram_bytes(c1)
+            rec.exact("Config save writes avatar=Hinako to SRAM $A001", sram1[0x001], 1)
+            rec.exact("Config save writes 'A' (0x00) nibbles at $A010-$A011", (sram1[0x010], sram1[0x011]), (0, 0))
+            rec.exact("Config save writes 'B' (0x01) nibbles at $A012-$A013", (sram1[0x012], sram1[0x013]), (1, 0))
 
-        # Enter Monster L1 -> Confirm OK (records attempt!) -> Loadout -> Dungeon
-        c1.replay([
-            ("up", 6, 15),    # Guild cursor Quest (0)
-            ("a", 6, 25),     # Quest Select (Monster)
-            ("a", 6, 20),     # Level Select (L1)
-            ("a", 6, 25),     # Quest Confirm
-            ("a", 6, 25),     # Confirm OK -> Character Sheet (records attempt!)
-            ("a", 6, 25),     # Item Loadout
-            ("wait", 240),
-        ])
-        th.seed_c_rng(c1, layout, lcg_seed)
-        s33.tap_c(c1, layout, "a")
+            # Enter Monster L1 -> Confirm OK (records attempt!) -> Loadout -> Dungeon
+            c1.replay([
+                ("up", 6, 15),    # Guild cursor Quest (0)
+                ("a", 6, 25),     # Quest Select (Monster)
+                ("a", 6, 20),     # Level Select (L1)
+                ("a", 6, 25),     # Quest Confirm
+                ("a", 6, 25),     # Confirm OK -> Character Sheet (records attempt!)
+                ("a", 6, 25),     # Item Loadout
+                ("wait", 240),
+            ])
+            th.seed_c_rng(c1, layout, lcg_seed, reason="pre-floor seed for SRAM quest-clear run")
+            th.tap_c(c1, layout, "a", acceptable_scenes=(10,), acceptable_substates=(0,), label="s5_enter_dungeon")
 
-        # Mark quest_complete=1 and place Exit Door ($11) under player -> press A -> RUN_CLEARED + SRAM save!
-        snap = th.extract_c_dungeon_state(c1, layout)
-        c1.write_u8(layout.addr("dungeon.quest_complete"), 1)
-        tile_addr = layout.room_field_addr(snap.active_room - 1, "tiles") + snap.player_row * 10 + snap.player_col
-        c1.write_u8(tile_addr, 0x11)
-        s33.tap_c(c1, layout, "a")
+            # Mark quest_complete=1 and place Exit Door ($11) under player -> press A -> RUN_CLEARED + SRAM save!
+            snap = th.extract_c_dungeon_state(c1, layout)
+            c1.write_u8(layout.addr("dungeon.quest_complete"), 1)
+            tile_addr = layout.room_field_addr(snap.active_room - 1, "tiles") + snap.player_row * 10 + snap.player_col
+            c1.write_u8(tile_addr, 0x11)
+            th.tap_c(c1, layout, "a", acceptable_scenes=(10,), label="s5_exit_door_clear")
 
-        rec.exact("Exit Door clears quest", c1.read_u8(layout.addr("dungeon.last_world_event")), EV_QUEST_CLEARED)
-        rec.exact("Monster Quest L2 unlocked in RAM", c1.read_u8(layout.addr("quest.unlocked_level") + 0), 2)
+            rec.exact("Exit Door clears quest", c1.read_u8(layout.addr("dungeon.last_world_event")), EV_QUEST_CLEARED)
+            rec.exact("Monster Quest L2 unlocked in RAM", c1.read_u8(layout.addr("quest.unlocked_level") + 0), 2)
 
-        saved_sram = read_sram_bytes(c1)
-        rec.exact("SRAM $A002 unlocked Q1 == 2 after clear", saved_sram[0x002], 2)
-        # Attempt counter at $A01E + 1*2 + 0 = $A020; Clear counter at $A026 + 1*2 + 0 = $A028
-        rec.exact("SRAM Q1 L1 attempts == 1", (saved_sram[0x021] * 10) + saved_sram[0x020], 1)
-        rec.exact("SRAM Q1 L1 clears == 1", (saved_sram[0x029] * 10) + saved_sram[0x028], 1)
-        rec.clear_repro_context()
+            saved_sram = read_sram_bytes(c1)
+            rec.exact("SRAM $A002 unlocked Q1 == 2 after clear", saved_sram[0x002], 2)
+            # Attempt counter at $A01E + 1*2 + 0 = $A020; Clear counter at $A026 + 1*2 + 0 = $A028
+            rec.exact("SRAM Q1 L1 attempts == 1", (saved_sram[0x021] * 10) + saved_sram[0x020], 1)
+            rec.exact("SRAM Q1 L1 clears == 1", (saved_sram[0x029] * 10) + saved_sram[0x028], 1)
+            rec.clear_repro_context()
 
-    # Session B: cold reboot with `saved_sram` loaded into cartridge RAM!
-    with th.RomSession(th.C_ROM_PATH, "C_sram_reload") as c2:
-        rec.set_repro_context(sessions=(c2,), seed=lcg_seed, repro_cmd=repro_cmd)
-        # Inject saved SRAM immediately at frame 0 (before main() finishes init) and reset via load?
-        # Wait: PyBoy loads cartridge RAM before CPU starts running tick(1)!
-        write_sram_bytes(c2, saved_sram)
-        th.boot_c_to_guild(c2, layout)
+        # Session B: cold reboot with `saved_sram` loaded into cartridge RAM via logged write_sram!
+        with th.RomSession(th.C_ROM_PATH, "C_sram_reload") as c2:
+            rec.set_repro_context(sessions=(c2,), seed=lcg_seed, repro_cmd=repro_cmd)
+            write_sram_bytes(c2, saved_sram)
+            th.boot_c_to_guild(c2, layout)
 
-        rec.repro(
-            "reboot reloads saved avatar (Hinako) from SRAM",
-            c2.read_u8(layout.addr("profile.avatar")),
-            1,
-        )
-        rec.repro(
-            "reboot reloads saved custom name ('AB      ') from SRAM",
-            c2.read_bytes(layout.addr("profile.name"), 8),
-            bytes([0x00, 0x01, 0x3A, 0x3A, 0x3A, 0x3A, 0x3A, 0x3A]),
-        )
-        rec.repro(
-            "reboot reloads unlocked Monster L2 from SRAM",
-            c2.read_u8(layout.addr("quest.unlocked_level") + 0),
-            2,
-        )
-        rec.clear_repro_context()
+            rec.repro(
+                "reboot reloads saved avatar (Hinako) from SRAM",
+                c2.read_u8(layout.addr("profile.avatar")),
+                1,
+            )
+            rec.repro(
+                "reboot reloads saved custom name ('AB      ') from SRAM",
+                c2.read_bytes(layout.addr("profile.name"), 8),
+                bytes([0x00, 0x01, 0x3A, 0x3A, 0x3A, 0x3A, 0x3A, 0x3A]),
+            )
+            rec.repro(
+                "reboot reloads unlocked Monster L2 from SRAM",
+                c2.read_u8(layout.addr("quest.unlocked_level") + 0),
+                2,
+            )
+            rec.clear_repro_context()
 
 
 def main() -> int:

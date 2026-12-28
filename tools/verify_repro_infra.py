@@ -84,7 +84,7 @@ def main() -> int:
 
         # 2. Validate repro.json metadata, hashes, commit ID, and chronological op ordering
         payload = json.loads((bdir / "repro.json").read_text(encoding="utf-8"))
-        rec.exact("bundle schema_version == 2", payload.get("schema_version"), 2)
+        rec.exact("bundle schema_version == 3", payload.get("schema_version"), 3)
         rec.exact(
             "bundle git_commit recorded",
             bool(payload.get("git_commit")) and len(str(payload["git_commit"])) >= 7,

@@ -1,9 +1,11 @@
 # Cave Noire — GBDK-2020 C Port & Native Desktop Test Makefile
 #
 # Targets:
-#   make              - build c_src/cave_noire_c.gb (256 KB MBC5)
-#   make test-native  - compile & run desktop C unit tests (GCC/Clang, no GBDK)
-#   make clean        - remove build outputs and generated assets
+#   make                 - build c_src/cave_noire_c.gb (256 KB MBC5)
+#   make test-native     - compile & run desktop C unit tests + trace runner (GCC/Clang, no GBDK)
+#   make test-sanitizers - compile & run desktop C tests + trace runner under ASan + UBSan
+#   make test-coverage   - generate baseline native C line & branch coverage report (gcov)
+#   make clean           - remove build outputs and generated assets
 
 LCC     ?= lcc
 PYTHON  ?= python
@@ -26,6 +28,7 @@ NATIVE_MENU     := $(BUILD)/test_menu_logic$(EXE)
 NATIVE_DUNGEON  := $(BUILD)/test_dungeon_engine$(EXE)
 NATIVE_WORLD    := $(BUILD)/test_player_world$(EXE)
 NATIVE_COMBAT   := $(BUILD)/test_combat_items_sram$(EXE)
+NATIVE_TRACE    := $(BUILD)/native_trace_runner$(EXE)
 
 # MBC5 + RAM + BATTERY (0x1B), 16 ROM banks (256 KB), 1 RAM bank (8 KB)
 # -Wl-j -Wl-m emit .noi and .map symbol tables for oracle/debugger inspection.
@@ -45,7 +48,7 @@ GEN_OBJS   := $(patsubst $(GEN)/%.c,$(BUILD)/%.o,$(GEN_SRCS))
 PORTABLE_HDRS := game_model.h dungeon_common.h dungeon_engine.h combat_monsters.h \
                  items_sram.h player_world.h game_turn.h menu_logic.h
 
-.PHONY: all assets test-native clean
+.PHONY: all assets test-native test-sanitizers test-coverage clean
 
 all: $(TARGET)
 
@@ -102,11 +105,20 @@ $(NATIVE_WORLD): tests/test_player_world.c player_world.c dungeon_engine.c menu_
 $(NATIVE_COMBAT): tests/test_combat_items_sram.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c $(PORTABLE_HDRS) | $(BUILD)
 	PATH="$(dir $(HOST_CC)):$$PATH" "$(HOST_CC)" $(HOST_CFLAGS) -o $@ tests/test_combat_items_sram.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c
 
-test-native: $(NATIVE_MENU) $(NATIVE_DUNGEON) $(NATIVE_WORLD) $(NATIVE_COMBAT)
+$(NATIVE_TRACE): tests/native_trace_runner.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c $(PORTABLE_HDRS) | $(BUILD)
+	PATH="$(dir $(HOST_CC)):$$PATH" "$(HOST_CC)" $(HOST_CFLAGS) -o $@ tests/native_trace_runner.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c
+
+test-native: $(NATIVE_MENU) $(NATIVE_DUNGEON) $(NATIVE_WORLD) $(NATIVE_COMBAT) $(NATIVE_TRACE)
 	PATH="$(dir $(HOST_CC)):$$PATH" ./$(NATIVE_MENU) ../src/game.gb
 	PATH="$(dir $(HOST_CC)):$$PATH" ./$(NATIVE_DUNGEON) ../src/game.gb
 	PATH="$(dir $(HOST_CC)):$$PATH" ./$(NATIVE_WORLD) ../src/game.gb
 	PATH="$(dir $(HOST_CC)):$$PATH" ./$(NATIVE_COMBAT) ../src/game.gb
+
+test-sanitizers:
+	$(PYTHON) ../tools/run_sanitizers.py
+
+test-coverage:
+	$(PYTHON) ../tools/report_coverage.py
 
 clean:
 	rm -rf $(BUILD) $(GEN) $(TARGET) *.ihx *.map *.noi *.sym *.cdb

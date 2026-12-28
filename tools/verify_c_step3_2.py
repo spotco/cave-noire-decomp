@@ -150,21 +150,20 @@ def enter_c_dungeon(
     if quest_level != 1:
         session.write_u8(layout.addr("quest.quest_level"), quest_level)
     session.write_u8(layout.addr("current_floor"), floor)
-    th.seed_c_rng(session, layout, seed)
+    th.seed_c_rng(session, layout, seed, reason="pre-window floor generation seed")
     session.tap("a", 6, 2)
-    # Wait for dungeon_generate_floor() + dungeon_view_enter() (LCD off -> on) to settle:
-    # confirm scene == 10 AND ui.frame_ticks advances by >= 2 with LCD on.
-    seen_scene10_tick: int | None = None
-    ft_addr = layout.addr("ui.frame_ticks")
-    for _ in range(240):
-        session.tick(1)
-        if session.read_u8(layout.addr("scene")) == 10 and (session.read_u8(0xFF40) & 0x80):
-            ft = session.read_u8(ft_addr)
-            if seen_scene10_tick is None:
-                seen_scene10_tick = ft
-            elif ((ft - seen_scene10_tick) & 0xFF) >= 2:
-                session.tick(2)
-                break
+    # Strictly wait for dungeon_generate_floor() + dungeon_view_enter() (LCD off -> on)
+    # to settle on SCENE_DUNGEON (10); fail loudly on timeout.
+    th.wait_c_ready(
+        session,
+        layout,
+        acceptable_scenes=(10,),
+        acceptable_substates=(0,),
+        min_ticks=2,
+        max_frames=240,
+        settle_frames=2,
+        label=f"enter_c_dungeon(q={quest_type},lvl={quest_level},f={floor})",
+    )
     return th.extract_c_dungeon_state(session, layout)
 
 
@@ -194,8 +193,20 @@ def enter_asm_dungeon(
         session.write_u8(0xC102, quest_level)
     bcd_floor = ((floor // 10) << 4) | (floor % 10)
     session.write_u8(0xC104, bcd_floor)
-    th.seed_asm_rng(session, seed)
+    th.seed_asm_rng(session, seed, reason="pre-window floor generation seed")
     session.tick(55)
+    if session.read_u8(0xC421) == 0:
+        raise th.ReadinessTimeoutError(
+            f"ASM enter_asm_dungeon(q={quest_type},lvl={quest_level},f={floor}) "
+            f"did not populate room_count ($C421=0, $C008=0x{session.read_u8(0xC008):02X}, "
+            f"$C009=0x{session.read_u8(0xC009):02X}, $C125=0x{session.read_u8(0xC125):02X})",
+            diagnostics={
+                "c421": session.read_u8(0xC421),
+                "c008": session.read_u8(0xC008),
+                "c009": session.read_u8(0xC009),
+                "c125": session.read_u8(0xC125),
+            },
+        )
     return th.extract_asm_dungeon_state(session)
 
 

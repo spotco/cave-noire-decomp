@@ -547,7 +547,27 @@ static void test_deterministic_sequence(const DungeonRomSource *rom) {
         WorldEvent eb = world_step(&b, SEQ[i], rom);
         check_eq_u32("det_step_event_eq", (uint32_t)ea, (uint32_t)eb);
     }
-    check_true("det_final_gamemodel_byte_identical", memcmp(&a, &b, sizeof(GameModel)) == 0);
+    /* Compare semantic fields directly (avoid raw memcmp over uninitialized struct padding bytes). */
+    check_eq_u32("det_final_scene", a.scene, b.scene);
+    check_eq_u32("det_final_floor", a.current_floor, b.current_floor);
+    check_eq_u32("det_final_rng", a.rng_state, b.rng_state);
+    check_eq_u32("det_final_hp", a.stats.hp, b.stats.hp);
+    check_eq_u32("det_final_room", a.dungeon.active_room, b.dungeon.active_room);
+    check_eq_u32("det_final_row", a.dungeon.player_row, b.dungeon.player_row);
+    check_eq_u32("det_final_col", a.dungeon.player_col, b.dungeon.player_col);
+    check_eq_u32("det_final_facing", a.dungeon.player_facing, b.dungeon.player_facing);
+    check_eq_u32("det_final_turns", a.dungeon.turn_count, b.dungeon.turn_count);
+    check_eq_u32("det_final_event", a.dungeon.last_world_event, b.dungeon.last_world_event);
+    check_eq_u32("det_final_warnings", a.dungeon.warning_flags, b.dungeon.warning_flags);
+    check_eq_u32("det_final_outcome", a.dungeon.run_outcome, b.dungeon.run_outcome);
+    check_true("det_final_floor_grid", memcmp(a.dungeon.floor_grid, b.dungeon.floor_grid, sizeof(a.dungeon.floor_grid)) == 0);
+    check_true("det_final_overlay_items", memcmp(a.dungeon.overlay_item, b.dungeon.overlay_item, sizeof(a.dungeon.overlay_item)) == 0);
+    if (a.dungeon.active_room >= 1u && a.dungeon.active_room <= DUNGEON_MAX_ROOMS) {
+        const DungeonRoom *ra = &a.dungeon.rooms[a.dungeon.active_room - 1u];
+        const DungeonRoom *rb = &b.dungeon.rooms[b.dungeon.active_room - 1u];
+        check_true("det_final_room_tiles", memcmp(ra->tiles, rb->tiles, sizeof(ra->tiles)) == 0);
+        check_true("det_final_room_dark", memcmp(ra->dark_rows, rb->dark_rows, sizeof(ra->dark_rows)) == 0);
+    }
 }
 
 int main(int argc, char **argv) {

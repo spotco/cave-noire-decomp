@@ -126,18 +126,27 @@ doubt (confirms Gearboy is actually running and has a ROM loaded).
   not merely screenshots. Preserve deterministic input sequences for regression testing.
 - **Testing infrastructure & reporting (`docs/TESTING.md`):**
   - Run `python tools/run_tests.py` (all layers: bit-identical ASM verify, native C unit
-    tests, GBDK C build, layout manifest drift check, screen smoke, and differential oracle
-    tests) before committing.
-  - Prefer **native desktop C unit tests** (`cd c_src && make test-native`, GCC/Clang, no
-    GBDK/emulator) for pure platform-independent logic, and **headless PyBoy emulator
-    tests** (`tools/test_harness.py`) for hardware-dependent or full-ROM behavior.
+    tests, ASan/UBSan sanitizers, disposable-copy mutation tests, GBDK C build, layout
+    manifest drift check, harness integrity self-tests, 3-way normalized differential
+    replay, screen smoke, and differential oracle tests) before committing.
+  - Prefer **native desktop C unit tests** (`cd c_src && make test-native` + `make test-sanitizers`)
+    for pure platform-independent logic, and **headless PyBoy / 3-way differential tests**
+    (`tools/test_harness.py`, `tools/diff_engine.py`) for hardware-dependent or cross-implementation
+    behavior (`ASM` vs. `GB_C` vs. `NATIVE_C`).
   - Never hardcode C struct offsets in Python verification scripts; use compile-time
     introspection (`c_src/model_layout.c` + `GameModelLayout.load()`).
-  - Control randomness via `tools/test_harness.py` (`seed_asm_rng` / `seed_c_rng`) without
-    modifying `src/game.gb`, and make randomized tests reproducible by `--seed`.
+  - Never bypass `RomSession` logging with raw `.pb.button_*` or `.pb.memory[...]` writes,
+    never mask readiness timeouts or missing fixtures, and never apply mid-scenario WRAM
+    corrections in tests claiming end-to-end equivalence.
+  - Control randomness via `tools/test_harness.py` (`seed_asm_rng` / `seed_c_rng` with an
+    explicit `reason`) without modifying `src/game.gb`, and make randomized tests
+    reproducible by `--seed`.
+  - Distinguish `PASS`, `FAIL`, `FIXTURE_FAIL`, `XFAIL` (known divergence), `XPASS`, and
+    `SKIP` clearly in every report; mandatory skipped or 0-assertion scenarios must fail
+    the gate.
   - Every future implementation handoff must specify its testing strategy, extend the
     shared test infrastructure where appropriate, run existing regression tests, and report
     concrete verification evidence.
   - Explicitly disclose untested behavior, weaker assertions (`INVARIANT`, `SMOKE`), and
-    known discrepancies vs. the ASM oracle. **Never describe smoke tests as equivalence
-    tests.**
+    known discrepancies vs. the ASM oracle. **Never describe smoke tests or expected
+    failures as passing equivalence tests.**

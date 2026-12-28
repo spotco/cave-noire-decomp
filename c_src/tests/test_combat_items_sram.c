@@ -365,15 +365,20 @@ static void test_monster_ai(const DungeonRomSource *rom) {
     check_true("passive_cls23_no_attack", !monsters_run_turn(&m, rom));
     check_eq("hp_full_vs_cls23", m.stats.hp, 10u);
 
-    /* 3d. Mimic (class 25) sleeps until damaged, then wakes up */
+    /* 3d. Mimic (class 25) sleeps until damaged, then retaliates with real damage */
     setup_arena(&m, QUEST_MONSTER, 1u);
     monster_init_slot(&m, 0u, 25u, 1u, 3u, 5u, rom, false);
     check_eq("mimic_starts_sleeping", m.combat.monsters[0].anim_state, 6u);
     check_true("sleeping_mimic_does_not_attack", !monsters_run_turn(&m, rom));
+    check_eq("hp_unchanged_while_mimic_sleeps", m.stats.hp, 10u);
     combat_damage_monster_slot(&m, 0u, 1u, false, rom);
-    monsters_run_turn(&m, rom); /* Wakes on turn after damage */
-    /* Wait: after taking 1 dmg, hp != extra_state -> adjacent attack fires immediately! */
-    check_true("woken_mimic_retaliates", m.stats.hp <= 10u);
+    m.rng_state = 0x0001u;
+    {
+        bool attacked = monsters_run_turn(&m, rom);
+        check_true("woken_mimic_retaliates_attack", attacked);
+        check_true("woken_mimic_deals_damage", m.stats.hp < 10u);
+        check_eq("woken_mimic_last_actor_monster", m.combat.last_combat_actor, 2u);
+    }
 }
 
 /* -------------------------------------------------------------------------

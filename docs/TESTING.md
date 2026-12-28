@@ -13,11 +13,11 @@ python tools/run_tests.py
 ```
 
 Useful options:
-- `python tools/run_tests.py --fast` — skip headless PyBoy emulator suites (runs ASM bit-identical check, native desktop C unit tests, GBDK build, and layout manifest drift checks).
+- `python tools/run_tests.py --fast` — skip headless PyBoy emulator suites (runs ASM bit-identical check, native desktop C unit tests, ASan/UBSan sanitizers, disposable-copy mutation tests, GBDK build, and layout manifest drift checks).
 - `python tools/run_tests.py --seed 0x1991` — override the uint16 RNG seed used in differential emulator tests.
 - `python tools/run_tests.py --stress 10 --seed 0x1991` — append `N` seeded ASM-vs-C differential stress cases across quests 1–4, levels 1–10, and floors 1–`max_floor`.
 
-The runner prints per-suite status, assertion tiers, timing, and failure diagnostics, and exits with a **nonzero status code** if any suite fails.
+The runner prints per-suite status (`PASS`, `PASS(XF)` when explicit known divergences exist, `FAIL`, `SKIP`), assertion tiers, timings, and summary counts (separating `known_divergences(XFAIL)` and `unexpected_passes(XPASS)` from passing equivalence checks), and exits with a **nonzero status code** if any suite fails or any mandatory scenario is skipped/empty.
 
 ---
 
@@ -31,31 +31,59 @@ and ASM oracle state comparison).
 | Suite | Command | Tier | What It Verifies |
 | --- | --- | --- | --- |
 | `asm_bit_identical` | `cd src && make verify` | `BIT-IDENTICAL` | Rebuilds `src/game.gb` (EN) and `src/game_jp.gb` (JP) and checks exact MD5 match against archived reference ROMs (`9cf7725b41ee950f58c33e060718c2cf` EN, `10d92861e262069ce31559e12b927aa0` JP). Preserves the unmodified ASM oracle. |
-| `native_c_unit_tests` | `cd c_src && make test-native` | `UNIT` | Compiles pure C99 modules (`menu_logic.c`, `dungeon_engine.c`, `player_world.c`, `combat_monsters.c`, `items_sram.c`, `game_turn.c`) with host GCC/Clang (`-std=c99 -Wall -Wextra -Werror`) with zero GBDK or PyBoy dependencies. Runs 4 binaries (`test_menu_logic`, `test_dungeon_engine`, `test_player_world`, `test_combat_items_sram` — 5,685 assertions total) covering menus, procedural dungeon generation, movement/world interactions, all 26 monster classes vs Bank 2 `$5EA2`, floor monster spawns, exact combat/poison formulas, class AI, all 30 items, buff/poison ticks, 512-byte Konami SRAM serialization, and full turn-loop level unlock. |
+| `native_c_unit_tests` | `cd c_src && make test-native` | `UNIT` | Compiles pure C99 modules (`menu_logic.c`, `dungeon_engine.c`, `player_world.c`, `combat_monsters.c`, `items_sram.c`, `game_turn.c`) with host GCC/Clang (`-std=c99 -Wall -Wextra -Werror`) with zero GBDK or PyBoy dependencies. Runs 4 binaries (`test_menu_logic`, `test_dungeon_engine`, `test_player_world`, `test_combat_items_sram` — 5,688 assertions total) and builds `native_trace_runner`. |
+| `native_c_sanitizers` | `cd c_src && make test-sanitizers` | `UNIT` + `SAN` | Compiles and runs all 4 native C99 unit suites plus `native_trace_runner` under `-fsanitize=address,undefined -fno-sanitize-recover=all` (`tools/run_sanitizers.py`, using host GCC/Clang or transparent WSL Ubuntu GCC on Windows hosts whose MinGW lacks libasan/libubsan). Never silently skips. |
+| `native_c_coverage` *(diagnostic)* | `cd c_src && make test-coverage` (`python tools/report_coverage.py`) | `DIAGNOSTIC` | Compiles the portable C99 core & 4 native unit suites into a disposable temp directory with `gcc -O0 --coverage`, summarizes per-file line & branch coverage plus uncovered functions via `gcov -b --json-format`, and prints the Gameplay Behavior Differential Coverage Matrix. **Informational only** — no 100% threshold is imposed and coverage is never equated with behavioral parity. |
+| `mutation_sensitivity` | `python tools/run_mutation_tests.py` | `MUTATION` | Copies `c_src/` to a disposable temporary directory (never touching tracked files), applies curated mutations (`mimic_no_attack_after_waking`, `damage_ignore_def99_immunity`, `poison_no_hp_loss`, `sram_magic_byte_corrupted`), confirms every mutation is **KILLED**, and runs a control proving the pre-3.4.5B tautological Mimic check let `mimic_no_attack_after_waking` survive. |
 | `gbdk_c_build` | `cd c_src && make` | `BUILD` | Compiles and links `c_src/cave_noire_c.gb` (256 KB MBC5, Bank 0 runtime/views/SRAM bridge, Bank 8 `dungeon_engine`, Bank 9 `combat_monsters`, Bank 10 `items_sram`, Bank 11 `player_world`, Bank 12 `menu_logic` + `game_turn`) with GBDK-2020/SDCC with zero linker warnings, emitting `.noi`/`.map` symbols and embedding `_g_model_layout` v3. |
 | `layout_manifest_check` | `tools/run_tests.py` (uses `tools/test_harness.py`) | `UNIT` | Validates 16-bit `_g_model_layout` v3 (`sizeof(GameModel)=1879B <= 4096B` SM83 WRAM ceiling, 98 fields, `room_stride=115B`, `monster_stride=14B`) and runs 6 negative drift checks (corrupted magic, version, WRAM overflow, field count, offset order, trailer). |
-| `repro_infra_check` | `python tools/verify_repro_infra.py` | `REPRO` + `EXACT` | Captures a live paired ASM+C failure bundle and verifies schema v2 metadata (git commit ID, ROM SHA-256 hashes, chronological `event_log`), verbatim log replay (`replay_event_log()`), and paired savestate capture/restore (`load_state_file()`). |
+| `repro_infra_check` | `python tools/verify_repro_infra.py` | `REPRO` + `EXACT` | Captures a live paired ASM+C failure bundle and verifies schema v3 metadata (git commit ID, ROM SHA-256 hashes, chronological `event_log`), verbatim log replay (`replay_event_log()`), and paired savestate capture/restore (`load_state_file()`). |
+| `harness_integrity` | `python tools/verify_harness_integrity.py` | `HARNESS` | Self-tests the harness itself (Step 3.4.5A): deliberate ASM & C readiness timeouts (`ReadinessTimeoutError` + repro bundle), deliberate missing fixture (`FIXTURE_FAIL`), zero-assertion & mandatory-skip gate failure, failed assertion bundle, `XFAIL` vs `PASS`/`XPASS` separation, full replay of ALL `RomSession` ops (`button_press`/`button_release`/`write_bytes`/`write_sram`/`seed_rng` with reason), and static audit verifying zero raw `.pb.button_*`/`.pb.memory[]` bypasses in `verify_c_*.py`. |
+| `diff_foundation` | `python tools/verify_diff_foundation.py --seed 0x0105` | `DIFF` + `HOST-PARITY` + `XFAIL` | Exercises the 3-way normalized snapshot & replay engine (`tools/diff_engine.py`) across `ASM` (PyBoy), `GB_C` (PyBoy), and `NATIVE_C` (`native_trace_runner`): 3-way open-floor movement (`EQUIV`), seed `0x0105` approach/auto-target divergence detection (`HOST-PARITY` `EQUIV` + explicit `XFAIL` `3.4.5C-auto-target`), seed `0x0C00` wall-bump turn-consumption divergence (`HOST-PARITY` `EQUIV` + explicit `XFAIL` `3.4.5C-wall-bump-turn`), and explicit 2-way `GB_C`/`NATIVE_C` dark-floor + items `HOST-PARITY`. |
 | `c_screen_smoke` | `python tools/verify_c_step2.py` | `SMOKE` + `EXACT` | Boots `cave_noire_c.gb` in headless PyBoy, navigates all 7 interactive menu screens, asserts exact scene IDs and distinct non-blank (>= 3 shades) framebuffers. **Not an equivalence test.** |
 | `step3_1_oracle_diff` | `python tools/verify_c_step3_1.py` | `EQUIV` + `REPRO` + `INVARIANT` | Replays deterministic menu input sequences on both `src/game.gb` and `cave_noire_c.gb`, checking cross-build equivalence (`EQUIV`), same-seed repeatability (`REPRO`), and invariants (`INVARIANT`). |
 | `step3_2_dungeon` | `python tools/verify_c_step3_2.py` | `EQUIV` + `REPRO` + `INVARIANT` + `SMOKE` | Runs a fast curated differential matrix (all 4 quests, levels 1 & 4, lit & dark floors, 2–8 rooms, Gold/Fairy/Orb/Warp/final-floor `$07` rules) against untouched `src/game.gb`, plus optional `--stress N` seeded differential stress mode. |
-| `step3_3_player_world` | `python tools/verify_c_step3_3.py` | `EQUIV` + `REPRO` + `EXACT` + `INVARIANT` + `SMOKE` | Differentially tests ASM-vs-C movement, wall-bump collision/facing, cross-room transitions, and stairs descent (`EQUIV`), plus C emulator integration for dark-floor 3x3 reveals, secret passage `?` warning/carving/traversal, warp round-trips, hole/lava hazards, exit door clear, and same-seed action replay (`REPRO`). |
-| `step3_4_combat_items` | `python tools/verify_c_step3_4.py` | `EQUIV` + `REPRO` + `EXACT` + `INVARIANT` + `SMOKE` | Differentially tests ASM-vs-C starting tree-blessing inventory & remaining 32-byte item pool (`$6750`), byte-for-byte floor monster spawning (slot, class, room, row, col, HP) across all 4 quests, and live 2-step melee damage parity (`EQUIV`), plus C emulator integration for item menu (`B`), Heal, Attack/Cloak buffs & timers, Lamplit dark reveal, Change room transform, Fire aim-cursor kill (`EXACT`/`SMOKE`), and MBC5 cartridge SRAM (`$A000–$A1FF`) persistence & cold-reboot reload (`EXACT`/`REPRO`). |
+| `step3_3_player_world` | `python tools/verify_c_step3_3.py` | `EQUIV` + `REPRO` + `EXACT` + `INVARIANT` + `SMOKE` | Differentially tests ASM-vs-C movement, wall-bump collision/facing, cross-room transitions, and stairs descent (`EQUIV`, strict timeouts, no silent fallback), plus C emulator integration for dark-floor 3x3 reveals, secret passage `?` warning/carving/traversal, warp round-trips, hole/lava hazards, exit door clear, and same-seed action replay (`REPRO`). |
+| `step3_4_combat_items` | `python tools/verify_c_step3_4.py` | `EQUIV` + `REPRO` + `EXACT` + `INVARIANT` + `SMOKE` + `XFAIL` | Differentially tests ASM-vs-C starting tree-blessing inventory & remaining 32-byte item pool (`$6750`), byte-for-byte floor monster spawning across all 4 quests, Step 0–1 approach + live melee `CalculateDamage` parity (zero mid-scenario WRAM teleportation!), explicit `XFAIL` recording of the Step 2 seed `0x0105` auto-target divergence, C item-menu/spell/buff integration (mandatory fixtures), and MBC5 cartridge SRAM persistence & cold-reboot reload. |
 
 ---
 
-## Assertion Taxonomy
+## Assertion & Outcome Taxonomy
 
-Every automated check must declare its strength honestly:
+Every automated check must declare its assertion strength and scenario outcome honestly:
 
+**Assertion Tiers:**
 - **`BIT-IDENTICAL`** — Byte-for-byte cryptographic hash match against archived reference ROMs.
-- **`UNIT`** — Compiled desktop C unit assertion against pure logic, failure paths, or ROM reference tables.
-- **`EQUIV`** — Cross-implementation equivalence (`C` build vs. untouched `src/game.gb` ASM oracle).
+- **`UNIT`** — Compiled desktop C unit assertion against pure logic, failure paths, or ROM reference tables (plus `UNIT+SAN` under ASan/UBSan).
+- **`MUTATION`** — Disposable-copy mutation test proving the suite detects (kills) injected behavioral bugs.
+- **`EQUIV`** — Cross-implementation equivalence (`GB_C` vs. untouched `src/game.gb` ASM oracle, or `GB_C` vs. `NATIVE_C` `HOST-PARITY`).
 - **`REPRO`** — Same-seed reproducibility, chronological log replay, or savestate restoration repeatability on the same build.
 - **`EXACT`** — Single-build exact value, scene ID, or metadata assertion.
 - **`INVARIANT`** — Behavioral guarantee (e.g., BFS room connectivity, slot 0 Heal, chest count, RNG sensitivity) where cross-implementation byte equality is not claimed.
 - **`SMOKE`** — Basic liveness or visual sanity check (e.g., screen boots without crashing and renders >= 3 distinct shades).
 
-**Never describe `SMOKE`, `INVARIANT`, or `REPRO` checks as `EQUIV` cross-implementation equivalence tests.**
+**Scenario / Gate Outcomes (tracked separately from assertion counts):**
+- **`PASS`** — Scenario met `min_assertions` with zero failures, fixture failures, or known divergences.
+- **`FAIL`** — Assertion failure, unexpected readiness timeout (`ReadinessTimeoutError`), or mandatory scenario with 0 assertions. Fails the gate.
+- **`FIXTURE_FAIL`** — Mandatory scenario precondition (`require_fixture()`) could not be established. Fails the gate.
+- **`XFAIL` (`KNOWN_DIV`)** — Explicitly demonstrated, tracked behavioral divergence against the ASM oracle. Reported separately from `PASS` and never inflates `EQUIV` pass counts; captures reproducible artifacts. If an expected divergence stops occurring, surfaces as **`XPASS`**.
+- **`SKIP`** — Skipped check/scenario. Any **`mandatory=True` skip fails the gate**; optional skips remain visible in summary counts.
+
+**Never describe `SMOKE`, `INVARIANT`, `REPRO`, or `XFAIL` checks as passing `EQUIV` cross-implementation equivalence tests.**
+
+---
+
+## Harness Integrity & 3-Way Differential Rules (Steps 3.4.5A / 3.4.5B)
+
+1. **Strict Readiness Timeouts:** `wait_asm_ready()`, `wait_c_ready()`, `tap_asm()`, and `tap_c()` require explicit acceptable terminal states (e.g., `acceptable_states=(1, 7)` when targeting lock-on is valid) and raise `ReadinessTimeoutError` with full WRAM/state diagnostics on timeout.
+2. **Zero Unlogged PyBoy Operations:** All inputs, ticks, memory writes, justified RNG overrides (`reason=...`), and MBC5 SRAM writes MUST go through `RomSession` (`tap`, `button_press`, `button_release`, `tick`, `write_u8`, `write_u16_le`, `write_bytes`, `write_sram`, `record_rng_seed`) so `event_log` replays verbatim. Verified statically by `tools/verify_harness_integrity.py`.
+3. **No Mid-Scenario State Corrections in `EQUIV` Tests:** Tests claiming end-to-end equivalence must NEVER edit WRAM mid-scenario to realign a diverged entity. Symmetric pre-window fixture setup before the comparison window is allowed when explicitly documented.
+4. **3-Way Normalized Snapshots (`tools/diff_engine.py`):** Compares `ASM`, `GB_C`, and `NATIVE_C` (`c_src/build/native_trace_runner`) on semantic gameplay state (player, monsters, `turn_phase`, `target`, inventory, normalized active-room tiles/overlays, dark rows, status, quest, RNG where comparable) — never raw C struct bytes, padding, or rendering internals. Non-comparable fields are documented explicitly in `FIELD_COMPARABILITY`:
+   - `rng_state`: comparable `GB_C ↔ NATIVE_C`; NOT directly comparable with `ASM` across multi-frame actions because `ASM` ticks `$C011` every VBlank idle frame.
+   - `monsters_ai_state`: comparable `GB_C ↔ NATIVE_C`; NOT directly comparable with `ASM` (`+$0F` packs class-specific internal flags differently).
+   - `status.room_entry_mercy`: available on `ASM` (`$C25F`); unavailable (`null`) on `GB_C`/`NATIVE_C` until Step 3.4.5C.
+   - `inventory`: always comparable `GB_C ↔ NATIVE_C`; comparable with `ASM` when starting inventory is aligned pre-window.
+5. **Failure & Divergence Bundles (schema v3):** `capture_failure_bundle()` writes `repro.json` (schema v3: `outcome`, `git_commit`, `git_dirty`, `seed`, `first_divergence`, `before_state`/`after_state`, `state_diff`, `rng_interventions`, per-session `rom_sha256` & complete chronological `event_log`, `native_script`, and CLI `repro_cmd`), paired PyBoy `.state` files, and screenshots under `scratch/test_failures/`.
 
 ---
 
@@ -94,14 +122,17 @@ Saved `event_log` entries can be replayed verbatim onto a fresh `RomSession` via
 
 ## Known Discrepancies & Untested Behavior (Current Baseline)
 
-To keep verification claims strictly truthful, the following gaps are explicitly tracked:
+To keep verification claims strictly truthful, demonstrated divergences and remaining gaps are explicitly tracked:
 
-1. **Multi-turn monster AI & item-effect differential scope (`UNIT` + C `EXACT`, partial `EQUIV`):** `step3_4_combat_items` verifies ASM-vs-C `EQUIV` for starting tree-blessing inventory & remaining 32-byte item pool (`$6750`), byte-for-byte floor monster spawning across all 4 quests (slot, class, room, row, col, HP), and live 2-step melee damage (`Call_001_5c00_CalculateDamage`). Per-class monster AI behaviors (`$78D7`), all 30 items (`$01–$1F`), chest open/pickup/drop, poison/buff timers, and 512-byte Konami SRAM layout are verified via 434 native desktop C unit assertions (`test_combat_items_sram.c`) plus C emulator integration (`EXACT`/`REPRO`), while live multi-turn ASM-vs-C differential tests of every monster AI class and every individual item effect remain untested in PyBoy.
-2. **SRAM persistence differential scope (`EXACT` + `REPRO` on C build):** MBC5 cartridge SRAM (`$A000–$A1FF`) format, nibble-unpacked names, BCD attempt/clear counters, and level unlocks are verified against the Bank 0 `$0EDB–$1033` layout in native C unit tests and live C ROM reboot tests (`step3_4_combat_items` Scenario 5), but cross-loading a `cave_noire_c.gb` `.ram` file directly into `src/game.gb` (and vice versa) has not yet been automated in PyBoy.
-3. **Config / Avatar / Name Entry flow:** Verified via compiled native C unit tests (`c_src/tests/test_menu_logic.c`), C screen smoke capture (`02_name_entry.png`), and C SRAM save/reload (`step3_4_combat_items` Scenario 5), not yet differentially oracle-tested against `src/game.gb` in PyBoy.
-4. **Framebuffer / VRAM visual parity, monster sprites & animations (`SMOKE`):** `tools/verify_c_step2.py`, `tools/verify_c_step3_2.py`, `tools/verify_c_step3_3.py`, and `tools/verify_c_step3_4.py` verify distinct, non-blank rendering (`SMOKE`), not pixel-for-pixel VRAM equality with `src/game.gb`. Monster rendering in `dungeon_view.c` uses compact OAM tiles (lit vs dark glowing-eyes) and a simplified text/HUD overlay for the item menu and targeting brackets rather than Konami's full Bank 3/5 multi-tile monster metasprites, attack/spell animations, and animated Bank 7 dungeon tiles (`$D700`), which belong to **Step 3.5 (Polish & Audio)**.
-5. **Step 3.3 hazard/crack differential scope:** `step3_3_player_world` tests ASM-vs-C `EQUIV` for movement, wall-bump collision/facing, cross-room open-corridor transitions, and stairs floor-number progression; secret passage carving, warp round-trips, dark-floor reveals, hole fall damage, lava death, and exit door clear are tested in `cave_noire_c.gb` (`EXACT`) plus comprehensive native C unit tests (`test_player_world.c`), rather than live ASM differential tests.
-6. **Unported subsystems (Step 3.5):** Bank 7 sound engine / music / SFX / PCM audio, ending/victory cutscene presentation, and full pixel/sprite animation polish remain out of scope for Step 3.4.
+### Demonstrated Divergences (Tracked as Explicit `XFAIL [KNOWN_DIV]` — Scheduled for Step 3.4.5C+)
+1. **Auto-target / first-strike lock-on (`3.4.5C-auto-target`, demonstrated in `diff_foundation` & `step3_4_combat_items`):** On seed `0x0105` Quest 1 L1 F1 after `up`, `up`, `ASM` enters `turn_phase=TARGET_ADJ` (`$C125=7`, player `hp=10`, monsters hold), whereas `GB_C` and `NATIVE_C` remain in `EXPLORE` (`substate=0`), run the monster turn immediately (`hp=9`), and move slot 1 `(3,6)->(3,7)`.
+2. **Wall-bump turn consumption (`3.4.5C-wall-bump-turn`, newly discovered & demonstrated in `diff_foundation` Scenario 3):** On seed `0x0C00` Quest 1 L1 F2, bumping a solid wall (`right` from `(6,8)`) advances monster turns in `ASM` (Tarantula `(3,5)->(3,6)`), whereas `GB_C` and `NATIVE_C` return `WORLD_EVENT_BLOCKED` without running `monsters_run_turn()`.
+3. **Dungeon input bindings (preventing 3-way `ASM` inclusion in `diff_foundation` Scenario 4):** `ASM` binds `A` on plain floor → Item Menu and `B` → Wait/Pass Turn (`$36B9`/`$372E`), whereas C currently binds `B` → Item Menu (`A` on plain floor is a no-op; Wait does not exist).
+
+### Remaining Verification Gaps & Unported Subsystems
+4. **Multi-turn monster AI, combat & item-effect differential scope:** Individual per-class monster AI (`$78D7`, 26 classes), room-entry mercy (`$C25F`), poison 4-vs-5 HP timing, all 30 items (`$01–$1F`), Fairy rescue side-effects, and Orb live-count Exit checks remain scheduled for differential coverage and repair in **Steps 3.4.5C–3.4.5E**.
+5. **Cross-ROM SRAM interoperability (`Step 3.4.5F`):** MBC5 SRAM persistence & cold-reboot reload are verified on `cave_noire_c.gb` (`EXACT`/`REPRO`), while bidirectional `cave_noire_c.gb` ↔ `src/game.gb` `.ram` interop (including Master Clear `0x0B` preservation) and Config/Name Entry differential checks remain deferred to **Step 3.4.5F**.
+6. **Framebuffer / VRAM visual parity, monster metasprites & audio (`SMOKE`, deferred to Steps 3.4.6–3.5):** Rendering checks remain `SMOKE` (`shades >= 3`), not pixel-for-pixel VRAM equality; full Bank 3/5 monster metasprites, interactive item-menu rendering, animated Bank 7 tiles, and Bank 7 sound / Bank 2 PCM remain out of scope until **Step 3.5**.
 
 ---
 

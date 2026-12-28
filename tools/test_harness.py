@@ -1,38 +1,40 @@
 #!/usr/bin/env python3
 """Reusable emulator, symbol, layout-introspection, RNG, failure-capture,
-chronological replay, and assertion utilities for Cave Noire tests.
+chronological replay, readiness, and assertion utilities for Cave Noire tests.
 
 Design goals:
   - Small, composable primitives (no heavyweight test framework).
-  - Zero silent hardcoded C struct offsets: reads `_g_model_layout` v2 (16-bit
+  - Zero silent hardcoded C struct offsets: reads `_g_model_layout` v3 (16-bit
     offsets & struct size up to 65535 B) emitted at compile time by SDCC
     (`c_src/model_layout.c`) and validates magic/version/field_count/bounds
     before inspecting `_g_game`.
-  - Explicit assertion taxonomy:
-      EQUIV     : cross-implementation equivalence (C vs. untouched ASM oracle)
-      REPRO     : same-seed reproducibility (repeat run / log replay / savestate restore)
-      EXACT     : single-build exact value or state assertion
-      INVARIANT : behavioral property (BFS connectivity, bounds, chest count,
-                  RNG sensitivity) where cross-build byte equality is not claimed
-      SMOKE     : basic liveness / non-blank rendering check
-  - Deterministic RNG inspection and seeding for both ASM oracle ($C011-$C012,
-    leaving src/game.gb unmodified) and C build (`_g_game.rng_state`).
-  - Complete failure reproduction bundles: chronological event_log (ticks,
-    controller taps, direct memory writes, RNG overrides), ROM SHA-256 hashes,
-    git commit ID, seed, state diff, CLI repro command, PyBoy savestates, and
-    screenshots under `scratch/test_failures/`.
+  - Complete chronological operation logging & verbatim replay on `RomSession`:
+    ticks, taps, button press/release, memory writes (u8/u16/bytes), justified
+    RNG overrides, and MBC5 SRAM reads/writes.
+  - Strict readiness helpers (`wait_asm_ready`, `wait_c_ready`, `tap_asm`,
+    `tap_c`) that require explicit acceptable terminal states and raise
+    `ReadinessTimeoutError` with full state diagnostics on timeout.
+  - Explicit assertion taxonomy AND separate scenario outcome tracking:
+      Assertions: EQUIV, REPRO, EXACT, INVARIANT, SMOKE
+      Outcomes:   PASS, FAIL, FIXTURE_FAIL, XFAIL (known divergence),
+                  XPASS, SKIP (mandatory skips fail the gate)
+  - Complete failure/divergence reproduction bundles (schema v3): git commit,
+    ROM SHA-256 hashes, seed, action/first-divergence/before-after state,
+    chronological event_log, RNG interventions, CLI repro command, PyBoy
+    savestates, and screenshots under `scratch/test_failures/`.
 """
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import io
 import json
 import re
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Iterator
 
 from pyboy import PyBoy
 
@@ -368,13 +370,36 @@ class GameModelLayout:
 
 
 # ---------------------------------------------------------------------------
+# Harness Integrity Exceptions
+# ---------------------------------------------------------------------------
+
+class ReadinessTimeoutError(RuntimeError):
+    """Raised when an emulator session fails to reach an acceptable terminal state."""
+
+    def __init__(self, message: str, diagnostics: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.diagnostics: dict[str, Any] = diagnostics or {}
+
+
+class FixtureError(RuntimeError):
+    """Raised when a mandatory test precondition/fixture cannot be established."""
+
+    def __init__(self, label: str, detail: str = "") -> None:
+        msg = f"{label}: {detail}" if detail else label
+        super().__init__(msg)
+        self.label = label
+        self.detail = detail
+
+
+# ---------------------------------------------------------------------------
 # Managed Headless PyBoy Session, Chronological Event Log & Savestate Helpers
 # ---------------------------------------------------------------------------
 
 class RomSession:
     """Context-managed headless PyBoy session recording a complete chronological
-    execution log (ticks, controller taps, direct memory writes, RNG overrides)
-    that can be replayed verbatim on a fresh session, plus savestate save/load.
+    execution log (ticks, controller taps, raw press/release, memory writes,
+    justified RNG overrides, and SRAM writes) that can be replayed verbatim on
+    a fresh session, plus savestate save/load.
     """
 
     def __init__(self, rom_path: Path, name: str = "rom") -> None:
@@ -383,6 +408,7 @@ class RomSession:
         self._pb: PyBoy | None = None
         self.frames_elapsed: int = 0
         self.event_log: list[dict[str, Any]] = []
+        self.rng_interventions: list[dict[str, Any]] = []
 
     def __enter__(self) -> "RomSession":
         if not self.rom_path.exists():
@@ -390,6 +416,7 @@ class RomSession:
         self._pb = PyBoy(str(self.rom_path), window="null")
         self.frames_elapsed = 0
         self.event_log = []
+        self.rng_interventions = []
         return self
 
     def __exit__(self, exc_type, exc, tb) -> None:
@@ -424,6 +451,16 @@ class RomSession:
             self.event_log[-1]["frames"] += frames
         else:
             self.event_log.append({"op": "tick", "frames": frames})
+
+    def button_press(self, button: str) -> None:
+        """Press `button` and record chronologically."""
+        self.event_log.append({"op": "button_press", "button": button})
+        self.pb.button_press(button)
+
+    def button_release(self, button: str) -> None:
+        """Release `button` and record chronologically."""
+        self.event_log.append({"op": "button_release", "button": button})
+        self.pb.button_release(button)
 
     def tap(self, button: str, hold: int = 6, wait: int = 30) -> None:
         """Press/release `button` with deterministic hold/wait and record chronologically."""
@@ -462,17 +499,53 @@ class RomSession:
         self._write_u8_raw(addr + 1, (v >> 8) & 0xFF)
         self.event_log.append({"op": "write_u16_le", "addr": f"0x{addr:04X}", "val": f"0x{v:04X}"})
 
-    def record_rng_seed(self, target: str, addr: int, seed: int) -> None:
-        """Write 16-bit LE RNG seed and log an explicit `seed_rng` event chronologically."""
+    def write_bytes(self, addr: int, data: bytes) -> None:
+        """Write contiguous bytes to memory and record chronologically."""
+        for i, b in enumerate(data):
+            self._write_u8_raw(addr + i, b)
+        self.event_log.append({
+            "op": "write_bytes",
+            "addr": f"0x{addr:04X}",
+            "data_hex": data.hex(),
+        })
+
+    def read_sram(self, count: int = 512, offset: int = 0) -> bytes:
+        """Read MBC5 cartridge RAM ($A000 + offset ..) safely via MBC5 RAM-enable."""
+        self._write_u8_raw(0x0000, 0x0A)
+        data = bytes(self.read_u8(0xA000 + offset + i) for i in range(count))
+        self._write_u8_raw(0x0000, 0x00)
+        return data
+
+    def write_sram(self, data: bytes, offset: int = 0) -> None:
+        """Write MBC5 cartridge RAM ($A000 + offset ..) and record chronologically."""
+        self._write_u8_raw(0x0000, 0x0A)
+        for i, b in enumerate(data):
+            self._write_u8_raw(0xA000 + offset + i, b)
+        self._write_u8_raw(0x0000, 0x00)
+        self.event_log.append({
+            "op": "write_sram",
+            "offset": offset,
+            "data_hex": data.hex(),
+        })
+
+    def record_rng_seed(self, target: str, addr: int, seed: int, reason: str = "") -> None:
+        """Write 16-bit LE RNG seed and log an explicit, justified `seed_rng` event."""
         v = seed & 0xFFFF
+        prev = self.read_u16_le(addr)
         self._write_u8_raw(addr, v & 0xFF)
         self._write_u8_raw(addr + 1, (v >> 8) & 0xFF)
-        self.event_log.append({
+        ev: dict[str, Any] = {
             "op": "seed_rng",
             "target": target,
             "addr": f"0x{addr:04X}",
             "seed": f"0x{v:04X}",
-        })
+            "prev": f"0x{prev:04X}",
+            "frame": self.frames_elapsed,
+        }
+        if reason:
+            ev["reason"] = reason
+        self.event_log.append(ev)
+        self.rng_interventions.append(dict(ev))
 
     def replay_event_log(self, events: Iterable[dict[str, Any]]) -> None:
         """Replay a saved chronological `event_log` verbatim onto this session."""
@@ -482,15 +555,24 @@ class RomSession:
                 self.tick(int(ev["frames"]))
             elif op == "tap":
                 self.tap(str(ev["button"]), int(ev["hold"]), int(ev["wait"]))
+            elif op == "button_press":
+                self.button_press(str(ev["button"]))
+            elif op == "button_release":
+                self.button_release(str(ev["button"]))
             elif op == "write_u8":
                 self.write_u8(int(str(ev["addr"]), 0), int(str(ev["val"]), 0))
             elif op == "write_u16_le":
                 self.write_u16_le(int(str(ev["addr"]), 0), int(str(ev["val"]), 0))
+            elif op == "write_bytes":
+                self.write_bytes(int(str(ev["addr"]), 0), bytes.fromhex(str(ev["data_hex"])))
+            elif op == "write_sram":
+                self.write_sram(bytes.fromhex(str(ev["data_hex"])), int(ev.get("offset", 0)))
             elif op == "seed_rng":
                 self.record_rng_seed(
                     str(ev.get("target", "ROM")),
                     int(str(ev["addr"]), 0),
                     int(str(ev["seed"]), 0),
+                    reason=str(ev.get("reason", "")),
                 )
             else:
                 raise ValueError(f"Unknown event_log op: {op!r} in {ev!r}")
@@ -525,6 +607,190 @@ class RomSession:
 
 
 # ---------------------------------------------------------------------------
+# Strict Readiness Helpers (Explicit Terminal States, Loud Failure on Timeout)
+# ---------------------------------------------------------------------------
+
+def wait_asm_ready(
+    session: RomSession,
+    acceptable_states: Iterable[int] = (1,),
+    max_frames: int = 180,
+    require_c100: int | None = 1,
+    settle_frames: int = 4,
+    label: str = "",
+) -> int:
+    """Wait until ASM dungeon dispatcher ($C125) reaches one of `acceptable_states`
+    with LCD enabled (and optional $C100 == require_c100). Raises ReadinessTimeoutError
+    with detailed WRAM diagnostics if `max_frames` expires.
+    """
+    allowed = tuple(acceptable_states)
+    if not allowed:
+        raise ValueError("acceptable_states must be non-empty")
+
+    for waited in range(1, max_frames + 1):
+        session.tick(1)
+        c125 = session.read_u8(0xC125)
+        c100 = session.read_u8(0xC100)
+        lcdc = session.read_u8(0xFF40)
+        if (
+            c125 in allowed
+            and (require_c100 is None or c100 == require_c100)
+            and (lcdc & 0x80) != 0
+        ):
+            if settle_frames > 0:
+                session.tick(settle_frames)
+            return c125
+
+    diag = {
+        "target": "ASM",
+        "session": session.name,
+        "label": label or "wait_asm_ready",
+        "frames_waited": max_frames,
+        "frames_elapsed": session.frames_elapsed,
+        "acceptable_states": [f"0x{s:02X}" for s in allowed],
+        "require_c100": require_c100,
+        "c125": f"0x{session.read_u8(0xC125):02X}",
+        "c126": f"0x{session.read_u8(0xC126):02X}",
+        "c100": f"0x{session.read_u8(0xC100):02X}",
+        "c008": f"0x{session.read_u8(0xC008):02X}",
+        "c009": f"0x{session.read_u8(0xC009):02X}",
+        "lcdc": f"0x{session.read_u8(0xFF40):02X}",
+        "active_room": session.read_u8(0xC500),
+        "player_pos": (session.read_u8(0xC503), session.read_u8(0xC504)),
+        "hp": bcd_to_int(session.read_u8(0xC120)),
+        "rng_state": f"0x{read_asm_rng(session):04X}",
+        "recent_ops": session.event_log[-5:],
+    }
+    raise ReadinessTimeoutError(
+        f"ASM readiness timeout ({diag['label']}) after {max_frames}f: "
+        f"got $C125={diag['c125']}, $C100={diag['c100']}, $C008/09={diag['c008']}/{diag['c009']}, "
+        f"LCDC={diag['lcdc']}, room={diag['active_room']}, pos={diag['player_pos']}, "
+        f"hp={diag['hp']} (expected $C125 in {diag['acceptable_states']})",
+        diagnostics=diag,
+    )
+
+
+def wait_c_ready(
+    session: RomSession,
+    layout: GameModelLayout,
+    acceptable_scenes: Iterable[int] = (10,),
+    acceptable_substates: Iterable[int] | None = None,
+    min_ticks: int = 3,
+    max_frames: int = 240,
+    settle_frames: int = 2,
+    label: str = "",
+) -> tuple[int, int]:
+    """Wait until C ROM completes at least `min_ticks` main-loop VBlanks with LCD on
+    and `scene in acceptable_scenes` (plus `combat.substate in acceptable_substates`
+    if provided). Raises ReadinessTimeoutError with detailed state diagnostics on timeout.
+    """
+    allowed_scenes = tuple(acceptable_scenes)
+    allowed_subs = tuple(acceptable_substates) if acceptable_substates is not None else None
+    ft_addr = layout.addr("ui.frame_ticks")
+    scene_addr = layout.addr("scene")
+    sub_addr = layout.addr("combat.substate")
+    start_ft = session.read_u8(ft_addr)
+
+    for _ in range(max_frames):
+        session.tick(1)
+        lcdc = session.read_u8(0xFF40)
+        scene = session.read_u8(scene_addr)
+        sub = session.read_u8(sub_addr)
+        ft_delta = (session.read_u8(ft_addr) - start_ft) & 0xFF
+        if (
+            (lcdc & 0x80) != 0
+            and scene in allowed_scenes
+            and (allowed_subs is None or sub in allowed_subs)
+            and ft_delta >= min_ticks
+        ):
+            if settle_frames > 0:
+                session.tick(settle_frames)
+            return scene, sub
+
+    scene = session.read_u8(scene_addr)
+    sub = session.read_u8(sub_addr)
+    diag = {
+        "target": "GB_C",
+        "session": session.name,
+        "label": label or "wait_c_ready",
+        "frames_waited": max_frames,
+        "frames_elapsed": session.frames_elapsed,
+        "acceptable_scenes": list(allowed_scenes),
+        "acceptable_substates": list(allowed_subs) if allowed_subs is not None else None,
+        "scene": scene,
+        "scene_name": SCENE_NAMES.get(scene, "?"),
+        "substate": sub,
+        "frame_ticks_start": start_ft,
+        "frame_ticks_now": session.read_u8(ft_addr),
+        "lcdc": f"0x{session.read_u8(0xFF40):02X}",
+        "active_room": session.read_u8(layout.addr("dungeon.active_room")),
+        "player_pos": (
+            session.read_u8(layout.addr("dungeon.player_row")),
+            session.read_u8(layout.addr("dungeon.player_col")),
+        ),
+        "hp": session.read_u8(layout.addr("stats.hp")),
+        "last_world_event": session.read_u8(layout.addr("dungeon.last_world_event")),
+        "run_outcome": session.read_u8(layout.addr("dungeon.run_outcome")),
+        "rng_state": f"0x{read_c_rng(session, layout):04X}",
+        "recent_ops": session.event_log[-5:],
+    }
+    raise ReadinessTimeoutError(
+        f"GB_C readiness timeout ({diag['label']}) after {max_frames}f: "
+        f"got scene={scene}({diag['scene_name']}), substate={sub}, "
+        f"ft_delta={(diag['frame_ticks_now'] - start_ft) & 0xFF}/{min_ticks}, "
+        f"LCDC={diag['lcdc']}, room={diag['active_room']}, pos={diag['player_pos']}, "
+        f"hp={diag['hp']}, ev={diag['last_world_event']} "
+        f"(expected scene in {diag['acceptable_scenes']}, substate in {diag['acceptable_substates']})",
+        diagnostics=diag,
+    )
+
+
+def tap_asm(
+    session: RomSession,
+    btn: str,
+    hold: int = 6,
+    wait: int = 12,
+    acceptable_states: Iterable[int] = (1,),
+    max_wait: int = 180,
+    require_c100: int | None = 1,
+    label: str = "",
+) -> int:
+    """Tap a button on ASM ROM and strictly wait for an acceptable terminal $C125 state."""
+    session.tap(btn, hold=hold, wait=wait)
+    return wait_asm_ready(
+        session,
+        acceptable_states=acceptable_states,
+        max_frames=max_wait,
+        require_c100=require_c100,
+        label=label or f"tap_asm({btn})",
+    )
+
+
+def tap_c(
+    session: RomSession,
+    layout: GameModelLayout,
+    btn: str,
+    hold: int = 4,
+    wait: int = 2,
+    acceptable_scenes: Iterable[int] = (10,),
+    acceptable_substates: Iterable[int] | None = None,
+    min_ticks: int = 3,
+    max_frames: int = 240,
+    label: str = "",
+) -> tuple[int, int]:
+    """Tap a button on C ROM and strictly wait for an acceptable terminal scene/substate."""
+    session.tap(btn, hold=hold, wait=wait)
+    return wait_c_ready(
+        session,
+        layout,
+        acceptable_scenes=acceptable_scenes,
+        acceptable_substates=acceptable_substates,
+        min_ticks=min_ticks,
+        max_frames=max_frames,
+        label=label or f"tap_c({btn})",
+    )
+
+
+# ---------------------------------------------------------------------------
 # Deterministic RNG Inspection & Seeding
 # ---------------------------------------------------------------------------
 
@@ -532,18 +798,18 @@ def read_asm_rng(session: RomSession) -> int:
     return session.read_u16_le(ASM_WRAM_RNG_ADDR)
 
 
-def seed_asm_rng(session: RomSession, seed: int) -> None:
+def seed_asm_rng(session: RomSession, seed: int, reason: str = "") -> None:
     """Seed original ASM ROM's 16-bit LCG WRAM ($C011-$C012) without modifying ROM bytes."""
-    session.record_rng_seed("ASM", ASM_WRAM_RNG_ADDR, seed)
+    session.record_rng_seed("ASM", ASM_WRAM_RNG_ADDR, seed, reason=reason)
 
 
 def read_c_rng(session: RomSession, layout: GameModelLayout) -> int:
     return session.read_u16_le(layout.addr("rng_state"))
 
 
-def seed_c_rng(session: RomSession, layout: GameModelLayout, seed: int) -> None:
+def seed_c_rng(session: RomSession, layout: GameModelLayout, seed: int, reason: str = "") -> None:
     """Seed C build's GameModel.rng_state via compile-time layout descriptor."""
-    session.record_rng_seed("C", layout.addr("rng_state"), seed)
+    session.record_rng_seed("C", layout.addr("rng_state"), seed, reason=reason)
 
 
 # ---------------------------------------------------------------------------
@@ -912,16 +1178,21 @@ def capture_failure_bundle(
     state_diff: dict[str, Any] | None = None,
     sessions: Iterable[RomSession] = (),
     out_root: Path = FAILURE_ROOT,
+    outcome: str = "FAIL",
+    first_divergence: dict[str, Any] | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> Path:
-    """Persist structured, replayable reproduction artifacts (git commit ID, ROM
-    SHA-256 hashes, seed, state diff, chronological event_log, PyBoy savestates,
-    and screenshots) for a failing test check.
+    """Persist structured, replayable reproduction artifacts (schema v3: git commit ID,
+    ROM SHA-256 hashes, seed, outcome, first_divergence, state diff, chronological
+    event_log including button press/release/SRAM/RNG interventions, PyBoy savestates,
+    and screenshots) for a failing check or documented known divergence.
     """
     bundle_dir = out_root / _sanitize_name(suite_name) / _sanitize_name(label)
     bundle_dir.mkdir(parents=True, exist_ok=True)
     git_commit, git_dirty = get_git_build_id()
 
     session_meta: list[dict[str, Any]] = []
+    rng_interventions: dict[str, list[dict[str, Any]]] = {}
     for sess in sessions:
         if not sess.is_open:
             continue
@@ -934,24 +1205,32 @@ def capture_failure_bundle(
             "rom_sha256": rom_file_sha256(sess.rom_path),
             "frames_elapsed": sess.frames_elapsed,
             "event_log": list(sess.event_log),
+            "rng_interventions": list(sess.rng_interventions),
             "savestate": st_path.name,
             "screenshot": f"{sname}_screen.png",
             "screen_hash": digest,
             "screen_shades": shades,
         })
+        if sess.rng_interventions:
+            rng_interventions[sess.name] = list(sess.rng_interventions)
 
-    payload = {
-        "schema_version": 2,
+    payload: dict[str, Any] = {
+        "schema_version": 3,
         "suite": suite_name,
         "label": label,
+        "outcome": outcome,
         "detail": detail,
         "git_commit": git_commit,
         "git_dirty": git_dirty,
         "seed": f"0x{seed:04X}" if seed is not None else None,
         "repro_cmd": repro_cmd,
+        "first_divergence": first_divergence,
         "state_diff": state_diff,
+        "rng_interventions": rng_interventions,
         "sessions": session_meta,
     }
+    if extra:
+        payload["extra"] = extra
     (bundle_dir / "repro.json").write_text(
         json.dumps(payload, indent=2, default=str) + "\n",
         encoding="utf-8",
@@ -961,16 +1240,30 @@ def capture_failure_bundle(
 
 
 # ---------------------------------------------------------------------------
-# Explicit Assertion Taxonomy & Diagnostics
+# Explicit Assertion Taxonomy, Scenario Tracking & Diagnostics
 # ---------------------------------------------------------------------------
 
+@dataclass
+class ScenarioRecord:
+    name: str
+    mandatory: bool
+    min_assertions: int
+    outcome: str = "PASS"  # PASS, FAIL, FIXTURE_FAIL, XFAIL, SKIP
+    assertions_passed: int = 0
+    assertions_failed: int = 0
+    known_divergences: int = 0
+    detail: str = ""
+
+
 class CheckRecorder:
-    """Records EQUIV, REPRO, EXACT, INVARIANT, and SMOKE checks with automatic
-    failure reproduction bundle capture.
+    """Records EQUIV, REPRO, EXACT, INVARIANT, and SMOKE assertions separately from
+    scenario outcomes (PASS, FAIL, FIXTURE_FAIL, XFAIL, XPASS, SKIP), with automatic
+    failure reproduction bundle capture and strict gate enforcement.
     """
 
-    def __init__(self, suite_name: str) -> None:
+    def __init__(self, suite_name: str, out_root: Path = FAILURE_ROOT) -> None:
         self.suite_name = suite_name
+        self.out_root = out_root
         self.counts = {
             "EQUIV": 0,
             "REPRO": 0,
@@ -979,6 +1272,12 @@ class CheckRecorder:
             "SMOKE": 0,
         }
         self.failures: list[str] = []
+        self.fixture_failures: list[str] = []
+        self.known_divergences: list[str] = []
+        self.unexpected_passes: list[str] = []
+        self.skips: list[tuple[str, str, bool]] = []
+        self.scenarios: list[ScenarioRecord] = []
+        self._active_scenario: ScenarioRecord | None = None
         self._repro_seed: int | None = None
         self._repro_cmd: str | None = None
         self._repro_sessions: tuple[RomSession, ...] = ()
@@ -998,6 +1297,189 @@ class CheckRecorder:
         self._repro_seed = None
         self._repro_cmd = None
 
+    def _capture_if_context(
+        self,
+        label: str,
+        detail: str,
+        outcome: str,
+        state_diff: dict[str, Any] | None = None,
+        first_divergence: dict[str, Any] | None = None,
+        extra: dict[str, Any] | None = None,
+    ) -> str:
+        if (
+            self._repro_sessions
+            or self._repro_seed is not None
+            or state_diff is not None
+            or first_divergence is not None
+        ):
+            bdir = capture_failure_bundle(
+                suite_name=self.suite_name,
+                label=label,
+                detail=detail,
+                seed=self._repro_seed,
+                repro_cmd=self._repro_cmd,
+                state_diff=state_diff,
+                sessions=self._repro_sessions,
+                out_root=self.out_root,
+                outcome=outcome,
+                first_divergence=first_divergence,
+                extra=extra,
+            )
+            return f" [repro: {bdir}]"
+        return ""
+
+    @contextmanager
+    def scenario(
+        self,
+        name: str,
+        mandatory: bool = True,
+        min_assertions: int = 1,
+    ) -> Iterator[ScenarioRecord]:
+        """Track a named scenario's lifecycle, capturing FixtureError / ReadinessTimeoutError
+        and enforcing that mandatory scenarios execute at least `min_assertions` checks.
+        """
+        sc = ScenarioRecord(name=name, mandatory=mandatory, min_assertions=min_assertions)
+        prev = self._active_scenario
+        self._active_scenario = sc
+        try:
+            yield sc
+        except FixtureError as exc:
+            sc.outcome = "FIXTURE_FAIL"
+            sc.detail = str(exc)
+            self.fixture_fail(f"{name}: {exc.label}", exc.detail)
+        except ReadinessTimeoutError as exc:
+            sc.outcome = "FAIL"
+            sc.detail = str(exc)
+            self._record_timeout(f"{name}", str(exc), exc.diagnostics)
+        finally:
+            self._active_scenario = prev
+            total_checks = sc.assertions_passed + sc.assertions_failed + sc.known_divergences
+            if sc.outcome == "PASS":
+                if sc.assertions_failed > 0:
+                    sc.outcome = "FAIL"
+                elif total_checks < sc.min_assertions:
+                    msg = (
+                        f"mandatory scenario '{name}' executed only {total_checks} check(s) "
+                        f"(min_assertions={sc.min_assertions})"
+                    )
+                    sc.detail = msg
+                    if sc.mandatory:
+                        sc.outcome = "FAIL"
+                        self._record("EXACT", f"{name} [coverage_gate]", False, msg)
+                    else:
+                        sc.outcome = "SKIP"
+                        self.skip(name, msg, mandatory=False)
+                elif sc.known_divergences > 0:
+                    sc.outcome = "XFAIL"
+            self.scenarios.append(sc)
+
+    def require_fixture(self, cond: bool, label: str, detail: str = "") -> None:
+        """Enforce a mandatory scenario precondition. Raises FixtureError if false."""
+        if not cond:
+            raise FixtureError(label, detail)
+
+    def fixture_fail(self, label: str, detail: str = "") -> None:
+        """Record an explicit mandatory fixture/setup failure (prevents a green gate)."""
+        bundle_note = self._capture_if_context(
+            label=label,
+            detail=detail,
+            outcome="FIXTURE_FAIL",
+            state_diff={"fixture_error": detail or label},
+        )
+        msg = f"  FIXT [FIXT_FAIL] {label}: {detail}{bundle_note}"
+        print(msg)
+        self.fixture_failures.append(msg)
+        if self._active_scenario is not None:
+            self._active_scenario.outcome = "FIXTURE_FAIL"
+            self._active_scenario.detail = detail or label
+
+    def _record_timeout(self, label: str, detail: str, diagnostics: dict[str, Any]) -> None:
+        bundle_note = self._capture_if_context(
+            label=f"{label}_timeout",
+            detail=detail,
+            outcome="TIMEOUT",
+            state_diff={"timeout_diagnostics": diagnostics},
+        )
+        msg = f"  FAIL [TIMEOUT  ] {label}: {detail}{bundle_note}"
+        print(msg)
+        self.failures.append(msg)
+        if self._active_scenario is not None:
+            self._active_scenario.assertions_failed += 1
+            self._active_scenario.outcome = "FAIL"
+            self._active_scenario.detail = detail
+
+    def skip(self, label: str, reason: str, mandatory: bool = False) -> None:
+        """Record a skipped check/scenario. Mandatory skips prevent a green gate."""
+        tag = "MAND_SKIP" if mandatory else "SKIP     "
+        msg = f"  SKIP [{tag}] {label}: {reason}"
+        print(msg)
+        self.skips.append((label, reason, mandatory))
+        if self._active_scenario is not None and self._active_scenario.outcome == "PASS":
+            self._active_scenario.outcome = "SKIP"
+            self._active_scenario.detail = reason
+        if mandatory:
+            self.failures.append(msg)
+
+    def known_divergence(
+        self,
+        label: str,
+        detail: str,
+        state_diff: dict[str, Any] | None = None,
+        first_divergence: dict[str, Any] | None = None,
+        bug_id: str = "",
+        capture_repro: bool = True,
+        extra: dict[str, Any] | None = None,
+    ) -> None:
+        """Record an explicitly demonstrated known divergence (XFAIL / KNOWN_DIV).
+        Distinguished strictly from PASS and EQUIV, while preserving artifacts.
+        """
+        prefix = f"[{bug_id}] " if bug_id else ""
+        full_detail = f"{prefix}{detail}"
+        bundle_note = ""
+        if capture_repro:
+            bundle_note = self._capture_if_context(
+                label=label,
+                detail=full_detail,
+                outcome="XFAIL",
+                state_diff=state_diff,
+                first_divergence=first_divergence,
+                extra=extra,
+            )
+        msg = f"  XFAIL[KNOWN_DIV] {label}: {full_detail}{bundle_note}"
+        print(msg)
+        self.known_divergences.append(msg)
+        if self._active_scenario is not None:
+            self._active_scenario.known_divergences += 1
+
+    def expect_divergence(
+        self,
+        label: str,
+        diverged: bool,
+        detail: str,
+        state_diff: dict[str, Any] | None = None,
+        first_divergence: dict[str, Any] | None = None,
+        bug_id: str = "",
+        capture_repro: bool = True,
+        extra: dict[str, Any] | None = None,
+    ) -> None:
+        """Record an expected known divergence when `diverged` is True, or XPASS if fixed."""
+        if diverged:
+            self.known_divergence(
+                label,
+                detail,
+                state_diff=state_diff,
+                first_divergence=first_divergence,
+                bug_id=bug_id,
+                capture_repro=capture_repro,
+                extra=extra,
+            )
+        else:
+            msg = f"  XPASS[FIXED?   ] {label}: expected divergence did not occur ({detail})"
+            print(msg)
+            self.unexpected_passes.append(msg)
+            if self._active_scenario is not None:
+                self._active_scenario.assertions_passed += 1
+
     def _record(
         self,
         tier: str,
@@ -1005,27 +1487,27 @@ class CheckRecorder:
         ok: bool,
         detail: str = "",
         state_diff: dict[str, Any] | None = None,
+        first_divergence: dict[str, Any] | None = None,
     ) -> None:
         if ok:
             self.counts[tier] += 1
+            if self._active_scenario is not None:
+                self._active_scenario.assertions_passed += 1
             suffix = f" ({detail})" if detail else ""
             print(f"  PASS [{tier:9s}] {label}{suffix}")
         else:
-            bundle_note = ""
-            if self._repro_sessions or self._repro_seed is not None or state_diff is not None:
-                bdir = capture_failure_bundle(
-                    suite_name=self.suite_name,
-                    label=label,
-                    detail=detail,
-                    seed=self._repro_seed,
-                    repro_cmd=self._repro_cmd,
-                    state_diff=state_diff,
-                    sessions=self._repro_sessions,
-                )
-                bundle_note = f" [repro: {bdir}]"
+            bundle_note = self._capture_if_context(
+                label=label,
+                detail=detail,
+                outcome="FAIL",
+                state_diff=state_diff,
+                first_divergence=first_divergence,
+            )
             msg = f"  FAIL [{tier:9s}] {label}: {detail}{bundle_note}"
             print(msg)
             self.failures.append(msg)
+            if self._active_scenario is not None:
+                self._active_scenario.assertions_failed += 1
 
     def equiv(
         self,
@@ -1126,13 +1608,33 @@ class CheckRecorder:
     def smoke(self, label: str, cond: bool, detail: str = "") -> None:
         self._record("SMOKE", label, cond, detail)
 
+    @property
+    def mandatory_skip_count(self) -> int:
+        return sum(1 for _, _, mand in self.skips if mand)
+
+    def has_gate_failure(self) -> bool:
+        return bool(self.failures or self.fixture_failures or self.mandatory_skip_count > 0)
+
     def finish(self) -> int:
-        total = sum(self.counts.values())
+        total_pass = sum(self.counts.values())
         summary = (
             f"[{self.suite_name}] "
-            f"passed={total} (EQUIV={self.counts['EQUIV']}, REPRO={self.counts['REPRO']}, "
+            f"passed={total_pass} (EQUIV={self.counts['EQUIV']}, REPRO={self.counts['REPRO']}, "
             f"EXACT={self.counts['EXACT']}, INVARIANT={self.counts['INVARIANT']}, "
-            f"SMOKE={self.counts['SMOKE']}), failed={len(self.failures)}"
+            f"SMOKE={self.counts['SMOKE']}), "
+            f"failed={len(self.failures)}, fixture_failed={len(self.fixture_failures)}, "
+            f"known_divergences={len(self.known_divergences)}, xpass={len(self.unexpected_passes)}, "
+            f"skipped={len(self.skips)} (mandatory_skipped={self.mandatory_skip_count})"
         )
         print(summary)
-        return 1 if self.failures else 0
+        if self.scenarios:
+            sc_counts = {"PASS": 0, "FAIL": 0, "FIXTURE_FAIL": 0, "XFAIL": 0, "SKIP": 0}
+            for sc in self.scenarios:
+                sc_counts[sc.outcome] = sc_counts.get(sc.outcome, 0) + 1
+            print(
+                f"[{self.suite_name}] scenarios={len(self.scenarios)} "
+                f"(PASS={sc_counts['PASS']}, FAIL={sc_counts['FAIL']}, "
+                f"FIXTURE_FAIL={sc_counts['FIXTURE_FAIL']}, XFAIL={sc_counts['XFAIL']}, "
+                f"SKIP={sc_counts['SKIP']})"
+            )
+        return 1 if self.has_gate_failure() else 0

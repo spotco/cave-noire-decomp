@@ -148,53 +148,77 @@ def bfs_path(
     return None
 
 
-def wait_c_ready(session: th.RomSession, layout: th.GameModelLayout, min_ticks: int = 3) -> None:
-    """Wait until main loop completes at least `min_ticks` full VBlank iterations
-    with LCD enabled (ensuring multi-frame floor generation + redraws finish).
-    """
-    ft_addr = layout.addr("ui.frame_ticks")
-    start_ft = session.read_u8(ft_addr)
-    for _ in range(240):
-        session.tick(1)
-        if (session.read_u8(0xFF40) & 0x80) and (((session.read_u8(ft_addr) - start_ft) & 0xFF) >= min_ticks):
-            session.tick(2)
-            return
+def wait_c_ready(
+    session: th.RomSession,
+    layout: th.GameModelLayout,
+    min_ticks: int = 3,
+    acceptable_scenes: tuple[int, ...] = (10,),
+    acceptable_substates: tuple[int, ...] | None = None,
+    label: str = "",
+) -> tuple[int, int]:
+    """Strict wrapper around `th.wait_c_ready()` that raises ReadinessTimeoutError on timeout."""
+    return th.wait_c_ready(
+        session,
+        layout,
+        acceptable_scenes=acceptable_scenes,
+        acceptable_substates=acceptable_substates,
+        min_ticks=min_ticks,
+        label=label,
+    )
 
 
-def tap_c(session: th.RomSession, layout: th.GameModelLayout, btn: str) -> None:
-    session.tap(btn, hold=4, wait=2)
-    wait_c_ready(session, layout, min_ticks=3)
+def tap_c(
+    session: th.RomSession,
+    layout: th.GameModelLayout,
+    btn: str,
+    acceptable_scenes: tuple[int, ...] = (10,),
+    acceptable_substates: tuple[int, ...] | None = None,
+    label: str = "",
+) -> tuple[int, int]:
+    return th.tap_c(
+        session,
+        layout,
+        btn,
+        acceptable_scenes=acceptable_scenes,
+        acceptable_substates=acceptable_substates,
+        label=label or f"tap_c({btn})",
+    )
 
 
-def wait_asm_idle(session: th.RomSession, max_frames: int = 180) -> None:
-    """Wait until ASM dungeon turn/animation settles back to idle ($C125 == 1, $C100 == 1)."""
-    for _ in range(max_frames):
-        session.tick(1)
-        if session.read_u8(0xC125) == 1 and session.read_u8(0xC100) == 1 and (session.read_u8(0xFF40) & 0x80):
-            session.tick(4)
-            return
+def wait_asm_idle(
+    session: th.RomSession,
+    max_frames: int = 180,
+    acceptable_states: tuple[int, ...] = (1,),
+    label: str = "",
+) -> int:
+    """Strict wrapper around `th.wait_asm_ready()` that raises ReadinessTimeoutError on timeout."""
+    return th.wait_asm_ready(
+        session,
+        acceptable_states=acceptable_states,
+        max_frames=max_frames,
+        label=label or "wait_asm_idle",
+    )
 
 
-def tap_asm(session: th.RomSession, btn: str, max_wait: int = 160) -> None:
-    session.tap(btn, hold=6, wait=12)
-    wait_asm_idle(session, max_frames=max_wait)
+def tap_asm(
+    session: th.RomSession,
+    btn: str,
+    max_wait: int = 180,
+    acceptable_states: tuple[int, ...] = (1,),
+    label: str = "",
+) -> int:
+    return th.tap_asm(
+        session,
+        btn,
+        acceptable_states=acceptable_states,
+        max_wait=max_wait,
+        label=label or f"tap_asm({btn})",
+    )
 
 
 def read_asm_monster_cells(session: th.RomSession) -> set[tuple[int, int, int]]:
-    """Read live ASM monster coordinates from $C600 (32-byte slots, up to 16) to avoid
-    stepping into combat during Step 3.3 movement-only differential verification.
-    """
-    cells: set[tuple[int, int, int]] = set()
-    for i in range(16):
-        base = 0xC600 + i * 0x20
-        mtype = session.read_u8(base + 0x00)
-        hp = session.read_u8(base + 0x04)
-        if mtype != 0 and hp != 0:
-            rid = session.read_u8(base + 0x01)
-            r = session.read_u8(base + 0x02)
-            c = session.read_u8(base + 0x03)
-            cells.add((rid, r, c))
-    return cells
+    """Read live ASM monster coordinates from $C5C0 (36 x 16-byte slots) via shared extractor."""
+    return {(m.room_id, m.row, m.col) for m in th.extract_asm_monsters(session)}
 
 
 def find_adjacent_wall_dir(snap: th.DungeonSnapshot) -> tuple[int, str] | None:
@@ -223,43 +247,45 @@ def scenario_1_asm_vs_c_diff(
     lcg_seed = 0x0C00
     _ = seed
 
-    with th.RomSession(th.ASM_ROM_PATH, "ASM_s33_diff") as asm, th.RomSession(
-        th.C_ROM_PATH, "C_s33_diff"
-    ) as c:
-        rec.set_repro_context(sessions=(asm, c), seed=lcg_seed, repro_cmd=repro_cmd)
+    with rec.scenario("s1_asm_vs_c_movement_rooms_stairs", mandatory=True, min_assertions=8):
+        with th.RomSession(th.ASM_ROM_PATH, "ASM_s33_diff") as asm, th.RomSession(
+            th.C_ROM_PATH, "C_s33_diff"
+        ) as c:
+            rec.set_repro_context(sessions=(asm, c), seed=lcg_seed, repro_cmd=repro_cmd)
 
-        # Quest 1 Lv1 Floor 2 guarantees multi-room layout (room_count >= 2) + stairs ($10) -> Floor 3
-        a0 = s32.enter_asm_dungeon(asm, quest_type=1, floor=2, seed=lcg_seed, quest_level=1)
-        wait_asm_idle(asm, 120)
-        a0 = th.extract_asm_dungeon_state(asm)
-        c0 = s32.enter_c_dungeon(c, layout, quest_type=1, floor=2, seed=lcg_seed, quest_level=1)
+            # Quest 1 Lv1 Floor 2 guarantees multi-room layout (room_count >= 2) + stairs ($10) -> Floor 3
+            a0 = s32.enter_asm_dungeon(asm, quest_type=1, floor=2, seed=lcg_seed, quest_level=1)
+            wait_asm_idle(asm, 120, label="s1_initial_idle")
+            a0 = th.extract_asm_dungeon_state(asm)
+            c0 = s32.enter_c_dungeon(c, layout, quest_type=1, floor=2, seed=lcg_seed, quest_level=1)
 
-        rec.equiv_match(
-            "spawn state parity (room, row, col, facing)",
-            a0,
-            c0,
-            ("active_room", "player_row", "player_col", "player_facing", "floor", "room_count"),
-        )
+            rec.equiv_match(
+                "spawn state parity (room, row, col, facing)",
+                a0,
+                c0,
+                ("active_room", "player_row", "player_col", "player_facing", "floor", "room_count"),
+            )
 
-        # 1a. Find a safe path from start to a cell adjacent to a solid wall, bump it!
-        monster_cells = read_asm_monster_cells(asm)
-        path_to_wall = bfs_path(
-            c0,
-            lambda rid, r, c: rid == c0.active_room and any(
-                (nxt := step_coord(c0, rid, r, c, dr, dc)) is not None
-                and nxt[0] == rid
-                and is_solid_wall(c0, *nxt)
-                and not any(
-                    c0.rooms[rid - 1].secret_cursor_row[d] == nxt[1]
-                    and c0.rooms[rid - 1].secret_cursor_col[d] == nxt[2]
-                    for d in range(4)
-                )
-                for _, _, dr, dc in DIRS
-            ),
-            avoid_cells=monster_cells,
-        )
-        rec.invariant("found path to solid wall for bump test", path_to_wall is not None)
-        if path_to_wall is not None:
+            # 1a. Find a safe path from start to a cell adjacent to a solid wall, bump it!
+            monster_cells = read_asm_monster_cells(asm)
+            path_to_wall = bfs_path(
+                c0,
+                lambda rid, r, c: rid == c0.active_room and any(
+                    (nxt := step_coord(c0, rid, r, c, dr, dc)) is not None
+                    and nxt[0] == rid
+                    and is_solid_wall(c0, *nxt)
+                    and not any(
+                        c0.rooms[rid - 1].secret_cursor_row[d] == nxt[1]
+                        and c0.rooms[rid - 1].secret_cursor_col[d] == nxt[2]
+                        for d in range(4)
+                    )
+                    for _, _, dr, dc in DIRS
+                ),
+                avoid_cells=monster_cells,
+            )
+            rec.require_fixture(path_to_wall is not None, "path_to_wall", "no safe path to solid wall on seed 0x0C00")
+            rec.invariant("found path to solid wall for bump test", True)
+            assert path_to_wall is not None
             for btn in path_to_wall:
                 tap_asm(asm, btn)
                 tap_c(c, layout, btn)
@@ -273,32 +299,34 @@ def scenario_1_asm_vs_c_diff(
             )
 
             wall_dir = find_adjacent_wall_dir(c_pre)
-            rec.invariant("wall adjacent to player", wall_dir is not None)
-            if wall_dir is not None:
-                exp_facing, wall_btn = wall_dir
-                tap_asm(asm, wall_btn)
-                tap_c(c, layout, wall_btn)
-                a_bump = th.extract_asm_dungeon_state(asm)
-                c_bump = th.extract_c_dungeon_state(c, layout)
-                rec.equiv_match(
-                    "wall bump parity (position unchanged, facing updated)",
-                    a_bump,
-                    c_bump,
-                    ("active_room", "player_row", "player_col", "player_facing"),
-                    expected=(c_pre.active_room, c_pre.player_row, c_pre.player_col, exp_facing),
-                )
-                rec.exact("C wall bump reports WORLD_EVENT_BLOCKED", c_bump.last_world_event, EV_BLOCKED)
+            rec.require_fixture(wall_dir is not None, "adjacent_wall_dir", "no solid wall adjacent to player")
+            rec.invariant("wall adjacent to player", True)
+            assert wall_dir is not None
+            exp_facing, wall_btn = wall_dir
+            tap_asm(asm, wall_btn)
+            tap_c(c, layout, wall_btn)
+            a_bump = th.extract_asm_dungeon_state(asm)
+            c_bump = th.extract_c_dungeon_state(c, layout)
+            rec.equiv_match(
+                "wall bump parity (position unchanged, facing updated)",
+                a_bump,
+                c_bump,
+                ("active_room", "player_row", "player_col", "player_facing"),
+                expected=(c_pre.active_room, c_pre.player_row, c_pre.player_col, exp_facing),
+            )
+            rec.exact("C wall bump reports WORLD_EVENT_BLOCKED", c_bump.last_world_event, EV_BLOCKED)
 
-        # 1b. Cross into a neighbor room via an open corridor!
-        c_cur = th.extract_c_dungeon_state(c, layout)
-        monster_cells = read_asm_monster_cells(asm)
-        path_to_neighbor = bfs_path(
-            c_cur,
-            lambda rid, r, c: rid != c_cur.active_room,
-            avoid_cells=monster_cells,
-        )
-        rec.invariant("found monster-free path to neighbor room", path_to_neighbor is not None)
-        if path_to_neighbor is not None:
+            # 1b. Cross into a neighbor room via an open corridor!
+            c_cur = th.extract_c_dungeon_state(c, layout)
+            monster_cells = read_asm_monster_cells(asm)
+            path_to_neighbor = bfs_path(
+                c_cur,
+                lambda rid, r, c: rid != c_cur.active_room,
+                avoid_cells=monster_cells,
+            )
+            rec.require_fixture(path_to_neighbor is not None, "path_to_neighbor", "no monster-free path to neighbor room")
+            rec.invariant("found monster-free path to neighbor room", True)
+            assert path_to_neighbor is not None
             for btn in path_to_neighbor:
                 tap_asm(asm, btn)
                 tap_c(c, layout, btn)
@@ -314,28 +342,20 @@ def scenario_1_asm_vs_c_diff(
             _, shades = c.capture_screen(out_dir / "01_c_after_room_cross.png")
             rec.smoke("C viewport non-blank after room transition", shades >= 3, f"shades={shades}")
 
-        # 1c. Walk to stairs ($10) in C & ASM (if reachable monster-free) and press A to descend!
-        c_cur = th.extract_c_dungeon_state(c, layout)
-        monster_cells = read_asm_monster_cells(asm)
-        path_to_stairs = bfs_path(
-            c_cur,
-            lambda rid, r, c: c_cur.rooms[rid - 1].tiles[r][c] == 0x10,
-            avoid_cells=monster_cells,
-        )
-        if path_to_stairs is None:
-            # Retry without monster avoidance on C alone if a monster sits directly on stairs
-            path_to_stairs_c = bfs_path(
-                c_cur, lambda rid, r, c: c_cur.rooms[rid - 1].tiles[r][c] == 0x10
+            # 1c. Walk to stairs ($10) in BOTH ASM & C (no silent fallback to C-only!) and press A to descend.
+            c_cur = th.extract_c_dungeon_state(c, layout)
+            monster_cells = read_asm_monster_cells(asm)
+            path_to_stairs = bfs_path(
+                c_cur,
+                lambda rid, r, c: c_cur.rooms[rid - 1].tiles[r][c] == 0x10,
+                avoid_cells=monster_cells,
             )
-            rec.invariant("stairs tile reachable in C", path_to_stairs_c is not None)
-            if path_to_stairs_c is not None:
-                for btn in path_to_stairs_c:
-                    tap_c(c, layout, btn)
-                tap_c(c, layout, "a")
-                c_fnext = th.extract_c_dungeon_state(c, layout)
-                rec.exact("C stairs descent increments floor to 3", c_fnext.floor, 3)
-                rec.exact("C stairs descent reports WORLD_EVENT_STAIRS_DESCENDED", c_fnext.last_world_event, EV_STAIRS_DESCENDED)
-        else:
+            rec.require_fixture(
+                path_to_stairs is not None,
+                "path_to_stairs_both",
+                f"no monster-free path to stairs ($10) on seed 0x{lcg_seed:04X}; monsters={sorted(monster_cells)}",
+            )
+            assert path_to_stairs is not None
             for btn in path_to_stairs:
                 tap_asm(asm, btn)
                 tap_c(c, layout, btn)
@@ -347,9 +367,9 @@ def scenario_1_asm_vs_c_diff(
                 c_st,
                 ("active_room", "player_row", "player_col"),
             )
-            tap_asm(asm, "a", max_wait=240)
+            asm.tap("a", hold=6, wait=12)
             asm.tick(80)
-            wait_asm_idle(asm, 240)
+            wait_asm_idle(asm, 240, label="s1_stairs_descent")
             tap_c(c, layout, "a")
             a_fnext = th.extract_asm_dungeon_state(asm)
             c_fnext = th.extract_c_dungeon_state(c, layout)
@@ -361,7 +381,7 @@ def scenario_1_asm_vs_c_diff(
                 f"rooms={c_fnext.room_count}, active={c_fnext.active_room}",
             )
 
-        rec.clear_repro_context()
+            rec.clear_repro_context()
 
 
 def scenario_2_dark_fog_reveal(
@@ -370,25 +390,27 @@ def scenario_2_dark_fog_reveal(
     print("\n=== Scenario 2: Dark-Floor 3x3 Fog-of-War Reveal on Movement ===")
     lcg_seed = s32.canonical_lcg_seed(seed)
 
-    with th.RomSession(th.C_ROM_PATH, "C_s33_dark") as c:
-        rec.set_repro_context(sessions=(c,), seed=lcg_seed, repro_cmd=repro_cmd)
-        # Quest 1 Lv1 Floor 4 is a guaranteed dark floor in Bank 2 $725A
-        snap0 = s32.enter_c_dungeon(c, layout, quest_type=1, floor=4, seed=lcg_seed, quest_level=1)
-        rec.exact("floor 4 is dark floor", snap0.is_dark_floor, 1)
+    with rec.scenario("s2_dark_fog_reveal", mandatory=True, min_assertions=4):
+        with th.RomSession(th.C_ROM_PATH, "C_s33_dark") as c:
+            rec.set_repro_context(sessions=(c,), seed=lcg_seed, repro_cmd=repro_cmd)
+            # Quest 1 Lv1 Floor 4 is a guaranteed dark floor in Bank 2 $725A
+            snap0 = s32.enter_c_dungeon(c, layout, quest_type=1, floor=4, seed=lcg_seed, quest_level=1)
+            rec.exact("floor 4 is dark floor", snap0.is_dark_floor, 1)
 
-        def dark_count(s: th.DungeonSnapshot) -> int:
-            rm = s.rooms[s.active_room - 1]
-            return sum(bin(mask).count("1") for mask in rm.dark_rows)
+            def dark_count(s: th.DungeonSnapshot) -> int:
+                rm = s.rooms[s.active_room - 1]
+                return sum(bin(mask).count("1") for mask in rm.dark_rows)
 
-        before_dark = dark_count(snap0)
-        # Step 2 walkable tiles within the starting room
-        path = bfs_path(
-            snap0,
-            lambda rid, r, c: rid == snap0.active_room
-            and (abs(r - snap0.player_row) + abs(c - snap0.player_col) == 2),
-        )
-        rec.invariant("found 2-step walkable path on dark floor", path is not None)
-        if path is not None:
+            before_dark = dark_count(snap0)
+            # Step 2 walkable tiles within the starting room
+            path = bfs_path(
+                snap0,
+                lambda rid, r, c: rid == snap0.active_room
+                and (abs(r - snap0.player_row) + abs(c - snap0.player_col) == 2),
+            )
+            rec.require_fixture(path is not None, "dark_floor_2step_path", f"no 2-step walkable path on seed 0x{lcg_seed:04X}")
+            rec.invariant("found 2-step walkable path on dark floor", True)
+            assert path is not None
             for btn in path:
                 tap_c(c, layout, btn)
             snap1 = th.extract_c_dungeon_state(c, layout)
@@ -404,7 +426,7 @@ def scenario_2_dark_fog_reveal(
             _, shades = c.capture_screen(out_dir / "02_c_dark_reveal.png")
             rec.smoke("dark floor viewport non-blank after reveal", shades >= 3, f"shades={shades}")
 
-        rec.clear_repro_context()
+            rec.clear_repro_context()
 
 
 def scenario_3_secret_passage(
@@ -414,64 +436,66 @@ def scenario_3_secret_passage(
     # Known deterministic Quest 1 Lv4 floor seed with a directly reachable secret cursor
     chosen_seed = 0x0456
 
-    with th.RomSession(th.C_ROM_PATH, "C_s33_secret") as c:
-        rec.set_repro_context(sessions=(c,), seed=chosen_seed, repro_cmd=repro_cmd)
-        s0 = s32.enter_c_dungeon(c, layout, quest_type=1, floor=1, seed=chosen_seed, quest_level=4)
+    with rec.scenario("s3_secret_passage", mandatory=True, min_assertions=5):
+        with th.RomSession(th.C_ROM_PATH, "C_s33_secret") as c:
+            rec.set_repro_context(sessions=(c,), seed=chosen_seed, repro_cmd=repro_cmd)
+            s0 = s32.enter_c_dungeon(c, layout, quest_type=1, floor=1, seed=chosen_seed, quest_level=4)
 
-        target_info = None
-        for rm in s0.rooms:
-            for d in range(4):
-                sr, sc = rm.secret_cursor_row[d], rm.secret_cursor_col[d]
-                if sr == 0x80 or sc == 0x80:
-                    continue
-                p = bfs_path(
-                    s0,
-                    lambda rid, r, c, _rid=rm.room_id, _sr=sr, _sc=sc: rid == _rid
-                    and abs(r - _sr) + abs(c - _sc) == 1,
-                )
-                if p is not None:
-                    target_info = (rm.room_id, d, sr, sc, p)
+            target_info = None
+            for rm in s0.rooms:
+                for d in range(4):
+                    sr, sc = rm.secret_cursor_row[d], rm.secret_cursor_col[d]
+                    if sr == 0x80 or sc == 0x80:
+                        continue
+                    p = bfs_path(
+                        s0,
+                        lambda rid, r, c, _rid=rm.room_id, _sr=sr, _sc=sc: rid == _rid
+                        and abs(r - _sr) + abs(c - _sc) == 1,
+                    )
+                    if p is not None:
+                        target_info = (rm.room_id, d, sr, sc, p)
+                        break
+                if target_info is not None:
                     break
-            if target_info is not None:
-                break
 
-        assert target_info is not None
-        tgt_room, tgt_dir, sr, sc, path = target_info
-        for btn in path:
-            tap_c(c, layout, btn)
+            rec.require_fixture(target_info is not None, "secret_cursor_reachable", f"no reachable secret cursor on seed 0x{chosen_seed:04X}")
+            assert target_info is not None
+            tgt_room, tgt_dir, sr, sc, path = target_info
+            for btn in path:
+                tap_c(c, layout, btn)
 
-        s_adj = th.extract_c_dungeon_state(c, layout)
-        rec.exact(
-            "secret proximity '?' warning set adjacent to cursor",
-            (s_adj.warning_flags or 0) & WARN_SECRET_NEAR,
-            WARN_SECRET_NEAR,
-        )
+            s_adj = th.extract_c_dungeon_state(c, layout)
+            rec.exact(
+                "secret proximity '?' warning set adjacent to cursor",
+                (s_adj.warning_flags or 0) & WARN_SECRET_NEAR,
+                WARN_SECRET_NEAR,
+            )
 
-        # Determine direction button from player (player_row, player_col) toward (sr, sc)
-        dr = sr - s_adj.player_row
-        dc = sc - s_adj.player_col
-        bump_btn = next(btn for _, btn, _dr, _dc in DIRS if _dr == dr and _dc == dc)
-        tap_c(c, layout, bump_btn)
-        s_carved = th.extract_c_dungeon_state(c, layout)
-
-        rec.exact("bumping secret cursor triggers WORLD_EVENT_SECRET_OPENED", s_carved.last_world_event, EV_SECRET_OPENED)
-        rm_after = s_carved.rooms[tgt_room - 1]
-        rec.exact("carved room cursor cleared to 0x80", rm_after.secret_cursor_row[tgt_dir], 0x80)
-        rec.exact("carved room open_exits bit set", (rm_after.open_exits >> tgt_dir) & 1, 1)
-
-        # Walk straight in `bump_btn` until entering the linked neighbor room!
-        crossed = False
-        for _ in range(5):
+            # Determine direction button from player (player_row, player_col) toward (sr, sc)
+            dr = sr - s_adj.player_row
+            dc = sc - s_adj.player_col
+            bump_btn = next(btn for _, btn, _dr, _dc in DIRS if _dr == dr and _dc == dc)
             tap_c(c, layout, bump_btn)
-            s_walk = th.extract_c_dungeon_state(c, layout)
-            if s_walk.active_room != tgt_room:
-                crossed = True
-                break
-        rec.exact("walked through newly carved secret passage into neighbor room", crossed, True)
-        _, shades = c.capture_screen(out_dir / "03_c_secret_crossed.png")
-        rec.smoke("viewport non-blank after secret passage crossing", shades >= 3, f"shades={shades}")
+            s_carved = th.extract_c_dungeon_state(c, layout)
 
-        rec.clear_repro_context()
+            rec.exact("bumping secret cursor triggers WORLD_EVENT_SECRET_OPENED", s_carved.last_world_event, EV_SECRET_OPENED)
+            rm_after = s_carved.rooms[tgt_room - 1]
+            rec.exact("carved room cursor cleared to 0x80", rm_after.secret_cursor_row[tgt_dir], 0x80)
+            rec.exact("carved room open_exits bit set", (rm_after.open_exits >> tgt_dir) & 1, 1)
+
+            # Walk straight in `bump_btn` until entering the linked neighbor room!
+            crossed = False
+            for _ in range(5):
+                tap_c(c, layout, bump_btn)
+                s_walk = th.extract_c_dungeon_state(c, layout)
+                if s_walk.active_room != tgt_room:
+                    crossed = True
+                    break
+            rec.exact("walked through newly carved secret passage into neighbor room", crossed, True)
+            _, shades = c.capture_screen(out_dir / "03_c_secret_crossed.png")
+            rec.smoke("viewport non-blank after secret passage crossing", shades >= 3, f"shades={shades}")
+
+            rec.clear_repro_context()
 
 
 def scenario_4_warp_roundtrip(
@@ -481,18 +505,20 @@ def scenario_4_warp_roundtrip(
     # Known deterministic Quest 3 Lv4 Floor 1 seed with warp=(1,2) and walkable path to $20
     warp_seed = 0x0101
 
-    with th.RomSession(th.C_ROM_PATH, "C_s33_warp") as c:
-        rec.set_repro_context(sessions=(c,), seed=warp_seed, repro_cmd=repro_cmd)
-        s0 = s32.enter_c_dungeon(c, layout, quest_type=3, floor=1, seed=warp_seed, quest_level=4)
-        rec.invariant(
-            "floor has valid warp pair",
-            1 <= s0.warp_a_room <= s0.room_count and 1 <= s0.warp_b_room <= s0.room_count,
-            f"warp=({s0.warp_a_room}, {s0.warp_b_room})",
-        )
+    with rec.scenario("s4_warp_roundtrip", mandatory=True, min_assertions=5):
+        with th.RomSession(th.C_ROM_PATH, "C_s33_warp") as c:
+            rec.set_repro_context(sessions=(c,), seed=warp_seed, repro_cmd=repro_cmd)
+            s0 = s32.enter_c_dungeon(c, layout, quest_type=3, floor=1, seed=warp_seed, quest_level=4)
+            rec.invariant(
+                "floor has valid warp pair",
+                1 <= s0.warp_a_room <= s0.room_count and 1 <= s0.warp_b_room <= s0.room_count,
+                f"warp=({s0.warp_a_room}, {s0.warp_b_room})",
+            )
 
-        path_to_warp = bfs_path(s0, lambda rid, r, c: s0.rooms[rid - 1].tiles[r][c] == 0x20)
-        rec.invariant("found walkable path to warp tile ($20)", path_to_warp is not None)
-        if path_to_warp is not None:
+            path_to_warp = bfs_path(s0, lambda rid, r, c: s0.rooms[rid - 1].tiles[r][c] == 0x20)
+            rec.require_fixture(path_to_warp is not None, "warp_tile_reachable", f"no path to warp tile ($20) on seed 0x{warp_seed:04X}")
+            rec.invariant("found walkable path to warp tile ($20)", True)
+            assert path_to_warp is not None
             for btn in path_to_warp:
                 tap_c(c, layout, btn)
             s_on = th.extract_c_dungeon_state(c, layout)
@@ -511,7 +537,7 @@ def scenario_4_warp_roundtrip(
             _, shades = c.capture_screen(out_dir / "04_c_warp_roundtrip.png")
             rec.smoke("viewport non-blank after warp round-trip", shades >= 3, f"shades={shades}")
 
-        rec.clear_repro_context()
+            rec.clear_repro_context()
 
 
 def scenario_5_hazards_and_exit_door(
@@ -520,58 +546,58 @@ def scenario_5_hazards_and_exit_door(
     print("\n=== Scenario 5: C Emulator Hazards (Hole, Lava) & Exit Door Quest Clear ===")
     lcg_seed = s32.canonical_lcg_seed(seed)
 
-    # 5a. Hole ($0E): place hole directly right of player (if in bounds, else left), step onto it
-    with th.RomSession(th.C_ROM_PATH, "C_s33_hole") as c:
-        rec.set_repro_context(sessions=(c,), seed=lcg_seed, repro_cmd=repro_cmd)
-        s0 = s32.enter_c_dungeon(c, layout, quest_type=1, floor=1, seed=lcg_seed, quest_level=1)
-        idx = s0.active_room - 1
-        tbase = layout.room_field_addr(idx, "tiles")
-        # Pick an adjacent in-room cell
-        btn, tr, tc = ("right", s0.player_row, s0.player_col + 1) if s0.player_col < 8 else ("left", s0.player_row, s0.player_col - 1)
-        c.write_u8(tbase + tr * 10 + tc, 0x0E)  # TILE_HOLE
-        tap_c(c, layout, btn)
-        s1 = th.extract_c_dungeon_state(c, layout)
-        rec.exact("hole fall reduces HP by 4", s1.hp, s0.hp - 4)
-        rec.exact("hole fall descends to floor 2", s1.floor, 2)
-        rec.exact("hole fall reports WORLD_EVENT_HOLE_FELL", s1.last_world_event, EV_HOLE_FELL)
-        rec.clear_repro_context()
+    with rec.scenario("s5_hazards_and_exit_door", mandatory=True, min_assertions=11):
+        # 5a. Hole ($0E): place hole directly right of player (if in bounds, else left), step onto it
+        with th.RomSession(th.C_ROM_PATH, "C_s33_hole") as c:
+            rec.set_repro_context(sessions=(c,), seed=lcg_seed, repro_cmd=repro_cmd)
+            s0 = s32.enter_c_dungeon(c, layout, quest_type=1, floor=1, seed=lcg_seed, quest_level=1)
+            idx = s0.active_room - 1
+            tbase = layout.room_field_addr(idx, "tiles")
+            btn, tr, tc = ("right", s0.player_row, s0.player_col + 1) if s0.player_col < 8 else ("left", s0.player_row, s0.player_col - 1)
+            c.write_u8(tbase + tr * 10 + tc, 0x0E)  # TILE_HOLE
+            tap_c(c, layout, btn)
+            s1 = th.extract_c_dungeon_state(c, layout)
+            rec.exact("hole fall reduces HP by 4", s1.hp, s0.hp - 4)
+            rec.exact("hole fall descends to floor 2", s1.floor, 2)
+            rec.exact("hole fall reports WORLD_EVENT_HOLE_FELL", s1.last_world_event, EV_HOLE_FELL)
+            rec.clear_repro_context()
 
-    # 5b. Lava ($19): instant death -> RUN_GAME_OVER -> A returns to SCENE_GUILD
-    with th.RomSession(th.C_ROM_PATH, "C_s33_lava") as c:
-        rec.set_repro_context(sessions=(c,), seed=lcg_seed, repro_cmd=repro_cmd)
-        s0 = s32.enter_c_dungeon(c, layout, quest_type=1, floor=1, seed=lcg_seed, quest_level=1)
-        idx = s0.active_room - 1
-        tbase = layout.room_field_addr(idx, "tiles")
-        btn, tr, tc = ("right", s0.player_row, s0.player_col + 1) if s0.player_col < 8 else ("left", s0.player_row, s0.player_col - 1)
-        c.write_u8(tbase + tr * 10 + tc, 0x19)  # TILE_LAVA_A
-        tap_c(c, layout, btn)
-        s1 = th.extract_c_dungeon_state(c, layout)
-        rec.exact("lava zeroes HP", s1.hp, 0)
-        rec.exact("lava sets RUN_GAME_OVER", s1.run_outcome, RUN_GAME_OVER)
-        rec.exact("lava reports WORLD_EVENT_LAVA_DEATH", s1.last_world_event, EV_LAVA_DEATH)
-        tap_c(c, layout, "a")
-        rec.exact("A after Game Over returns to SCENE_GUILD (1)", c.read_u8(layout.addr("scene")), 1)
-        rec.clear_repro_context()
+        # 5b. Lava ($19): instant death -> RUN_GAME_OVER -> A returns to SCENE_GUILD
+        with th.RomSession(th.C_ROM_PATH, "C_s33_lava") as c:
+            rec.set_repro_context(sessions=(c,), seed=lcg_seed, repro_cmd=repro_cmd)
+            s0 = s32.enter_c_dungeon(c, layout, quest_type=1, floor=1, seed=lcg_seed, quest_level=1)
+            idx = s0.active_room - 1
+            tbase = layout.room_field_addr(idx, "tiles")
+            btn, tr, tc = ("right", s0.player_row, s0.player_col + 1) if s0.player_col < 8 else ("left", s0.player_row, s0.player_col - 1)
+            c.write_u8(tbase + tr * 10 + tc, 0x19)  # TILE_LAVA_A
+            tap_c(c, layout, btn)
+            s1 = th.extract_c_dungeon_state(c, layout)
+            rec.exact("lava zeroes HP", s1.hp, 0)
+            rec.exact("lava sets RUN_GAME_OVER", s1.run_outcome, RUN_GAME_OVER)
+            rec.exact("lava reports WORLD_EVENT_LAVA_DEATH", s1.last_world_event, EV_LAVA_DEATH)
+            tap_c(c, layout, "a", acceptable_scenes=(1,))
+            rec.exact("A after Game Over returns to SCENE_GUILD (1)", c.read_u8(layout.addr("scene")), 1)
+            rec.clear_repro_context()
 
-    # 5c. Exit door ($11): locked when quest_complete==0, clears run when quest_complete==1 -> Guild
-    with th.RomSession(th.C_ROM_PATH, "C_s33_exit") as c:
-        rec.set_repro_context(sessions=(c,), seed=lcg_seed, repro_cmd=repro_cmd)
-        s0 = s32.enter_c_dungeon(c, layout, quest_type=1, floor=1, seed=lcg_seed, quest_level=1)
-        idx = s0.active_room - 1
-        tbase = layout.room_field_addr(idx, "tiles")
-        c.write_u8(tbase + s0.player_row * 10 + s0.player_col, 0x11)  # TILE_EXIT_DOOR
-        tap_c(c, layout, "a")
-        s_locked = th.extract_c_dungeon_state(c, layout)
-        rec.exact("exit door locked when quest_complete==0", s_locked.run_outcome, RUN_ACTIVE)
+        # 5c. Exit door ($11): locked when quest_complete==0, clears run when quest_complete==1 -> Guild
+        with th.RomSession(th.C_ROM_PATH, "C_s33_exit") as c:
+            rec.set_repro_context(sessions=(c,), seed=lcg_seed, repro_cmd=repro_cmd)
+            s0 = s32.enter_c_dungeon(c, layout, quest_type=1, floor=1, seed=lcg_seed, quest_level=1)
+            idx = s0.active_room - 1
+            tbase = layout.room_field_addr(idx, "tiles")
+            c.write_u8(tbase + s0.player_row * 10 + s0.player_col, 0x11)  # TILE_EXIT_DOOR
+            tap_c(c, layout, "a")
+            s_locked = th.extract_c_dungeon_state(c, layout)
+            rec.exact("exit door locked when quest_complete==0", s_locked.run_outcome, RUN_ACTIVE)
 
-        c.write_u8(layout.addr("dungeon.quest_complete"), 1)
-        tap_c(c, layout, "a")
-        s_cleared = th.extract_c_dungeon_state(c, layout)
-        rec.exact("exit door clears run when quest_complete==1", s_cleared.run_outcome, RUN_CLEARED)
-        rec.exact("exit door reports WORLD_EVENT_QUEST_CLEARED", s_cleared.last_world_event, EV_QUEST_CLEARED)
-        tap_c(c, layout, "a")
-        rec.exact("A after Quest Cleared returns to SCENE_GUILD (1)", c.read_u8(layout.addr("scene")), 1)
-        rec.clear_repro_context()
+            c.write_u8(layout.addr("dungeon.quest_complete"), 1)
+            tap_c(c, layout, "a")
+            s_cleared = th.extract_c_dungeon_state(c, layout)
+            rec.exact("exit door clears run when quest_complete==1", s_cleared.run_outcome, RUN_CLEARED)
+            rec.exact("exit door reports WORLD_EVENT_QUEST_CLEARED", s_cleared.last_world_event, EV_QUEST_CLEARED)
+            tap_c(c, layout, "a", acceptable_scenes=(1,))
+            rec.exact("A after Quest Cleared returns to SCENE_GUILD (1)", c.read_u8(layout.addr("scene")), 1)
+            rec.clear_repro_context()
 
 
 def scenario_6_deterministic_repro(
@@ -592,10 +618,11 @@ def scenario_6_deterministic_repro(
             rec.clear_repro_context()
             return snap, shash
 
-    snap1, hash1 = run_once("C_s33_repro_1")
-    snap2, hash2 = run_once("C_s33_repro_2")
-    rec.repro("identical final DungeonSnapshot across two seeded runs", snap1, snap2)
-    rec.repro("identical final framebuffer hash across two seeded runs", hash1, hash2, f"sha={hash1}")
+    with rec.scenario("s6_deterministic_repro", mandatory=True, min_assertions=2):
+        snap1, hash1 = run_once("C_s33_repro_1")
+        snap2, hash2 = run_once("C_s33_repro_2")
+        rec.repro("identical final DungeonSnapshot across two seeded runs", snap1, snap2)
+        rec.repro("identical final framebuffer hash across two seeded runs", hash1, hash2, f"sha={hash1}")
 
 
 def main() -> int:
