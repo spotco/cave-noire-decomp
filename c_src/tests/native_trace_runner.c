@@ -438,7 +438,7 @@ int main(int argc, char **argv) {
             unsigned rid = 1u, rr = 0u, cc = 0u, osl = 50u, oitem = 1u, ounder = 9u;
             if (sscanf(line, "%*s %u %u %u %u %x %x", &rid, &rr, &cc, &osl, &oitem, &ounder) == 6 &&
                 rid >= 1u && rid <= DUNGEON_MAX_ROOMS && rr < DUNGEON_ROOM_ROWS && cc < DUNGEON_ROOM_COLS &&
-                osl >= 1u && osl < DUNGEON_MAX_OVERLAYS) {
+                osl < DUNGEON_MAX_OVERLAYS) {
                 m.dungeon.overlay_item[osl]       = (uint8_t)oitem;
                 m.dungeon.overlay_under_tile[osl] = (uint8_t)ounder;
                 m.dungeon.rooms[rid - 1u].tiles[rr][cc] = (uint8_t)(DUNGEON_OVERLAY_FLAG | osl);

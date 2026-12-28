@@ -295,8 +295,7 @@ static bool probe_adjacent_target(
     raw = d->rooms[d->active_room - 1u].tiles[(uint8_t)nr][(uint8_t)nc];
     if ((raw & DUNGEON_OVERLAY_FLAG) != 0u) {
         uint8_t ov_idx = (uint8_t)(raw & 0x7Fu);
-        if (ov_idx > 0u && ov_idx < DUNGEON_MAX_OVERLAYS &&
-            (d->overlay_item[ov_idx] & DUNGEON_CHEST_CLOSED_BIT) != 0u) {
+        if ((d->overlay_item[ov_idx] & DUNGEON_CHEST_CLOSED_BIT) != 0u) {
             *out_kind = TARGET_CHEST;
             *out_slot = ov_idx;
             *out_r    = (uint8_t)nr;

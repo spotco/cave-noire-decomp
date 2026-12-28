@@ -36,6 +36,7 @@ verification (`tools/verify_paired_play.py`).
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+import hashlib
 import json
 from pathlib import Path
 import time
@@ -50,6 +51,73 @@ import verify_dual_parity as vdp
 
 DEFAULT_SEED = 0x1991
 PAIRED_FAILURE_SUITE = "paired_play"
+
+
+class ReplayIdentityError(RuntimeError):
+    """Raised when paired replay binary/symbol identities are missing or mismatched."""
+
+    def __init__(self, message: str, report: dict[str, Any]) -> None:
+        super().__init__(message)
+        self.report = report
+
+
+def sha256_file_fresh(path: Path) -> str:
+    """Compute SHA-256 hex digest directly from disk (uncached) to detect in-place rebuilds."""
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _canonicalize_sig_value(val: Any) -> Any:
+    """Convert nested state/RNG diff structures into a stable JSON-comparable form."""
+    if isinstance(val, dict):
+        return {str(k): _canonicalize_sig_value(val[k]) for k in sorted(val.keys(), key=str)}
+    if isinstance(val, (list, tuple)):
+        return [_canonicalize_sig_value(x) for x in val]
+    if isinstance(val, bytes):
+        return list(val)
+    if isinstance(val, (int, float, str, bool)) or val is None:
+        return val
+    return str(val)
+
+
+def build_divergence_signature(
+    *,
+    step_index: int,
+    action: str,
+    kind: str,
+    state_diff: dict[str, Any] | None = None,
+    rng_diff: dict[str, Any] | None = None,
+    detail: str = "",
+    best_a: np.ndarray | None = None,
+    best_c: np.ndarray | None = None,
+) -> dict[str, Any]:
+    """Build a canonical divergence signature capturing step, action, kind, and
+    the exact differing field(s)/values (or visual bbox / RNG mismatch / error).
+    """
+    sig: dict[str, Any] = {
+        "step_index": int(step_index),
+        "action": str(action),
+        "kind": str(kind),
+    }
+    if rng_diff is not None:
+        sig["basis"] = "rng_diff"
+        sig["fields"] = _canonicalize_sig_value(rng_diff)
+    elif kind == "VISUAL_MISMATCH" and state_diff is not None:
+        vis_fields = _canonicalize_sig_value(state_diff)
+        if best_a is not None and best_c is not None:
+            dm = np.any(best_a != best_c, axis=2)
+            ys, xs = np.where(dm)
+            if len(ys) > 0:
+                vis_fields["diff_bbox"] = [int(ys.min()), int(ys.max()), int(xs.min()), int(xs.max())]
+                vis_fields["diff_px"] = int(len(ys))
+        sig["basis"] = "visual_diff"
+        sig["fields"] = vis_fields
+    elif state_diff is not None:
+        sig["basis"] = "state_diff"
+        sig["fields"] = _canonicalize_sig_value(state_diff)
+    else:
+        sig["basis"] = "detail"
+        sig["fields"] = {"detail": str(detail)}
+    return sig
 
 SUPPORTED_ACTIONS: tuple[str, ...] = (
     "up",
@@ -806,7 +874,7 @@ class PairedParitySession:
                 av, cv = getattr(am, fname), getattr(cm, fname)
                 if av != cv:
                     diffs[fname] = {"ASM": av, "C": cv}
-            asm_cc = asm.read_u8(0xC02B)
+            asm_cc = asm.read_u8(0xC031)
             c_cc = c.read_u8(self.layout.addr("ui.confirm_cursor"))
             if asm_cc != c_cc:
                 diffs["confirm_cursor"] = {"ASM": asm_cc, "C": c_cc}
@@ -829,6 +897,235 @@ class PairedParitySession:
             a_sram = _sram_low_nibbles(asm)
             c_sram = _sram_low_nibbles(c)
             sdiff = _first_sram_diff(a_sram, c_sram)
+            if sdiff is not None:
+                diffs["sram_low_nibbles"] = sdiff
+
+        return diffs, checks
+
+    def _extract_extended_dungeon_state(
+        self,
+        phase: str,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Extract extended mapped dungeon state (floor metadata, ALL rooms including
+        inactive rooms, 128-slot overlay under-tiles, hidden dungeon/combat fields,
+        extended monster behavior state, and 512/512 SRAM low-nibbles) from both
+        ASM_DET and GB_C_DET using grounded ASM addresses and `_g_model_layout` v8.
+        """
+        assert self.asm is not None and self.c is not None
+        asm, c, lay = self.asm, self.c, self.layout
+
+        ad = th.extract_asm_dungeon_state(asm)
+        cd = th.extract_c_dungeon_state(c, lay)
+
+        def _pack_rooms(d: th.DungeonSnapshot) -> list[dict[str, Any]]:
+            packed: list[dict[str, Any]] = []
+            for idx, rm in enumerate(d.rooms):
+                norm_tiles = de._normalize_room_tiles(rm.tiles, d.overlay_items)
+                under_map: dict[str, int] = {}
+                for r in range(8):
+                    for col in range(10):
+                        raw = rm.tiles[r][col]
+                        if raw & 0x80:
+                            osl = raw & 0x7F
+                            ut = d.overlay_under_tiles[osl] if osl < len(d.overlay_under_tiles) else 0
+                            under_map[f"{r},{col}"] = ut
+                budget = d.room_monster_budgets[idx] if idx < len(d.room_monster_budgets) else 0
+                secret_cursors = [
+                    None if ((sr & 0x80) != 0 or (sc & 0x80) != 0) else [sr, sc]
+                    for sr, sc in zip(rm.secret_cursor_row, rm.secret_cursor_col)
+                ]
+                packed.append({
+                    "room_id": rm.room_id,
+                    "template_id": rm.template_id,
+                    "flip_flags": rm.flip_flags,
+                    "open_exits": rm.open_exits,
+                    "secret_exits": rm.secret_exits,
+                    "grid_row": rm.grid_row,
+                    "grid_col": rm.grid_col,
+                    "secret_cursors": secret_cursors,
+                    "monster_budget": budget,
+                    "tiles": [list(row) for row in norm_tiles],
+                    "overlay_under_tiles": under_map,
+                    "dark_rows": list(rm.dark_rows),
+                })
+            return packed
+
+        def _pack_monsters_ext(mons: tuple[th.MonsterSnapshot, ...]) -> list[dict[str, Any]]:
+            out: list[dict[str, Any]] = []
+            for m in mons:
+                rec: dict[str, Any] = {
+                    "slot": m.slot,
+                    "class_id": m.class_id,
+                    "room_id": m.room_id,
+                    "attack": m.attack,
+                    "combat_table": m.combat_table,
+                    "defense": m.defense,
+                    "drop_item": m.drop_item,
+                    "anim_mask": m.anim_mask,
+                }
+                if m.class_id == 25:  # Mimic: wake flag + initial HP ($0E)
+                    rec["mimic_awake"] = bool(m.anim_mask != 0)
+                    rec["mimic_initial_hp"] = m.extra_state
+                out.append(rec)
+            return out
+
+        rc = min(ad.room_count, 9)
+        a_hidden: dict[str, Any] = {
+            "item_pool": list(asm.read_bytes(0xC190, 32)),
+            "fairy_cage_under_tile": asm.read_u8(0xC266),
+            "monster_spawn_counter": asm.read_u8(0xC18E),
+            "replace_class_a": asm.read_u8(0xC264),
+            "replace_class_b": asm.read_u8(0xC265),
+            "room_spawn_bucket": list(asm.read_bytes(0xC449, rc)),
+            "last_orb_scan_result": asm.read_u8(0xC268),
+            "bonuses": {
+                "sword": th.bcd_to_int(asm.read_u8(0xC12D)),
+                "temp_atk": th.bcd_to_int(asm.read_u8(0xC12E)),
+                "shield": th.bcd_to_int(asm.read_u8(0xC12F)),
+                "temp_def": th.bcd_to_int(asm.read_u8(0xC130)),
+            },
+        }
+        c_hidden: dict[str, Any] = {
+            "item_pool": list(c.read_bytes(lay.addr("dungeon.item_pool"), 32)),
+            "fairy_cage_under_tile": c.read_u8(lay.addr("combat.fairy_cage_under_tile")),
+            "monster_spawn_counter": c.read_u8(lay.addr("combat.monster_spawn_counter")),
+            "replace_class_a": c.read_u8(lay.addr("combat.replace_class_a")),
+            "replace_class_b": c.read_u8(lay.addr("combat.replace_class_b")),
+            "room_spawn_bucket": list(c.read_bytes(lay.addr("combat.room_spawn_bucket"), min(cd.room_count, 9))),
+            "last_orb_scan_result": c.read_u8(lay.addr("combat.last_orb_scan_result")),
+            "bonuses": {
+                "sword": c.read_u8(lay.addr("combat.sword_bonus")),
+                "temp_atk": c.read_u8(lay.addr("combat.temp_atk_bonus")),
+                "shield": c.read_u8(lay.addr("combat.shield_bonus")),
+                "temp_def": c.read_u8(lay.addr("combat.temp_def_bonus")),
+            },
+        }
+        if phase == "ITEM_MENU":
+            a_hidden["item_menu_action"] = asm.read_u8(0xC02B)
+            c_hidden["item_menu_action"] = c.read_u8(lay.addr("combat.item_menu_action"))
+        elif phase == "ITEM_SLOT":
+            a_hidden["item_menu_cursor"] = asm.read_u8(0xC031)
+            c_hidden["item_menu_cursor"] = c.read_u8(lay.addr("combat.item_menu_cursor"))
+        elif phase == "PAUSE_MENU":
+            a_hidden["pause_cursor"] = asm.read_u8(0xC02B)
+            c_hidden["pause_cursor"] = c.read_u8(lay.addr("combat.item_menu_action"))
+
+        a_ext = {
+            "floor_meta": {
+                "theme_id": ad.theme_id,
+                "max_floor": ad.max_floor,
+                "spawn_tier": ad.spawn_tier,
+                "layout_tier": ad.layout_tier,
+                "floor_transform": ad.floor_transform,
+                "start_room": ad.start_room,
+                "stairs_room": ad.stairs_room,
+                "exit_room": ad.exit_room,
+                "key_room": ad.key_room,
+                "fairy_room": ad.fairy_room,
+                "warp_a_room": ad.warp_a_room,
+                "warp_b_room": ad.warp_b_room,
+                "floor_grid": list(ad.floor_grid),
+                "visited_rooms": ad.visited_rooms,
+                "bgm_muted": asm.read_u8(0xC112),
+            },
+            "all_rooms": _pack_rooms(ad),
+            "hidden_state": a_hidden,
+            "monsters_extended": _pack_monsters_ext(th.extract_asm_monsters(asm)),
+        }
+        c_ext = {
+            "floor_meta": {
+                "theme_id": cd.theme_id,
+                "max_floor": cd.max_floor,
+                "spawn_tier": cd.spawn_tier,
+                "layout_tier": cd.layout_tier,
+                "floor_transform": cd.floor_transform,
+                "start_room": cd.start_room,
+                "stairs_room": cd.stairs_room,
+                "exit_room": cd.exit_room,
+                "key_room": cd.key_room,
+                "fairy_room": cd.fairy_room,
+                "warp_a_room": cd.warp_a_room,
+                "warp_b_room": cd.warp_b_room,
+                "floor_grid": list(cd.floor_grid),
+                "visited_rooms": cd.visited_rooms,
+                "bgm_muted": c.read_u8(lay.addr("ui.bgm_muted")),
+            },
+            "all_rooms": _pack_rooms(cd),
+            "hidden_state": c_hidden,
+            "monsters_extended": _pack_monsters_ext(th.extract_c_monsters(c, lay)),
+        }
+        return a_ext, c_ext
+
+    def _compare_extended_dungeon_state(
+        self,
+        phase: str,
+    ) -> tuple[dict[str, Any], int]:
+        """Compare extended dungeon categories + 512/512 SRAM low-nibbles.
+        Returns (diffs_dict, categories_checked_count).
+        """
+        assert self.asm is not None and self.c is not None
+        a_ext, c_ext = self._extract_extended_dungeon_state(phase)
+        diffs: dict[str, Any] = {}
+        checks = 0
+
+        # 1. floor_meta
+        checks += 1
+        fm_diff = {
+            k: {"ASM": a_ext["floor_meta"][k], "C": c_ext["floor_meta"][k]}
+            for k in a_ext["floor_meta"]
+            if a_ext["floor_meta"][k] != c_ext["floor_meta"][k]
+        }
+        if fm_diff:
+            diffs["floor_meta"] = fm_diff
+
+        # 2. all_rooms (active + inactive rooms 1..room_count)
+        checks += 1
+        ar_a, ar_c = a_ext["all_rooms"], c_ext["all_rooms"]
+        if len(ar_a) != len(ar_c):
+            diffs["all_rooms"] = {"room_count": {"ASM": len(ar_a), "C": len(ar_c)}}
+        else:
+            room_diffs: dict[str, Any] = {}
+            for ra, rc in zip(ar_a, ar_c):
+                rd: dict[str, Any] = {}
+                for k in ra:
+                    if ra[k] != rc[k]:
+                        if k == "tiles":
+                            cell_d = [
+                                {"r": r, "c": col, "ASM": ra[k][r][col], "C": rc[k][r][col]}
+                                for r in range(8)
+                                for col in range(10)
+                                if ra[k][r][col] != rc[k][r][col]
+                            ]
+                            rd["tiles"] = cell_d[:12]
+                        else:
+                            rd[k] = {"ASM": ra[k], "C": rc[k]}
+                if rd:
+                    room_diffs[f"room_{ra['room_id']}"] = rd
+            if room_diffs:
+                diffs["all_rooms"] = room_diffs
+
+        # 3. hidden_state
+        checks += 1
+        h_diff = {
+            k: {"ASM": a_ext["hidden_state"][k], "C": c_ext["hidden_state"][k]}
+            for k in a_ext["hidden_state"]
+            if a_ext["hidden_state"][k] != c_ext["hidden_state"][k]
+        }
+        if h_diff:
+            diffs["hidden_state"] = h_diff
+
+        # 4. monsters_extended (all 36 slots across all rooms)
+        checks += 1
+        if a_ext["monsters_extended"] != c_ext["monsters_extended"]:
+            diffs["monsters_extended"] = {
+                "ASM": a_ext["monsters_extended"],
+                "C": c_ext["monsters_extended"],
+            }
+
+        # 5. Persistence (512/512 SRAM low-nibbles)
+        if self.policy.check_sram_on_menu_boundaries:
+            checks += 1
+            sdiff = _first_sram_diff(_sram_low_nibbles(self.asm), _sram_low_nibbles(self.c))
             if sdiff is not None:
                 diffs["sram_low_nibbles"] = sdiff
 
@@ -941,7 +1238,10 @@ class PairedParitySession:
                 st_diff = de.compare_snapshots(
                     a_snap, c_snap, compare_inventory_with_asm=True, compare_rng_with_asm=True
                 )
-                comparisons_run += 10
+                ext_diff, ext_checks = self._compare_extended_dungeon_state(phase)
+                if ext_diff:
+                    st_diff.update(ext_diff)
+                comparisons_run += 10 + ext_checks
                 if st_diff:
                     return self._halt_with_failure(
                         step_index=step_index,
@@ -1177,8 +1477,15 @@ class PairedParitySession:
             "initial_conditions": {
                 "seed": f"0x{self.seed:04X}",
                 "asm_rom": str(self.asm_rom_path),
+                "asm_rom_sha256": sha256_file_fresh(self.asm_rom_path) if self.asm_rom_path.is_file() else None,
                 "c_rom": str(self.c_rom_path),
+                "c_rom_sha256": sha256_file_fresh(self.c_rom_path) if self.c_rom_path.is_file() else None,
                 "c_noi": str(self.c_noi_path),
+                "c_noi_sha256": sha256_file_fresh(self.c_noi_path) if self.c_noi_path.is_file() else None,
+                "layout_version": self.layout.version,
+                "layout_struct_size": self.layout.struct_size,
+                "layout_base_addr": f"0x{self.layout.base_addr:04X}",
+                "det_log_addr": f"0x{self.det_log_addr:04X}",
                 "initial_sram_hex": self.initial_sram.hex() if self.initial_sram is not None else None,
             },
             "comparison_policy": self.policy.to_dict(),
@@ -1215,6 +1522,17 @@ class PairedParitySession:
         bundle_dir = self.failure_root / PAIRED_FAILURE_SUITE / th._sanitize_name(bundle_label)
         repro_cmd = f'python tools/play_paired.py --replay "{bundle_dir}"'
 
+        div_sig = build_divergence_signature(
+            step_index=step_index,
+            action=action,
+            kind=kind,
+            state_diff=state_diff,
+            rng_diff=rng_diff,
+            detail=detail,
+            best_a=best_a,
+            best_c=best_c,
+        )
+
         open_sessions = tuple(s for s in (self.asm, self.c) if s is not None and s.is_open)
         bdir = th.capture_failure_bundle(
             suite_name=PAIRED_FAILURE_SUITE,
@@ -1231,6 +1549,7 @@ class PairedParitySession:
                 "action": action,
                 "kind": kind,
                 "detail": detail,
+                "divergence_signature": div_sig,
             },
             extra=self._bundle_extra(asm_calls=asm_calls, c_calls=c_calls, rng_diff=rng_diff),
         )
@@ -1264,20 +1583,270 @@ class PairedParitySession:
         return outcome
 
 
+def _extract_expected_identities(payload: dict[str, Any]) -> dict[str, Any]:
+    extra = payload.get("extra") or {}
+    init_cond = extra.get("initial_conditions") or {}
+    sess_by_name = {
+        str(s.get("name", "")): s for s in (payload.get("sessions") or []) if isinstance(s, dict)
+    }
+    asm_sha = init_cond.get("asm_rom_sha256") or (sess_by_name.get("ASM_DET") or {}).get("rom_sha256")
+    c_sha = init_cond.get("c_rom_sha256") or (sess_by_name.get("GB_C_DET") or {}).get("rom_sha256")
+    noi_sha = init_cond.get("c_noi_sha256")
+    return {
+        "asm_rom_sha256": asm_sha,
+        "c_rom_sha256": c_sha,
+        "c_noi_sha256": noi_sha,
+        "layout_version": init_cond.get("layout_version"),
+        "layout_struct_size": init_cond.get("layout_struct_size"),
+        "layout_base_addr": init_cond.get("layout_base_addr"),
+        "det_log_addr": init_cond.get("det_log_addr"),
+        "git_commit": payload.get("git_commit"),
+        "git_dirty": payload.get("git_dirty"),
+    }
+
+
+def verify_replay_identities(
+    payload: dict[str, Any],
+    *,
+    asm_rom: Path,
+    c_rom: Path,
+    c_noi: Path,
+    allow_identity_mismatch: bool = False,
+) -> dict[str, Any]:
+    """Verify on-disk ROM and symbol/build identities against the recorded bundle.
+
+    Fails closed (`ReplayIdentityError`) in normal replay when any recorded ROM
+    or `.noi` symbol identity is missing or differs from the on-disk artifacts.
+    When `allow_identity_mismatch=True`, returns an explicit diagnostic report
+    distinguishing the override from an identity-verified reproduction.
+    """
+    expected = _extract_expected_identities(payload)
+    missing: list[str] = []
+    mismatches: dict[str, dict[str, Any]] = {}
+    actual: dict[str, Any] = {}
+
+    for key, path in (("asm_rom_sha256", asm_rom), ("c_rom_sha256", c_rom), ("c_noi_sha256", c_noi)):
+        if not path.is_file():
+            actual[key] = None
+            mismatches[key] = {"expected": expected[key], "actual": f"MISSING_FILE({path})"}
+            continue
+        digest = sha256_file_fresh(path)
+        actual[key] = digest
+        if not expected[key]:
+            missing.append(key)
+        elif str(expected[key]).lower() != digest.lower():
+            mismatches[key] = {"expected": expected[key], "actual": digest, "path": str(path)}
+
+    # Validate C build layout / det_log symbols if files exist
+    if c_rom.is_file() and c_noi.is_file():
+        try:
+            lay = th.GameModelLayout.load(c_rom, c_noi)
+            syms = th.load_noi_symbols(c_noi)
+            det_addr = f"0x{syms['_g_det_rng_log']:04X}" if "_g_det_rng_log" in syms else None
+            actual["layout_version"] = lay.version
+            actual["layout_struct_size"] = lay.struct_size
+            actual["layout_base_addr"] = f"0x{lay.base_addr:04X}"
+            actual["det_log_addr"] = det_addr
+            for skey in ("layout_version", "layout_struct_size", "layout_base_addr", "det_log_addr"):
+                if expected.get(skey) is not None and actual.get(skey) != expected.get(skey):
+                    mismatches[skey] = {"expected": expected[skey], "actual": actual[skey]}
+        except Exception as exc:  # noqa: BLE001
+            mismatches["symbol_layout_load"] = {"expected": "valid", "actual": f"{type(exc).__name__}: {exc}"}
+
+    cur_git_sha, cur_git_dirty = th.get_git_build_id()
+    git_differs = bool(expected.get("git_commit") and expected["git_commit"] != cur_git_sha)
+
+    identity_verified = (not missing) and (not mismatches)
+    if identity_verified:
+        status = "IDENTITY_VERIFIED"
+    elif mismatches:
+        status = "DIAGNOSTIC_OVERRIDE_MISMATCH" if allow_identity_mismatch else "IDENTITY_MISMATCH"
+    else:
+        status = "DIAGNOSTIC_OVERRIDE_MISSING_IDENTITY" if allow_identity_mismatch else "MISSING_RECORDED_IDENTITY"
+
+    report: dict[str, Any] = {
+        "status": status,
+        "identity_verified": identity_verified,
+        "override_used": bool(allow_identity_mismatch and not identity_verified),
+        "missing_identities": missing,
+        "mismatches": mismatches,
+        "expected": expected,
+        "actual": actual,
+        "git_commit_current": cur_git_sha,
+        "git_dirty_current": cur_git_dirty,
+        "git_commit_differs": git_differs,
+    }
+
+    if not identity_verified and not allow_identity_mismatch:
+        parts: list[str] = []
+        if missing:
+            parts.append(f"missing recorded identity field(s): {', '.join(missing)}")
+        if mismatches:
+            m_desc = ", ".join(
+                f"{k} (expected={v['expected']}, actual={v['actual']})"
+                for k, v in mismatches.items()
+            )
+            parts.append(f"mismatched build/ROM identity: {m_desc}")
+        raise ReplayIdentityError(
+            "Refusing normal replay due to unverified build/ROM identity: "
+            + "; ".join(parts)
+            + ". Pass --allow-identity-mismatch for an explicit diagnostic experiment against a different build or legacy bundle.",
+            report=report,
+        )
+
+    return report
+
+
+def _extract_expected_signature(payload: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
+    """Extract normalized divergence signature from `repro.json`, handling older bundles honestly."""
+    orig_div = payload.get("first_divergence") or {}
+    if not orig_div:
+        return None, "none"
+    if isinstance(orig_div.get("divergence_signature"), dict):
+        return _canonicalize_sig_value(orig_div["divergence_signature"]), "recorded_signature"
+
+    # Legacy fallback: derive signature from top-level state_diff or extra.rng_diff if present
+    extra = payload.get("extra") or {}
+    st_diff = payload.get("state_diff")
+    rng_diff = extra.get("rng_diff")
+    if st_diff is not None or rng_diff is not None:
+        derived = build_divergence_signature(
+            step_index=int(orig_div.get("step_index", -1)),
+            action=str(orig_div.get("action", "")),
+            kind=str(orig_div.get("kind", "")),
+            state_diff=st_diff,
+            rng_diff=rng_diff,
+            detail=str(orig_div.get("detail", "")),
+        )
+        return derived, "derived_from_legacy_diff"
+
+    return None, "legacy_coarse_only"
+
+
+def _classify_replay_outcome(
+    *,
+    payload: dict[str, Any],
+    actual_outcome: StepOutcome | None,
+    identity_report: dict[str, Any],
+) -> dict[str, Any]:
+    """Classify replay comparison strictly: never call a coarse or identity-overridden
+    match an identity-verified exact reproduction.
+    """
+    orig_div = payload.get("first_divergence") or {}
+    expected_sig, sig_source = _extract_expected_signature(payload)
+    identity_verified = bool(identity_report["identity_verified"])
+
+    if actual_outcome is None:
+        return {
+            "ok": True,
+            "match_classification": "NO_DIVERGENCE_RESOLVED",
+            "reproduced_exact": False,
+            "signature_matched": False,
+            "coarse_matched": False,
+            "identity_verified": identity_verified,
+            "signature_source": sig_source,
+            "expected_signature": expected_sig,
+            "actual_signature": None,
+        }
+
+    actual_sig = build_divergence_signature(
+        step_index=actual_outcome.step_index,
+        action=actual_outcome.action,
+        kind=actual_outcome.failure_kind,
+        state_diff=actual_outcome.state_diff,
+        rng_diff=actual_outcome.rng_diff,
+        detail=actual_outcome.failure_detail,
+        best_a=actual_outcome.best_a,
+        best_c=actual_outcome.best_c,
+    )
+    coarse_matched = (
+        orig_div.get("step_index") == actual_outcome.step_index
+        and orig_div.get("action") == actual_outcome.action
+        and orig_div.get("kind") == actual_outcome.failure_kind
+    )
+
+    if not coarse_matched:
+        return {
+            "ok": False,
+            "match_classification": "DIFFERENT_DIVERGENCE",
+            "reproduced_exact": False,
+            "signature_matched": False,
+            "coarse_matched": False,
+            "identity_verified": identity_verified,
+            "signature_source": sig_source,
+            "expected_signature": expected_sig,
+            "actual_signature": actual_sig,
+        }
+
+    if expected_sig is None:
+        # Older bundle with no signature / diff payload -> honest weaker classification
+        return {
+            "ok": False,
+            "match_classification": "WEAK_MATCH_LEGACY_NO_SIGNATURE",
+            "reproduced_exact": False,
+            "signature_matched": False,
+            "coarse_matched": True,
+            "identity_verified": identity_verified,
+            "signature_source": sig_source,
+            "expected_signature": None,
+            "actual_signature": actual_sig,
+        }
+
+    sig_matched = (expected_sig == actual_sig)
+    if not sig_matched:
+        return {
+            "ok": False,
+            "match_classification": "WEAK_MATCH_SAME_KIND_DIFFERENT_SIGNATURE",
+            "reproduced_exact": False,
+            "signature_matched": False,
+            "coarse_matched": True,
+            "identity_verified": identity_verified,
+            "signature_source": sig_source,
+            "expected_signature": expected_sig,
+            "actual_signature": actual_sig,
+        }
+
+    if identity_verified:
+        return {
+            "ok": False,
+            "match_classification": "EXACT_REPRODUCTION",
+            "reproduced_exact": True,
+            "signature_matched": True,
+            "coarse_matched": True,
+            "identity_verified": True,
+            "signature_source": sig_source,
+            "expected_signature": expected_sig,
+            "actual_signature": actual_sig,
+        }
+
+    return {
+        "ok": False,
+        "match_classification": "DIAGNOSTIC_SIGNATURE_MATCH",
+        "reproduced_exact": False,
+        "signature_matched": True,
+        "coarse_matched": True,
+        "identity_verified": False,
+        "signature_source": sig_source,
+        "expected_signature": expected_sig,
+        "actual_signature": actual_sig,
+    }
+
+
 def replay_paired_bundle(
     bundle_or_repro: Path,
     *,
     override_asm_rom: Path | None = None,
     override_c_rom: Path | None = None,
     override_c_noi: Path | None = None,
+    allow_identity_mismatch: bool = False,
     failure_root: Path = th.FAILURE_ROOT,
 ) -> dict[str, Any]:
     """Replay a saved `paired_play` failure/snapshot bundle from cold boot.
 
-    Loads seed, initial SRAM, ROM identities, comparison policy, and complete
-    `action_history` from `repro.json`, runs them through a fresh
-    `PairedParitySession`, and reports whether the recorded divergence reproduced
-    at the exact same step and kind.
+    Verifies saved ROM SHA-256 and `.noi`/layout build identities before normal
+    replay (failing closed with `ReplayIdentityError` when missing or mismatched).
+    Pass `allow_identity_mismatch=True` for explicit diagnostic experiments
+    against another ROM or older bundle.
     """
     repro_path = bundle_or_repro / "repro.json" if bundle_or_repro.is_dir() else bundle_or_repro
     if not repro_path.is_file():
@@ -1297,6 +1866,15 @@ def replay_paired_bundle(
     c_rom = override_c_rom or Path(init_cond.get("c_rom") or th.C_DET_ROM_PATH)
     c_noi = override_c_noi or Path(init_cond.get("c_noi") or th.C_DET_NOI_PATH)
 
+    # Strict pre-replay build/ROM/symbol identity verification
+    identity_report = verify_replay_identities(
+        payload,
+        asm_rom=asm_rom,
+        c_rom=c_rom,
+        c_noi=c_noi,
+        allow_identity_mismatch=allow_identity_mismatch,
+    )
+
     orig_div = payload.get("first_divergence") or {}
     replay_label = f"replay_{repro_path.parent.name}"
 
@@ -1313,11 +1891,10 @@ def replay_paired_bundle(
         boot_out = sess.last_outcome
         assert boot_out is not None
         if not boot_out.ok:
+            cls = _classify_replay_outcome(payload=payload, actual_outcome=boot_out, identity_report=identity_report)
             return {
-                "ok": False,
-                "reproduced_exact": (
-                    orig_div.get("step_index") == 0 and orig_div.get("kind") == boot_out.failure_kind
-                ),
+                **cls,
+                "identity_report": identity_report,
                 "expected_divergence": orig_div,
                 "actual_divergence": {
                     "step_index": 0,
@@ -1333,13 +1910,10 @@ def replay_paired_bundle(
         for act in actions:
             out = sess.step(act)
             if not out.ok:
+                cls = _classify_replay_outcome(payload=payload, actual_outcome=out, identity_report=identity_report)
                 return {
-                    "ok": False,
-                    "reproduced_exact": (
-                        orig_div.get("step_index") == out.step_index
-                        and orig_div.get("action") == out.action
-                        and orig_div.get("kind") == out.failure_kind
-                    ),
+                    **cls,
+                    "identity_report": identity_report,
                     "expected_divergence": orig_div,
                     "actual_divergence": {
                         "step_index": out.step_index,
@@ -1352,9 +1926,10 @@ def replay_paired_bundle(
                     "bundle_dir": str(out.bundle_dir) if out.bundle_dir else None,
                 }
 
+        cls = _classify_replay_outcome(payload=payload, actual_outcome=None, identity_report=identity_report)
         return {
-            "ok": True,
-            "reproduced_exact": False,
+            **cls,
+            "identity_report": identity_report,
             "expected_divergence": orig_div,
             "actual_divergence": None,
             "steps_executed": len(actions),

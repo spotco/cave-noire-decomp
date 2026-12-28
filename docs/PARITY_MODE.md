@@ -129,6 +129,7 @@ Both builds are **strictly test-only** and never replace the unmodified referenc
 7. **C Visual — HUD Face Tile `$92..$95` Condition (`c_src/dungeon_view.c`):** Caught by P2 Q2 `0x1991` step 33. `$92..$95` is driven by transient monster-turn `$C108` bit 0, not `quest_complete` (`$C103`). Fixed to keep `$8E..$91` on settled player turns. Regression: `dual_parity` P2 Q2.
 8. **C Visual — Overhead Warning & Orb Sprite Palette `OBP1` (`c_src/dungeon_view.c`):** Caught by P5 Q2 `0x0105` step 10. `Call_000_332d` (`$334C`) uses `attr = 0x10` (`OBP1`), not `0x00` (`OBP0`). Regression: `dual_parity` P5 Q2.
 9. **C Gameplay/Menu — Guild Cursor Wrapping (`c_src/menu_logic.c`):** Caught immediately by paired interactive play (`play_paired.py` step 16 `UP` on Quest). Bank 1 `$64DC`/`$6505 = {$42, $00, $01, $41}` wraps `UP`/`DOWN` between `0` (Quest) and `1` (Config) instead of clamping. Fixed `step_guild()` and added mandatory regressions in `c_src/tests/test_menu_logic.c` and `tools/verify_paired_play.py` (`PP1`).
+10. **C Gameplay — 64-vs-128 Overlay Capacity (`c_src/game_model.h`, `dungeon_engine.c`, `items_sram.c`, `combat_monsters.c`, `game_turn.c`) & `$C266` Zero-Init (`dungeon_engine.c`):** ASM `Call_001_4f0e` (`$4F0E`, `ld hl, $d500; ld b, $80`) supports **128 full overlay slots (`0..127`)**, whereas C previously capped at 63 (`1..63`) and `test_harness.py` truncated ASM reads at 64. Live oracle reproduction confirmed the 64th drop succeeded into ASM `$D53F` while failing in C. Raised C to `DUNGEON_MAX_OVERLAYS = 128u` (slots `0..127`, `+128 B` WRAM, `sizeof(GameModel) = 2,017 B`), zeroed `fairy_cage_under_tile` (`$C266`) on floors without cages, and updated `test_harness.py` to read all 128 bytes of `$D500..$D57F` + `$D600..$D67F`. Regression: `test_combat_items_sram.c` (`9g`) + `verify_paired_play.py` (`PP6f`).
 
 ---
 
@@ -156,7 +157,8 @@ Both builds are **strictly test-only** and never replace the unmodified referenc
   python tools/play_paired.py --visuals off                  # state + RNG parity only (recorded in policy)
   python tools/play_paired.py --tui                          # terminal keyboard mode (no GUI window)
   python tools/play_paired.py --script "a,a,a,a,a,a,up,up"   # scripted run via same PairedParitySession engine
-  python tools/play_paired.py --replay "<bundle_dir>"        # cold-boot verbatim replay of a saved failure bundle
+  python tools/play_paired.py --replay "<bundle_dir>"        # identity-verified verbatim replay of a saved failure bundle
+  python tools/play_paired.py --replay "<bundle_dir>" --asm-rom <other.gb> --allow-identity-mismatch  # explicit diagnostic override
   python tools/play_paired.py --mode standalone-c            # explicit diagnostic: release C ROM (natural RNG)
   python tools/play_paired.py --mode standalone-asm          # explicit diagnostic: unmodified ASM ROM (natural RNG)
   ```
@@ -164,7 +166,7 @@ Both builds are **strictly test-only** and never replace the unmodified referenc
   ```bash
   python tools/verify_dual_parity.py --seed 0x1991           # 43 checks across 6 scenarios (~45s)
   python tools/verify_dual_parity.py --sweep 8               # 51 checks across 16 traces / 10 seeds (~90s)
-  python tools/verify_paired_play.py                         # 31 checks across 5 scenarios (~11s)
+  python tools/verify_paired_play.py                         # 44 checks across 6 scenarios (~21s)
   python tools/verify_runner_gate.py                         # 31 runner fail-closed negative controls (~5s)
   ```
 
@@ -210,15 +212,19 @@ Both builds are **strictly test-only** and never replace the unmodified referenc
 
 - **Default Behavior (`--mode paired`):** Launches a side-by-side Tk window (`GB_C_DET` left, `ASM_DET` right, 3x scale) with a live telemetry bar (seed, step, scene/phase, player/floor/HP, RNG state & call count, visual tier, and per-action latency). Fails closed immediately if deterministic ROMs or `_g_det_rng_log` symbols are missing (never silently falls back to standalone).
 - **Explicit Diagnostic Modes:** `--mode standalone-c` / `--mode natural-rng-c` runs unmodified release `c_src/cave_noire_c.gb` (verified to exclude `_g_det_rng_log`), and `--mode standalone-asm` / `--mode natural-rng-asm` runs unmodified bit-identical `src/game.gb`.
-- **Fail-Closed Discrepancy Handling & Verbatim Replay:** Halts immediately on any state, RNG call-stream, visual, instrumentation, overflow, or timeout error; writes a complete schema-v3 failure bundle under `scratch/test_failures/paired_play/` (git commit, ROM SHA-256 hashes, seed, initial SRAM, comparison policy, complete `action_history`, diffs, paired screenshots + diff heatmap, paired savestates, and exact `--replay` command). Verified end-to-end by `tools/verify_paired_play.py` (`PP2` & `PP3`) using disposable 1-byte-mutated ROMs.
-- **Measured Interactive Responsiveness (Windows host, headless PyBoy backend):**
-  - Full 29-action cold-boot menu + Config/Name + SRAM + dungeon trace (`--visuals fast`): **`p50 = 14.0 ms`**, **`p95 = 112.6 ms`** (Item Loadout reveal), **`max = 245.9 ms`** (initial cold boot).
-  - Live 31-action Q1 `0x1991` combat + `TARGET_ADJ` (including `ANIM-FROZEN-PHASE`) + Heal `POPUP_STAT` + B2F stairs descent (`--visuals fast`): **`p50 = 24.1 ms`**, **`p95 = 118.9 ms`**, **`max = 243.1 ms`** (cold boot; worst combat/frozen-phase step `~88–90 ms` after fast-path `$9497` + `ANIM-FROZEN-PHASE` optimization, down from `630–1,050 ms`).
-  - Seed `0x0105` dungeon trace by visual policy: **`--visuals fast` `p50 = 19.2 ms`**, **`--visuals full` `p50 = 24.2 ms`**, **`--visuals off` `p50 = 10.8 ms`**.
+- **Fail-Closed Discrepancy Handling, Identity-Verified Replay & Signatures:** Halts immediately on any state, RNG call-stream, visual, instrumentation, overflow, or timeout error; writes a complete schema-v3 failure bundle under `scratch/test_failures/paired_play/` (`git_commit`, fresh on-disk ASM/C ROM + `.noi` SHA-256 hashes, `_g_model_layout` metadata, seed, initial SRAM, comparison policy, complete `action_history`, canonical `divergence_signature`, diffs, paired screenshots + diff heatmap, paired savestates, and exact `--replay` command).
+  - **Strict Identity Gate:** Normal `--replay` verifies on-disk ASM ROM, C ROM, `.noi`, and layout identities before replaying and fails closed (`ReplayIdentityError`) if any recorded identity is missing or differs (including an in-place rebuilt ROM at the recorded path).
+  - **Explicit Diagnostic Override:** Intentional experiments against a different ROM or legacy bundle require `--allow-identity-mismatch` (`--diagnostic-override`) and are explicitly reported as `DIAGNOSTIC_OVERRIDE_MISMATCH` / `DIAGNOSTIC_SIGNATURE_MATCH` — never `IDENTITY_VERIFIED` `EXACT_REPRODUCTION`.
+  - **Exact vs. Weak Reproduction Classification:** `EXACT_REPRODUCTION` requires both verified binary identity AND an identical normalized `divergence_signature` (`step_index`, `action`, `kind`, and exact differing fields/values). Same step/action/kind with different differing values is classified `WEAK_MATCH_SAME_KIND_DIFFERENT_SIGNATURE`; legacy bundles lacking a signature/diff are classified `WEAK_MATCH_LEGACY_NO_SIGNATURE`.
+- **Expanded Gameplay-State Coverage ([`docs/STATE_PARITY_INVENTORY.md`](STATE_PARITY_INVENTORY.md)):** Every dungeon action boundary now compares core normalized state PLUS `floor_meta` (`theme_id`, `max_floor`, `spawn_tier`, `layout_tier`, `floor_transform`, special rooms, `floor_grid[64]`, `visited_rooms`, `bgm_muted`), `all_rooms` (ALL active AND inactive rooms `1..room_count`: headers, normalized `secret_cursors`, `monster_budget`, 128-slot normalized `tiles` + `overlay_under_tiles`, and `dark_rows`), `hidden_state` (`item_pool[32]`, `fairy_cage_under_tile`, `monster_spawn_counter`, `replace_class_a/b`, `room_spawn_bucket`, `last_orb_scan_result`, ATK/DEF bonuses, active sub-menu cursors), `monsters_extended` (`attack`, `combat_table`, `defense`, `drop_item`, `anim_mask`, Mimic `mimic_awake`/`mimic_initial_hp`), and full `512/512` `sram_low_nibbles`. Guarded by targeted negative controls (`PP6a`–`PP6f`).
+- **Measured Interactive Responsiveness (Windows host, headless PyBoy backend, with full extended state checks):**
+  - Full 29-action cold-boot menu + Config/Name + SRAM + dungeon trace (`--visuals fast`): **`p50 = 13.8 ms`**, **`p95 = 116.7 ms`** (Item Loadout reveal), **`max = 254.2 ms`** (initial cold boot).
+  - Live 31-action Q1 `0x1991` combat + `TARGET_ADJ` (including `ANIM-FROZEN-PHASE`) + Heal `POPUP_STAT` + B2F stairs descent (`--visuals fast`): **`p50 = 27.3 ms`**, **`p95 = 125.0 ms`**, **`max = 249.7 ms`**.
+  - Seed `0x0105` dungeon trace by visual policy: **`--visuals fast` `p50 = 20.1 ms`**, **`--visuals full` `p50 = 25.9 ms`**, **`--visuals off` `p50 = 11.2 ms`**.
 - **Usability & Coverage Limits (Honestly Disclosed):**
   - Paired interactive play is **step-based at semantic action boundaries** (one discrete keypress per turn/menu action), not continuous 60 fps held-button real-time streaming.
   - **Audio parity** is not yet compared during paired interactive play (`audio_compared: false` in `ComparisonPolicy`; live audio remains gated independently by `step3_5_1_hardening` S2).
-  - **Unmapped gameplay state** (inactive room contents beyond active room, `monsters_ai_state`, internal C 64-vs-128 overlay ceiling) has not yet been fully inventoried and mapped for full-state proof.
+  - **Remaining unmapped/non-comparable internals** (documented in [`docs/STATE_PARITY_INVENTORY.md`](STATE_PARITY_INVENTORY.md)): per-class ASM monster scratch bytes `+$0B..+$0F` (`ai_state`/telegraph counters, compared `GB_C <-> NATIVE_C` and behaviorally via movement/combat outcomes vs ASM), per-tick `anim_state` toggle, `profile.name_len` outside `step3_4_5f_persistence`, and transient single-frame cutscene/animation scratch. This is **not** a claim of exhaustive whole-WRAM equivalence.
   - **Visual gaps:** `CLEARED` (Bank 1 `$6B95` celebration cutscene) and `TITLE` crawl remain `NOT-COMPARED`.
 
 ---

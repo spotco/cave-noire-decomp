@@ -373,13 +373,13 @@ static bool place_dropped_item(DungeonState *d, uint8_t room_id, uint8_t r, uint
     if (cn_tile_class(raw, d) != 0x00u) {
         return false;
     }
-    for (slot = 1u; slot < DUNGEON_MAX_OVERLAYS; slot++) {
+    for (slot = 0u; slot < DUNGEON_MAX_OVERLAYS; slot++) {
         if (d->overlay_item[slot] == 0u) {
             d->overlay_item[slot]       = (uint8_t)(item_id & 0x7Fu);
             d->overlay_under_tile[slot] = raw;
             rm->tiles[r][c]             = (uint8_t)(DUNGEON_OVERLAY_FLAG | slot);
-            if (slot > d->overlay_count) {
-                d->overlay_count = slot;
+            if ((uint8_t)(slot + 1u) > d->overlay_count) {
+                d->overlay_count = (uint8_t)(slot + 1u);
             }
             d->view_dirty |= VIEW_DIRTY_ROOM;
             return true;

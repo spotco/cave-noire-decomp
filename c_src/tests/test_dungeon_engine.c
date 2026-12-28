@@ -334,7 +334,7 @@ static void verify_floor_invariants(const GameModel *m, const char *tag) {
                     uint8_t t = d->rooms[i].tiles[r][c];
                     if ((t & DUNGEON_OVERLAY_FLAG) != 0u) {
                         uint8_t slot = (uint8_t)(t & 0x7Fu);
-                        if (slot == 0u || slot >= DUNGEON_MAX_OVERLAYS || d->overlay_item[slot] == 0u) {
+                        if (slot >= DUNGEON_MAX_OVERLAYS || d->overlay_item[slot] == 0u) {
                             ov_ok = 0;
                         }
                         total_overlays++;

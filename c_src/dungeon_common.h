@@ -164,7 +164,7 @@ static inline uint8_t cn_tile_class(uint8_t raw_tile, const DungeonState *d) {
     };
     if ((raw_tile & DUNGEON_OVERLAY_FLAG) != 0u) {
         uint8_t idx = (uint8_t)(raw_tile & 0x7Fu);
-        if (d != NULL && idx < DUNGEON_MAX_OVERLAYS) {
+        if (d != NULL) {
             return ((d->overlay_item[idx] & DUNGEON_CHEST_CLOSED_BIT) != 0u) ? 0x89u : 0x0Au;
         }
         return 0x0Au;

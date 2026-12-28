@@ -637,7 +637,7 @@ static void draw_active_room_bg(const GameModel *m) {
                 uint8_t raw = rm->tiles[r][c];
                 if ((raw & DUNGEON_OVERLAY_FLAG) != 0u) {
                     uint8_t slot = (uint8_t)(raw & 0x7Fu);
-                    uint8_t ov   = (slot < DUNGEON_MAX_OVERLAYS) ? d->overlay_item[slot] : 0u;
+                    uint8_t ov   = d->overlay_item[slot];
                     uint8_t id   = ((ov & DUNGEON_CHEST_CLOSED_BIT) != 0u) ? 0u : (uint8_t)(ov & 0x7Fu);
                     uint8_t grp  = dungeon_item_icon_group(id);
                     meta_addr = (uint16_t)(0x6688u + ((uint16_t)grp << 2));

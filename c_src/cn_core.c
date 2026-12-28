@@ -1187,7 +1187,7 @@ CnStatus cn_view_room(const CnGame *g, uint8_t room_id, CnRoomView *out) {
             out->tiles[r][c] = raw;
             if ((raw & DUNGEON_OVERLAY_FLAG) != 0u) {
                 uint8_t idx = (uint8_t)(raw & 0x7Fu);
-                out->overlay_items[r][c] = (idx < DUNGEON_MAX_OVERLAYS) ? d->overlay_item[idx] : 0u;
+                out->overlay_items[r][c] = d->overlay_item[idx];
             } else {
                 out->overlay_items[r][c] = 0u;
             }

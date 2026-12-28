@@ -23,9 +23,9 @@
 #include <stdint.h>
 #include "game_model.h"
 
-#define MODEL_LAYOUT_VERSION  7u
+#define MODEL_LAYOUT_VERSION  8u
 #define MODEL_LAYOUT_TRAILER  0xA5u
-#define MODEL_LAYOUT_FIELDS   107u
+#define MODEL_LAYOUT_FIELDS   115u
 #define MODEL_WRAM_BUDGET_MAX 4096u /* Conservative SM83 WRAM ceiling (out of 8 KB) */
 
 #define U16_LO(v) ((uint8_t)((uint16_t)(v) & 0xFFu))
@@ -152,9 +152,17 @@ const uint8_t g_model_layout[] = {
     U16_LE(offsetof(GameModel, combat.monsters[0].room_id)),      /* 92 */
     U16_LE(offsetof(GameModel, combat.monsters[0].row)),          /* 93 */
     U16_LE(offsetof(GameModel, combat.monsters[0].col)),          /* 94 */
-    U16_LE(offsetof(GameModel, combat.monsters[0].hp)),           /* 95 */
-    U16_LE(offsetof(GameModel, combat.monsters[0].ai_state)),     /* 96 */
-    U16_LE(offsetof(GameModel, combat.monsters[1].class_id)),     /* 97: monster stride anchor */
+    U16_LE(offsetof(GameModel, combat.monsters[0].anim_state)),   /* 95 */
+    U16_LE(offsetof(GameModel, combat.monsters[0].anim_mask)),    /* 96 */
+    U16_LE(offsetof(GameModel, combat.monsters[0].hp)),           /* 97 */
+    U16_LE(offsetof(GameModel, combat.monsters[0].attack)),       /* 98 */
+    U16_LE(offsetof(GameModel, combat.monsters[0].combat_table)), /* 99 */
+    U16_LE(offsetof(GameModel, combat.monsters[0].defense)),      /* 100 */
+    U16_LE(offsetof(GameModel, combat.monsters[0].drop_item)),    /* 101 */
+    U16_LE(offsetof(GameModel, combat.monsters[0].flags)),        /* 102 */
+    U16_LE(offsetof(GameModel, combat.monsters[0].extra_state)),  /* 103 */
+    U16_LE(offsetof(GameModel, combat.monsters[0].ai_state)),     /* 104 */
+    U16_LE(offsetof(GameModel, combat.monsters[1].class_id)),     /* 105: monster stride anchor */
 
     MODEL_LAYOUT_TRAILER                                          /* sentinel */
 };

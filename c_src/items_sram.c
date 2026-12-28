@@ -182,7 +182,7 @@ bool inv_consume_type(GameModel *m, uint8_t item_id) {
 
 WorldEvent item_open_chest(GameModel *m, uint8_t overlay_slot) {
     DungeonState *d;
-    if (m == NULL || overlay_slot == 0u || overlay_slot >= DUNGEON_MAX_OVERLAYS) {
+    if (m == NULL || overlay_slot >= DUNGEON_MAX_OVERLAYS) {
         return WORLD_EVENT_NONE;
     }
     d = &m->dungeon;
@@ -215,9 +215,6 @@ WorldEvent item_pickup_at_player(GameModel *m) {
         return WORLD_EVENT_NONE;
     }
     slot = (uint8_t)(raw & 0x7Fu);
-    if (slot == 0u || slot >= DUNGEON_MAX_OVERLAYS) {
-        return WORLD_EVENT_NONE;
-    }
     ov = d->overlay_item[slot];
     if (ov == 0u || (ov & DUNGEON_CHEST_CLOSED_BIT) != 0u) {
         return WORLD_EVENT_NONE;
@@ -292,9 +289,6 @@ WorldEvent item_begin_pickup_at_player(GameModel *m) {
         return WORLD_EVENT_NONE;
     }
     slot = (uint8_t)(raw & 0x7Fu);
-    if (slot == 0u || slot >= DUNGEON_MAX_OVERLAYS) {
-        return WORLD_EVENT_NONE;
-    }
     ov = d->overlay_item[slot];
     if (ov == 0u || (ov & DUNGEON_CHEST_CLOSED_BIT) != 0u) {
         return WORLD_EVENT_NONE;
@@ -423,13 +417,13 @@ WorldEvent item_drop_slot(GameModel *m, uint8_t inv_slot) {
         return WORLD_EVENT_NONE;
     }
 
-    for (ov_slot = 1u; ov_slot < DUNGEON_MAX_OVERLAYS; ov_slot++) {
+    for (ov_slot = 0u; ov_slot < DUNGEON_MAX_OVERLAYS; ov_slot++) {
         if (d->overlay_item[ov_slot] == 0u) {
             d->overlay_item[ov_slot]       = (uint8_t)(item_id & 0x7Fu);
             d->overlay_under_tile[ov_slot] = raw;
             rm->tiles[d->player_row][d->player_col] = (uint8_t)(DUNGEON_OVERLAY_FLAG | ov_slot);
-            if (ov_slot > d->overlay_count) {
-                d->overlay_count = ov_slot;
+            if ((uint8_t)(ov_slot + 1u) > d->overlay_count) {
+                d->overlay_count = (uint8_t)(ov_slot + 1u);
             }
             (void)inv_consume_slot(m, inv_slot);
             d->turn_count++;
@@ -484,7 +478,7 @@ static void clear_exposed_overlay_at(DungeonState *d, DungeonRoom *rm, uint8_t r
     uint8_t raw = rm->tiles[r][c];
     if ((raw & DUNGEON_OVERLAY_FLAG) != 0u) {
         uint8_t slot = (uint8_t)(raw & 0x7Fu);
-        if (slot < DUNGEON_MAX_OVERLAYS && (d->overlay_item[slot] & DUNGEON_CHEST_CLOSED_BIT) == 0u) {
+        if ((d->overlay_item[slot] & DUNGEON_CHEST_CLOSED_BIT) == 0u) {
             d->overlay_item[slot] = 0u;
             rm->tiles[r][c] = d->overlay_under_tile[slot];
         }
@@ -589,7 +583,7 @@ void item_use_slot(
                 uint8_t found_code = 0x0Bu; /* Nothing special left on floor */
                 for (k = 0u; k < 9u && found_code == 0x0Bu; k++) {
                     uint8_t want = ORB_SCAN_TABLE[k][0];
-                    for (s = 1u; s < DUNGEON_MAX_OVERLAYS; s++) {
+                    for (s = 0u; s < DUNGEON_MAX_OVERLAYS; s++) {
                         if ((m->dungeon.overlay_item[s] & 0x7Fu) == want) {
                             found_code = ORB_SCAN_TABLE[k][1];
                             break;

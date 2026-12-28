@@ -453,7 +453,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--sram", type=str, default=None, help="Optional initial 512-byte SRAM file for both paired ROMs")
     parser.add_argument("--script", type=str, default=None, help="Comma/space-separated action list or file path for non-interactive paired run")
     parser.add_argument("--replay", type=str, default=None, help="Replay a saved failure/snapshot bundle directory or repro.json")
-    parser.add_argument("--expect-divergence", action="store_true", help="With --replay, exit 0 iff the recorded divergence reproduces at the exact same step & kind")
+    parser.add_argument(
+        "--allow-identity-mismatch",
+        "--diagnostic-override",
+        dest="allow_identity_mismatch",
+        action="store_true",
+        help="Explicit diagnostic override: allow --replay when ROM/symbol hashes differ from the bundle (or for legacy bundles missing hashes)",
+    )
+    parser.add_argument(
+        "--expect-divergence",
+        action="store_true",
+        help="With --replay, exit 0 ONLY on an identity-verified EXACT_REPRODUCTION (matching step, action, kind, and normalized divergence signature)",
+    )
     parser.add_argument("--tui", action="store_true", help="Use terminal keyboard mode instead of the side-by-side Tk window")
     parser.add_argument("--mute", action="store_true", help="Mute audio in explicit standalone diagnostic modes")
     parser.add_argument("--asm-rom", type=str, default=None, help="Override ASM ROM path")
@@ -467,18 +478,44 @@ def main(argv: Sequence[str] | None = None) -> int:
     failure_root = Path(args.failure_root) if args.failure_root else th.FAILURE_ROOT
 
     if args.replay:
-        rep = ps.replay_paired_bundle(
-            Path(args.replay),
-            override_asm_rom=Path(args.asm_rom) if args.asm_rom else None,
-            override_c_rom=Path(args.c_rom) if args.c_rom else None,
-            override_c_noi=Path(args.c_noi) if args.c_noi else None,
-            failure_root=failure_root,
+        try:
+            rep = ps.replay_paired_bundle(
+                Path(args.replay),
+                override_asm_rom=Path(args.asm_rom) if args.asm_rom else None,
+                override_c_rom=Path(args.c_rom) if args.c_rom else None,
+                override_c_noi=Path(args.c_noi) if args.c_noi else None,
+                allow_identity_mismatch=args.allow_identity_mismatch,
+                failure_root=failure_root,
+            )
+        except (ps.ReplayIdentityError, FileNotFoundError, th.RngInstrumentationError, th.RngLogOverflowError, ValueError) as exc:
+            print(f"REPLAY ERROR (fail-closed): {exc}", file=sys.stderr)
+            return 1
+
+        id_rep = rep["identity_report"]
+        print(
+            f"Replay identity: {id_rep['status']} "
+            f"(identity_verified={id_rep['identity_verified']}, override_used={id_rep['override_used']})"
         )
-        print(f"Replay result: ok={rep['ok']}, reproduced_exact={rep['reproduced_exact']}, steps={rep['steps_executed']}")
-        if rep.get("actual_divergence"):
+        if id_rep["mismatches"]:
+            print(f"Identity mismatches (DIAGNOSTIC OVERRIDE): {id_rep['mismatches']}")
+        if id_rep["missing_identities"]:
+            print(f"Missing recorded identities (LEGACY/INCOMPLETE): {id_rep['missing_identities']}")
+        if id_rep["git_commit_differs"]:
+            print(
+                f"Note: git commit differs from bundle "
+                f"(recorded={id_rep['expected'].get('git_commit')}, current={id_rep['git_commit_current']})"
+            )
+
+        print(
+            f"Replay result: match={rep['match_classification']}, ok={rep['ok']}, "
+            f"reproduced_exact={rep['reproduced_exact']}, signature_matched={rep['signature_matched']}, "
+            f"steps={rep['steps_executed']}"
+        )
+        if rep.get("expected_signature") is not None or rep.get("actual_signature") is not None:
+            print(f"Expected signature ({rep.get('signature_source')}): {rep.get('expected_signature')}")
+            print(f"Actual signature:   {rep.get('actual_signature')}")
+        elif rep.get("actual_divergence"):
             print(f"Actual divergence:   {rep['actual_divergence']}")
-        if rep.get("expected_divergence"):
-            print(f"Expected divergence: {rep['expected_divergence']}")
         if args.expect_divergence:
             return 0 if rep["reproduced_exact"] else 1
         return 0 if rep["ok"] else 1

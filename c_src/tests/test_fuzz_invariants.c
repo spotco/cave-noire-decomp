@@ -253,7 +253,7 @@ static void check_model_invariants(const GameModel *m, uint32_t step, uint32_t s
                 uint8_t raw = rm->tiles[r][c];
                 if ((raw & DUNGEON_OVERLAY_FLAG) != 0u) {
                     uint8_t osl = (uint8_t)(raw & 0x7Fu);
-                    if (osl == 0u || osl >= DUNGEON_MAX_OVERLAYS || m->dungeon.overlay_item[osl] == 0u) {
+                    if (osl >= DUNGEON_MAX_OVERLAYS || m->dungeon.overlay_item[osl] == 0u) {
                         inv_fail(step, seed, "dangling overlay reference on room tile");
                     }
                 }

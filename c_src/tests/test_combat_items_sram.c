@@ -1360,15 +1360,27 @@ static void test_step3_4_5e_items_and_world(const DungeonRomSource *rom) {
     check_eq("e_fairy_poison_cured", m.combat.poison_turns, 0u);
     check_eq("e_fairy_prog_1", m.dungeon.quest_progress, 1u);
 
-    /* 9g. Step 3.4.5G: Drop-on-full-overlay table (slots 1..63 all occupied) rejects cleanly
-     *     without corrupting inventory or floor tile (ASM has 128 slots vs C's 64).
+    /* 9g. Overlay table parity with ASM Call_001_4f0e ($D500..$D57F, 128 slots 0..127):
+     *     (i) When slots 0..62 (63 slots) are occupied, 64th drop succeeds into slot 63!
+     *     (ii) When all 128 slots (0..127) are occupied, 129th drop rejects cleanly without
+     *          corrupting inventory or floor tile.
      */
     setup_arena(&m, QUEST_MONSTER, 1u);
     m.inventory[0] = ITEM_HEAL;
-    for (uint8_t s = 1u; s < DUNGEON_MAX_OVERLAYS; s++) {
+    for (uint8_t s = 0u; s < 63u; s++) {
         m.dungeon.overlay_item[s] = ITEM_GOLD_A;
     }
-    m.dungeon.overlay_count = DUNGEON_MAX_OVERLAYS - 1u;
+    m.dungeon.overlay_count = 63u;
+    check_eq("g_drop_64th_overlay_succeeds", item_drop_slot(&m, 0u), WORLD_EVENT_ITEM_DROPPED);
+    check_eq("g_drop_64th_overlay_slot63", m.dungeon.overlay_item[63], ITEM_HEAL);
+    check_eq("g_drop_64th_overlay_tile", m.dungeon.rooms[0].tiles[3][4], (uint8_t)(DUNGEON_OVERLAY_FLAG | 63u));
+
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.inventory[0] = ITEM_HEAL;
+    for (uint8_t s = 0u; s < DUNGEON_MAX_OVERLAYS; s++) {
+        m.dungeon.overlay_item[s] = ITEM_GOLD_A;
+    }
+    m.dungeon.overlay_count = DUNGEON_MAX_OVERLAYS;
     check_eq("g_drop_full_overlay_rejects", item_drop_slot(&m, 0u), WORLD_EVENT_NONE);
     check_eq("g_drop_full_overlay_keeps_item", m.inventory[0], ITEM_HEAL);
     check_eq("g_drop_full_overlay_tile_intact", m.dungeon.rooms[0].tiles[3][4], TILE_FLOOR);

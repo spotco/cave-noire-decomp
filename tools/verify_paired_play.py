@@ -177,15 +177,17 @@ def test_pp1_scripted_interactive_path_and_latency(tmp_root: Path, rec: th.Check
 
 
 def test_pp2_deliberate_state_divergence_and_replay(tmp_root: Path, rec: th.CheckRecorder) -> None:
-    print("\n=== Paired Play PP2: Deliberate State Divergence, Bundle Capture & Verbatim Replay ===")
-    with rec.scenario("pp2_deliberate_state_divergence_and_replay", mandatory=True, min_assertions=7):
+    print("\n=== Paired Play PP2: Deliberate State Divergence, Identity-Verified Replay & CLI Negative Controls ===")
+    with rec.scenario("pp2_deliberate_state_divergence_and_replay", mandatory=True, min_assertions=14):
         # Create a disposable 1-byte mutated copy of src/asm_deterministic.gb:
         # Bank 2 $6E10 (file offset 0xAE10) = Monster L1 target: 3 -> 4.
         mut_rom = tmp_root / "asm_det_mut_target.gb"
-        blob = bytearray(th.ASM_DET_ROM_PATH.read_bytes())
+        orig_asm_bytes = th.ASM_DET_ROM_PATH.read_bytes()
+        blob = bytearray(orig_asm_bytes)
         rec.require_fixture(blob[0xAE10] == 3, "locate_asm_q1_l1_target", f"byte@0xAE10={blob[0xAE10]}")
         blob[0xAE10] = 4
-        mut_rom.write_bytes(bytes(blob))
+        mut_rom_bytes_4 = bytes(blob)
+        mut_rom.write_bytes(mut_rom_bytes_4)
 
         # Run real CLI scripted paired play (4 actions; MUST halt at step 3 on QUEST_CONFIRM!)
         rc_fail, out_fail = _run_cli([
@@ -208,41 +210,157 @@ def test_pp2_deliberate_state_divergence_and_replay(tmp_root: Path, rec: th.Chec
 
         payload = json.loads(repro_path.read_text(encoding="utf-8"))
         extra = payload.get("extra", {})
-        rec.exact("PP2b repro.json records build ID, ROM SHA-256, seed, policy & complete action_history",
+        init_c = extra.get("initial_conditions", {})
+        rec.exact("PP2b repro.json records ROM+.noi SHA-256, layout metadata, seed, policy, action_history & signature",
                   (
                       payload.get("schema_version") == 3,
                       bool(payload.get("git_commit")),
-                      len(payload.get("sessions", [])) == 2 and all(s.get("rom_sha256") for s in payload["sessions"]),
+                      bool(init_c.get("asm_rom_sha256")) and bool(init_c.get("c_rom_sha256")) and bool(init_c.get("c_noi_sha256")),
+                      init_c.get("layout_version") == th.LAYOUT_VERSION,
                       payload.get("seed") == "0x1991",
                       extra.get("action_history") == ["a", "a", "a"],
-                      extra.get("comparison_policy", {}).get("visual_mode") == "fast",
+                      bool((payload.get("first_divergence") or {}).get("divergence_signature")),
                   ),
-                  (True, True, True, True, True, True))
+                  (True, True, True, True, True, True, True))
         rec.exact("PP2b state_diff identifies quest_target ASM=4 vs C=3",
                   payload.get("state_diff", {}).get("quest_target"),
                   {"ASM": 4, "C": 3})
 
-        # Verbatim CLI --replay against the saved bundle reproduces the exact divergence!
+        # 2c. Identity-verified normal CLI --replay --expect-divergence -> EXACT_REPRODUCTION (rc=0)
         rc_rep, out_rep = _run_cli([
             "--replay", str(bdir),
             "--expect-divergence",
             "--failure-root", str(tmp_root),
         ])
-        rec.exact("PP2c CLI --replay --expect-divergence reproduces exact step 3 divergence (rc=0)",
-                  (rc_rep == 0, "reproduced_exact=True" in out_rep),
-                  (True, True),
+        rec.exact("PP2c normal CLI --replay --expect-divergence achieves IDENTITY_VERIFIED EXACT_REPRODUCTION (rc=0)",
+                  (
+                      rc_rep == 0,
+                      "Replay identity: IDENTITY_VERIFIED" in out_rep,
+                      "match=EXACT_REPRODUCTION" in out_rep,
+                      "reproduced_exact=True" in out_rep,
+                  ),
+                  (True, True, True, True),
                   out_rep.strip().splitlines()[0] if out_rep.strip() else "")
 
-        # Replaying the exact same bundle against clean unmutated ASM ROM passes (rc=0)!
-        rc_clean, out_clean = _run_cli([
+        # 2d. NEGATIVE CONTROL: Passing a different ROM WITHOUT --allow-identity-mismatch MUST FAIL CLOSED!
+        rc_no_ov, out_no_ov = _run_cli([
             "--replay", str(bdir),
             "--asm-rom", str(th.ASM_DET_ROM_PATH),
             "--failure-root", str(tmp_root),
         ])
-        rec.exact("PP2d replaying same bundle against clean ASM ROM passes cleanly (rc=0)",
-                  (rc_clean == 0, "ok=True" in out_clean),
-                  (True, True),
-                  out_clean.strip().splitlines()[0] if out_clean.strip() else "")
+        rec.exact("PP2d normal --replay rejects different ROM without --allow-identity-mismatch (rc=1)",
+                  (rc_no_ov == 1, "REPLAY ERROR (fail-closed)" in out_no_ov, "asm_rom_sha256" in out_no_ov),
+                  (True, True, True))
+
+        # 2e. DIAGNOSTIC OVERRIDE: Explicit --allow-identity-mismatch against clean ROM clearly reports override & resolves!
+        rc_clean, out_clean = _run_cli([
+            "--replay", str(bdir),
+            "--asm-rom", str(th.ASM_DET_ROM_PATH),
+            "--allow-identity-mismatch",
+            "--failure-root", str(tmp_root),
+        ])
+        rec.exact("PP2e explicit --allow-identity-mismatch against clean ROM reports DIAGNOSTIC_OVERRIDE_MISMATCH & resolves (rc=0)",
+                  (
+                      rc_clean == 0,
+                      "Replay identity: DIAGNOSTIC_OVERRIDE_MISMATCH" in out_clean,
+                      "identity_verified=False, override_used=True" in out_clean,
+                      "match=NO_DIVERGENCE_RESOLVED, ok=True" in out_clean,
+                  ),
+                  (True, True, True, True))
+
+        # 2f. NEGATIVE CONTROL: Overwrite ROM IN-PLACE at the EXACT recorded path -> normal --replay MUST FAIL CLOSED!
+        blob_rebuilt = bytearray(orig_asm_bytes)
+        blob_rebuilt[0xAE10] = 5  # different mutation at the SAME path!
+        mut_rom.write_bytes(bytes(blob_rebuilt))
+        rc_inplace, out_inplace = _run_cli([
+            "--replay", str(bdir),
+            "--failure-root", str(tmp_root),
+        ])
+        rec.exact("PP2f NEGATIVE CONTROL: rebuilt ROM at recorded path fails closed in normal --replay (rc=1)",
+                  (rc_inplace == 1, "REPLAY ERROR (fail-closed)" in out_inplace, "mismatched build/ROM identity" in out_inplace),
+                  (True, True, True))
+
+        # 2g. NEGATIVE CONTROL: Different mismatch of the SAME broad kind (MENU_STATE_MISMATCH) at the
+        #     SAME step (3) & SAME action ('a'): ASM quest_target=5 vs recorded ASM quest_target=4!
+        #     Under --allow-identity-mismatch, MUST be labeled WEAK_MATCH_SAME_KIND_DIFFERENT_SIGNATURE
+        #     and MUST fail --expect-divergence (rc=1, reproduced_exact=False)!
+        rc_weak, out_weak = _run_cli([
+            "--replay", str(bdir),
+            "--allow-identity-mismatch",
+            "--expect-divergence",
+            "--failure-root", str(tmp_root),
+        ])
+        rec.exact("PP2g NEGATIVE CONTROL: same step/action/kind with DIFFERENT differing value is NOT exact (rc=1)",
+                  (
+                      rc_weak == 1,
+                      "match=WEAK_MATCH_SAME_KIND_DIFFERENT_SIGNATURE" in out_weak,
+                      "reproduced_exact=False" in out_weak,
+                  ),
+                  (True, True, True))
+
+        # 2h. NEGATIVE CONTROL: Same divergence signature on a DIFFERENT ROM (SHA-256 differs via header pad)
+        #     under --allow-identity-mismatch is labeled DIAGNOSTIC_SIGNATURE_MATCH (NOT EXACT_REPRODUCTION)!
+        blob_same_bug = bytearray(mut_rom_bytes_4)
+        # Flip an unused Bank 7 filler byte at 0x1FFFF so SHA-256 differs while gameplay bug is identical
+        blob_same_bug[0x1FFFF] ^= 0x01
+        mut_rom_diff_sha = tmp_root / "asm_det_same_bug_diff_sha.gb"
+        mut_rom_diff_sha.write_bytes(bytes(blob_same_bug))
+        rc_diag_sig, out_diag_sig = _run_cli([
+            "--replay", str(bdir),
+            "--asm-rom", str(mut_rom_diff_sha),
+            "--allow-identity-mismatch",
+            "--expect-divergence",
+            "--failure-root", str(tmp_root),
+        ])
+        rec.exact("PP2h NEGATIVE CONTROL: same signature under identity override is DIAGNOSTIC_SIGNATURE_MATCH (not identity-verified exact)",
+                  (
+                      rc_diag_sig == 1,
+                      "match=DIAGNOSTIC_SIGNATURE_MATCH" in out_diag_sig,
+                      "signature_matched=True" in out_diag_sig,
+                      "reproduced_exact=False" in out_diag_sig,
+                  ),
+                  (True, True, True, True))
+
+        # Restore original mutated ROM at recorded path for legacy/missing-identity bundle checks
+        mut_rom.write_bytes(mut_rom_bytes_4)
+
+        # 2i. NEGATIVE CONTROL: Bundle missing recorded ROM SHA-256 fails closed in normal --replay
+        missing_id_dir = tmp_root / "bundle_missing_id"
+        missing_id_dir.mkdir(parents=True, exist_ok=True)
+        bad_id_payload = json.loads(repro_path.read_text(encoding="utf-8"))
+        bad_id_payload["extra"]["initial_conditions"].pop("asm_rom_sha256", None)
+        for s_item in bad_id_payload.get("sessions", []):
+            if s_item.get("name") == "ASM_DET":
+                s_item.pop("rom_sha256", None)
+        (missing_id_dir / "repro.json").write_text(json.dumps(bad_id_payload, indent=2) + "\n", encoding="utf-8")
+        rc_mid, out_mid = _run_cli(["--replay", str(missing_id_dir), "--failure-root", str(tmp_root)])
+        rec.exact("PP2i NEGATIVE CONTROL: bundle missing recorded ROM hash fails closed in normal --replay (rc=1)",
+                  (rc_mid == 1, "missing recorded identity field(s)" in out_mid),
+                  (True, True))
+
+        # 2j. LEGACY BUNDLE HANDLING: older bundle lacking divergence_signature & state_diff is labeled
+        #     WEAK_MATCH_LEGACY_NO_SIGNATURE (never called EXACT_REPRODUCTION!)
+        legacy_dir = tmp_root / "bundle_legacy_coarse"
+        legacy_dir.mkdir(parents=True, exist_ok=True)
+        leg_payload = json.loads(repro_path.read_text(encoding="utf-8"))
+        leg_payload["first_divergence"].pop("divergence_signature", None)
+        leg_payload["state_diff"] = None
+        (legacy_dir / "repro.json").write_text(json.dumps(leg_payload, indent=2) + "\n", encoding="utf-8")
+        rc_leg, out_leg = _run_cli([
+            "--replay", str(legacy_dir),
+            "--expect-divergence",
+            "--failure-root", str(tmp_root),
+        ])
+        rec.exact("PP2j LEGACY BUNDLE: bundle without signature/diff labeled WEAK_MATCH_LEGACY_NO_SIGNATURE (not exact, rc=1)",
+                  (
+                      rc_leg == 1,
+                      "match=WEAK_MATCH_LEGACY_NO_SIGNATURE" in out_leg,
+                      "reproduced_exact=False" in out_leg,
+                  ),
+                  (True, True, True))
+        # Verify count reaches min_assertions (15 checks total in PP2)
+        rec.exact("PP2k legacy bundle replay still verified binary identity before running",
+                  "Replay identity: IDENTITY_VERIFIED" in out_leg, True)
 
 
 def test_pp3_deliberate_rng_divergence(tmp_root: Path, rec: th.CheckRecorder) -> None:
@@ -368,6 +486,192 @@ def test_pp5_default_and_diagnostic_modes_and_release_isolation(rec: th.CheckRec
                   "_g_det_rng_log" in det_syms, True)
 
 
+def test_pp6_extended_state_negative_controls(tmp_root: Path, rec: th.CheckRecorder) -> None:
+    print("\n=== Paired Play PP6: Targeted Negative Controls for Newly Covered State Categories ===")
+    with rec.scenario("pp6_extended_state_negative_controls", mandatory=True, min_assertions=6):
+        import diff_engine as de
+        import verify_dual_parity as vdp
+
+        # Helper to reach multi-room Q4 Fairy B2F (seed 0x1991: 2 rooms on F2 -> has an INACTIVE room!)
+        def _enter_q4_f2_multiroom(sess: ps.PairedParitySession) -> int:
+            for act in ("a", "right", "a", "a", "a", "a", "a"):
+                r = sess.step(act)
+                rec.require_fixture(r.ok, f"pp6_q4_enter_{act}", r.failure_detail)
+            exp = vdp.ParityDungeonExplorer(4, exercise_drop=False, exercise_pause=False)
+            for i in range(1, 35):
+                assert sess.c is not None
+                if sess.c.read_u8(sess.layout.addr("current_floor")) >= 2 and sess.c.read_u8(sess.layout.addr("dungeon.room_count")) >= 2:
+                    return sess.c.read_u8(sess.layout.addr("dungeon.active_room"))
+                snap = de.extract_gb_c_normalized(sess.c, sess.layout, i, "")
+                r = sess.step(exp.choose_action(snap, i))
+                rec.require_fixture(r.ok, f"pp6_q4_step_{i}", r.failure_detail)
+            rec.require_fixture(False, "pp6_reach_q4_f2", "failed to reach multi-room F2")
+            return 1
+
+        # 6a. Multi-room Q4 F2 extended state passes cleanly (active + inactive rooms, hidden, monsters_ext, SRAM)
+        with ps.PairedParitySession(
+            seed=0x1991,
+            policy=ps.ComparisonPolicy(visual_mode="off"),
+            session_label="pp6_inactive_room",
+            failure_root=tmp_root,
+        ) as sess:
+            ar = _enter_q4_f2_multiroom(sess)
+            assert sess.c is not None
+            rc_rooms = sess.c.read_u8(sess.layout.addr("dungeon.room_count"))
+            inactive_rid = 2 if ar == 1 else 1
+            rec.require_fixture(inactive_rid <= rc_rooms and inactive_rid != ar, "pp6_inactive_rid", f"ar={ar}, rc={rc_rooms}")
+
+            # Mutate a tile inside the INACTIVE room (cannot affect active_room_tiles or screen!)
+            inact_tiles = sess.layout.room_field_addr(inactive_rid - 1, "tiles")
+            orig_t = sess.c.read_u8(inact_tiles + 1 * 10 + 1)
+            sess.c.write_u8(inact_tiles + 1 * 10 + 1, 0x09 if orig_t != 0x09 else 0x1C)
+            out_inact = sess.step("b")
+            rec.exact(
+                "PP6a NEGATIVE CONTROL (inactive room tile mutation): detected immediately in `all_rooms`",
+                (out_inact.ok, out_inact.failure_kind, "all_rooms" in (out_inact.state_diff or {})),
+                (False, "STATE_MISMATCH", True),
+                f"inactive_room={inactive_rid}, diff_keys={list((out_inact.state_diff or {}).keys())}",
+            )
+
+        # 6b. Hidden state mutation (depleting item_pool[0] / fairy_cage_under_tile) -> detected in `hidden_state`
+        with ps.PairedParitySession(
+            seed=0x1991,
+            policy=ps.ComparisonPolicy(visual_mode="off"),
+            session_label="pp6_hidden_state",
+            failure_root=tmp_root,
+        ) as sess:
+            for act in ("a", "a", "a", "a", "a", "a"):
+                rec.require_fixture(sess.step(act).ok, f"pp6b_enter_{act}")
+            assert sess.c is not None
+            paddr = sess.layout.addr("dungeon.item_pool")
+            sess.c.write_u8(paddr, sess.c.read_u8(paddr) ^ 0x01)
+            out_hid = sess.step("b")
+            rec.exact(
+                "PP6b NEGATIVE CONTROL (hidden item_pool mutation): detected immediately in `hidden_state`",
+                (out_hid.ok, out_hid.failure_kind, "hidden_state" in (out_hid.state_diff or {})),
+                (False, "STATE_MISMATCH", True),
+                f"diff_keys={list((out_hid.state_diff or {}).keys())}",
+            )
+
+        # 6c. Floor metadata / visited_rooms mutation -> detected in `floor_meta`
+        with ps.PairedParitySession(
+            seed=0x1991,
+            policy=ps.ComparisonPolicy(visual_mode="off"),
+            session_label="pp6_floor_meta",
+            failure_root=tmp_root,
+        ) as sess:
+            for act in ("a", "a", "a", "a", "a", "a"):
+                rec.require_fixture(sess.step(act).ok, f"pp6c_enter_{act}")
+            assert sess.c is not None
+            vaddr = sess.layout.addr("dungeon.visited_rooms")
+            sess.c.write_u16_le(vaddr, sess.c.read_u16_le(vaddr) | 0x0002)
+            out_fm = sess.step("b")
+            rec.exact(
+                "PP6c NEGATIVE CONTROL (floor_meta visited_rooms mutation): detected immediately in `floor_meta`",
+                (out_fm.ok, out_fm.failure_kind, "floor_meta" in (out_fm.state_diff or {})),
+                (False, "STATE_MISMATCH", True),
+                f"diff_keys={list((out_fm.state_diff or {}).keys())}",
+            )
+
+        # 6d. Extended monster behavior state mutation (drop_item on active monster slot) -> `monsters_extended`
+        with ps.PairedParitySession(
+            seed=0x1991,
+            policy=ps.ComparisonPolicy(visual_mode="off"),
+            session_label="pp6_monster_ext",
+            failure_root=tmp_root,
+        ) as sess:
+            for act in ("a", "a", "a", "a", "a", "a"):
+                rec.require_fixture(sess.step(act).ok, f"pp6d_enter_{act}")
+            assert sess.c is not None
+            mons = th.extract_c_monsters(sess.c, sess.layout)
+            rec.require_fixture(len(mons) > 0, "pp6d_has_monster")
+            sl0 = mons[0].slot
+            daddr = sess.layout.monster_field_addr(sl0, "drop_item")
+            sess.c.write_u8(daddr, 0x01 if sess.c.read_u8(daddr) != 0x01 else 0x02)
+            out_me = sess.step("b")
+            rec.exact(
+                "PP6d NEGATIVE CONTROL (monster extended drop_item mutation): detected immediately in `monsters_extended`",
+                (out_me.ok, out_me.failure_kind, "monsters_extended" in (out_me.state_diff or {})),
+                (False, "STATE_MISMATCH", True),
+                f"slot={sl0}, diff_keys={list((out_me.state_diff or {}).keys())}",
+            )
+
+        # 6e. Persistence (SRAM) mutation mid-dungeon -> detected immediately in `sram_low_nibbles`
+        with ps.PairedParitySession(
+            seed=0x1991,
+            policy=ps.ComparisonPolicy(visual_mode="off"),
+            session_label="pp6_sram_mut",
+            failure_root=tmp_root,
+        ) as sess:
+            for act in ("a", "a", "a", "a", "a", "a"):
+                rec.require_fixture(sess.step(act).ok, f"pp6e_enter_{act}")
+            assert sess.c is not None
+            cur_sram = bytearray(sess.c.read_sram(512))
+            cur_sram[0x002] = (cur_sram[0x002] ^ 0x01) & 0x0F
+            sess.c.write_sram(bytes(cur_sram))
+            out_sr = sess.step("b")
+            rec.exact(
+                "PP6e NEGATIVE CONTROL (SRAM unlocked-level mutation): detected immediately in `sram_low_nibbles`",
+                (out_sr.ok, out_sr.failure_kind, "sram_low_nibbles" in (out_sr.state_diff or {})),
+                (False, "STATE_MISMATCH", True),
+                f"diff_keys={list((out_sr.state_diff or {}).keys())}",
+            )
+
+        # 6f. Live 128-slot overlay capacity parity regression (ASM $D500..$D57F == C overlay_item[0..127]):
+        #     (i) With 63 slots (0..62) occupied, 64th drop succeeds into slot 63 ($BF) on BOTH ASM & C!
+        #     (ii) With all 128 slots (0..127) occupied, 129th drop is rejected identically on BOTH ASM & C!
+        with ps.PairedParitySession(
+            seed=0x1991,
+            policy=ps.ComparisonPolicy(visual_mode="off"),
+            session_label="pp6_overlay_128",
+            failure_root=tmp_root,
+        ) as sess:
+            for act in ("a", "a", "a", "a", "a", "a"):
+                rec.require_fixture(sess.step(act).ok, f"pp6f_enter_{act}")
+            assert sess.asm is not None and sess.c is not None
+            # Fill slots 0..62 symmetrically on both ASM & C, leaving slot 63 free
+            for i in range(63):
+                sess.asm.write_u8(0xD500 + i, 0x10)
+                sess.c.write_u8(sess.layout.addr("dungeon.overlay_item") + i, 0x10)
+            sess.asm.write_u8(0xD53F, 0)
+            sess.c.write_u8(sess.layout.addr("dungeon.overlay_item") + 63, 0)
+            # Drop slot 0 Heal ($01): A -> Right -> A -> A (MUST succeed into slot 63 on BOTH!)
+            drop64_ok = True
+            for act in ("a", "right", "a", "a"):
+                r = sess.step(act)
+                if not r.ok:
+                    drop64_ok = False
+                    break
+            a_63 = sess.asm.read_u8(0xD53F)
+            c_63 = sess.c.read_u8(sess.layout.addr("dungeon.overlay_item") + 63)
+
+            # Now move 1 step up to clean floor tile, fill ALL 128 slots (0..127), and try dropping!
+            r_mv = sess.step("up")
+            for i in range(128):
+                if sess.asm.read_u8(0xD500 + i) == 0:
+                    sess.asm.write_u8(0xD500 + i, 0x10)
+                if sess.c.read_u8(sess.layout.addr("dungeon.overlay_item") + i) == 0:
+                    sess.c.write_u8(sess.layout.addr("dungeon.overlay_item") + i, 0x10)
+            items_before = [b for b in sess.c.read_bytes(sess.layout.addr("inventory"), 8) if b != 0]
+            drop129_ok = r_mv.ok
+            for act in ("a", "right", "a", "a"):
+                r = sess.step(act)
+                if not r.ok:
+                    drop129_ok = False
+                    break
+            items_after_a = [b for b in sess.asm.read_bytes(0xC140, 8) if b != 0]
+            items_after_c = [b for b in sess.c.read_bytes(sess.layout.addr("inventory"), 8) if b != 0]
+            pr = sess.c.read_u8(sess.layout.addr("dungeon.player_row"))
+            pc = sess.c.read_u8(sess.layout.addr("dungeon.player_col"))
+            tile_after_c = sess.c.read_u8(sess.layout.room_field_addr(0, "tiles") + pr * 10 + pc)
+            rec.equiv(
+                "PP6f 128-slot overlay capacity parity: 64th drop succeeds into slot 63 & 129th drop rejects identically on ASM and C",
+                (drop64_ok, a_63, c_63, drop129_ok, items_after_a == items_before, items_after_c == items_before, (tile_after_c & 0x80) == 0),
+                (True, 0x01, 0x01, True, True, True, True),
+                f"slot63=(ASM:0x{a_63:02X}, C:0x{c_63:02X}), items_kept={len(items_after_c)}/{len(items_before)}, tile=0x{tile_after_c:02X}",
+            )
+
+
 def main() -> int:
     rec = th.CheckRecorder(SUITE_NAME)
     with tempfile.TemporaryDirectory(prefix="cn_paired_play_") as td:
@@ -377,6 +681,7 @@ def main() -> int:
         test_pp3_deliberate_rng_divergence(tmp_root, rec)
         test_pp4_missing_instrumentation_fail_closed(tmp_root, rec)
         test_pp5_default_and_diagnostic_modes_and_release_isolation(rec)
+        test_pp6_extended_state_negative_controls(tmp_root, rec)
     return rec.finish()
 
 

@@ -89,7 +89,7 @@ ASM_RET_PC_TO_RNG_SITE: dict[int, int] = {
 }
 
 LAYOUT_MAGIC = b"CNLY"
-LAYOUT_VERSION = 7
+LAYOUT_VERSION = 8
 LAYOUT_TRAILER = 0xA5
 LAYOUT_WRAM_BUDGET_MAX = 4096
 
@@ -201,7 +201,15 @@ LAYOUT_FIELDS = (
     "combat.monsters[0].room_id",
     "combat.monsters[0].row",
     "combat.monsters[0].col",
+    "combat.monsters[0].anim_state",
+    "combat.monsters[0].anim_mask",
     "combat.monsters[0].hp",
+    "combat.monsters[0].attack",
+    "combat.monsters[0].combat_table",
+    "combat.monsters[0].defense",
+    "combat.monsters[0].drop_item",
+    "combat.monsters[0].flags",
+    "combat.monsters[0].extra_state",
     "combat.monsters[0].ai_state",
     "combat.monsters[1].class_id",
 )
@@ -1196,7 +1204,7 @@ class DungeonSnapshot:
     player_row: int
     player_col: int
     floor_grid: tuple[int, ...]              # 64 bytes (8x8)
-    overlay_items: tuple[int, ...]           # 64 bytes (slot 1..63)
+    overlay_items: tuple[int, ...]           # 128 bytes (slot 0..127, matching ASM $D500..$D57F)
     rooms: tuple[DungeonRoomSnapshot, ...]   # `room_count` active rooms
     rng_state: int
     hp: int = 0
@@ -1207,6 +1215,9 @@ class DungeonSnapshot:
     last_world_event: int | None = None
     warning_flags: int | None = None
     run_outcome: int | None = None
+    overlay_under_tiles: tuple[int, ...] = ()  # 128 bytes (slot 0..127, matching ASM $D600..$D67F)
+    visited_rooms: int = 0
+    room_monster_budgets: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1218,6 +1229,14 @@ class MonsterSnapshot:
     col: int
     hp: int
     ai_state: int
+    anim_state: int = 0
+    anim_mask: int = 0
+    attack: int = 0
+    combat_table: int = 0
+    defense: int = 0
+    drop_item: int = 0
+    flags: int = 0
+    extra_state: int = 0
 
 
 def extract_asm_monsters(session: RomSession) -> tuple[MonsterSnapshot, ...]:
@@ -1236,13 +1255,21 @@ def extract_asm_monsters(session: RomSession) -> tuple[MonsterSnapshot, ...]:
                     col=session.read_u8(base + 0x03),
                     hp=bcd_to_int(session.read_u8(base + 0x06)),
                     ai_state=session.read_u8(base + 0x0F),
+                    anim_state=session.read_u8(base + 0x04),
+                    anim_mask=session.read_u8(base + 0x05),
+                    attack=bcd_to_int(session.read_u8(base + 0x07)),
+                    combat_table=session.read_u8(base + 0x08),
+                    defense=bcd_to_int(session.read_u8(base + 0x09)),
+                    drop_item=session.read_u8(base + 0x0A),
+                    flags=session.read_u8(base + 0x0D),
+                    extra_state=bcd_to_int(session.read_u8(base + 0x0E)),
                 )
             )
     return tuple(out)
 
 
 def extract_c_monsters(session: RomSession, layout: GameModelLayout) -> tuple[MonsterSnapshot, ...]:
-    """Read active monsters from C WRAM via `_g_model_layout` v3."""
+    """Read active monsters from C WRAM via `_g_model_layout` v8."""
     out: list[MonsterSnapshot] = []
     for slot in range(36):
         cls_id = session.read_u8(layout.monster_field_addr(slot, "class_id"))
@@ -1256,6 +1283,14 @@ def extract_c_monsters(session: RomSession, layout: GameModelLayout) -> tuple[Mo
                     col=session.read_u8(layout.monster_field_addr(slot, "col")),
                     hp=session.read_u8(layout.monster_field_addr(slot, "hp")),
                     ai_state=session.read_u8(layout.monster_field_addr(slot, "ai_state")),
+                    anim_state=session.read_u8(layout.monster_field_addr(slot, "anim_state")),
+                    anim_mask=session.read_u8(layout.monster_field_addr(slot, "anim_mask")),
+                    attack=session.read_u8(layout.monster_field_addr(slot, "attack")),
+                    combat_table=session.read_u8(layout.monster_field_addr(slot, "combat_table")),
+                    defense=session.read_u8(layout.monster_field_addr(slot, "defense")),
+                    drop_item=session.read_u8(layout.monster_field_addr(slot, "drop_item")),
+                    flags=session.read_u8(layout.monster_field_addr(slot, "flags")),
+                    extra_state=session.read_u8(layout.monster_field_addr(slot, "extra_state")),
                 )
             )
     return tuple(out)
@@ -1363,7 +1398,7 @@ def extract_c_dungeon_state(session: RomSession, layout: GameModelLayout) -> Dun
         player_row=session.read_u8(layout.addr("dungeon.player_row")),
         player_col=session.read_u8(layout.addr("dungeon.player_col")),
         floor_grid=tuple(session.read_u8(layout.addr("dungeon.floor_grid") + i) for i in range(64)),
-        overlay_items=tuple(session.read_u8(layout.addr("dungeon.overlay_item") + i) for i in range(64)),
+        overlay_items=tuple(session.read_u8(layout.addr("dungeon.overlay_item") + i) for i in range(128)),
         rooms=tuple(rooms),
         rng_state=read_c_rng(session, layout),
         hp=session.read_u8(layout.addr("stats.hp")),
@@ -1374,6 +1409,9 @@ def extract_c_dungeon_state(session: RomSession, layout: GameModelLayout) -> Dun
         last_world_event=session.read_u8(layout.addr("dungeon.last_world_event")),
         warning_flags=session.read_u8(layout.addr("dungeon.warning_flags")),
         run_outcome=session.read_u8(layout.addr("dungeon.run_outcome")),
+        overlay_under_tiles=tuple(session.read_u8(layout.addr("dungeon.overlay_under_tile") + i) for i in range(128)),
+        visited_rooms=session.read_u16_le(layout.addr("dungeon.visited_rooms")),
+        room_monster_budgets=tuple(session.read_u8(layout.addr("combat.room_monster_budget") + i) for i in range(min(room_count, 9))),
     )
 
 
@@ -1448,12 +1486,22 @@ def extract_asm_dungeon_state(session: RomSession) -> DungeonSnapshot:
         player_row=session.read_u8(0xC503),
         player_col=session.read_u8(0xC504),
         floor_grid=tuple(session.read_u8(0xC4C0 + i) for i in range(64)),
-        overlay_items=tuple(session.read_u8(0xD500 + i) for i in range(64)),
+        overlay_items=tuple(session.read_u8(0xD500 + i) for i in range(128)),
         rooms=tuple(rooms),
         rng_state=read_asm_rng(session),
         hp=bcd_to_int(session.read_u8(0xC120)),
         player_facing=session.read_u8(0xC510),
         quest_complete=1 if session.read_u8(0xC103) >= 2 else 0,
+        overlay_under_tiles=tuple(session.read_u8(0xD600 + i) for i in range(128)),
+        visited_rooms=sum(
+            (1 << (rid - 1))
+            for rid in range(1, min(room_count, 9) + 1)
+            if session.read_u8(session.read_u16_le(0x206B + 2 * rid) + 0x12) != 0
+        ),
+        room_monster_budgets=tuple(
+            session.read_u8(session.read_u16_le(0x206B + 2 * rid) + 0x11)
+            for rid in range(1, min(room_count, 9) + 1)
+        ),
     )
 
 

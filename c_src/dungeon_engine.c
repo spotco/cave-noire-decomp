@@ -184,7 +184,7 @@ bool dungeon_is_floor_dark(uint8_t quest_type, uint8_t floor, const DungeonRomSo
 uint8_t dungeon_tile_class(uint8_t raw_tile, const DungeonState *d) {
     if ((raw_tile & DUNGEON_OVERLAY_FLAG) != 0u) {
         uint8_t idx = (uint8_t)(raw_tile & 0x7Fu);
-        if (d != NULL && idx < DUNGEON_MAX_OVERLAYS) {
+        if (d != NULL) {
             return ((d->overlay_item[idx] & DUNGEON_CHEST_CLOSED_BIT) != 0u) ? 0x89u : 0x0Au;
         }
         return 0x0Au;
@@ -644,14 +644,16 @@ static bool place_overlay_item(
     if (room_id < 1u || room_id > d->room_count) return false;
     if (row >= DUNGEON_ROOM_ROWS || col >= DUNGEON_ROOM_COLS) return false;
 
-    /* Slot 0 is reserved (unused), matching ASM Call_001_4f0e ($D501..$D57F). */
-    for (slot = 1u; slot < DUNGEON_MAX_OVERLAYS; slot++) {
+    /* Scan all 128 slots 0..127, matching ASM Call_001_4f0e ($D500..$D57F, b=$80). */
+    for (slot = 0u; slot < DUNGEON_MAX_OVERLAYS; slot++) {
         if (d->overlay_item[slot] == 0u) {
             DungeonRoom *rm = &d->rooms[room_id - 1u];
             d->overlay_item[slot] = overlay_byte;
             d->overlay_under_tile[slot] = rm->tiles[row][col];
             rm->tiles[row][col] = (uint8_t)(DUNGEON_OVERLAY_FLAG | slot);
-            d->overlay_count++;
+            if ((uint8_t)(slot + 1u) > d->overlay_count) {
+                d->overlay_count = (uint8_t)(slot + 1u);
+            }
             return true;
         }
     }
@@ -952,8 +954,10 @@ bool dungeon_generate_floor(GameModel *m, const DungeonRomSource *rom) {
         }
     }
 
-    /* 8b. Fairy Cage ($22) & Fairy Key ($14 exposed overlay) on Fairy Quest when bonus_slots[9] active */
-    m->combat.fairy_cage_under_tile = TILE_FLOOR;
+    /* 8b. Fairy Cage ($22) & Fairy Key ($14 exposed overlay) on Fairy Quest when bonus_slots[9] active.
+     * Exact ASM $22C6/$2A0C: $C266 starts cleared (0x00) and is only populated when a cage is placed.
+     */
+    m->combat.fairy_cage_under_tile = 0u;
     if (quest_type == QUEST_FAIRY && !d->quest_complete && bonus_slots[9] != 0xFFu) {
         if (d->fairy_room >= 1u && d->fairy_room <= d->room_count) {
             DungeonRoom *rm = &d->rooms[d->fairy_room - 1u];

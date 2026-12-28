@@ -286,7 +286,7 @@ typedef enum {
 #define DUNGEON_GRID_CELLS       64u
 #define DUNGEON_ROOM_ROWS        8u  /* Playable/visible room height */
 #define DUNGEON_ROOM_COLS        10u /* Playable/visible room width */
-#define DUNGEON_MAX_OVERLAYS     64u /* Overlay slots 1..63 (0 = unused) */
+#define DUNGEON_MAX_OVERLAYS     128u /* Overlay slots 0..127 matching ASM $D500-$D57F / $D600-$D67F */
 #define DUNGEON_ITEM_POOL_SIZE   32u
 #define DUNGEON_MAX_MONSTERS     36u /* 36 floor-wide monster slots ($C5C0-$C7FF) */
 #define DUNGEON_ROOM_NONE        0xFFu
