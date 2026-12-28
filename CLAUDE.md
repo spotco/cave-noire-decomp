@@ -68,9 +68,11 @@ classifier will block the call for sending project files to an external API.
 ## Live play / reverse-engineering with Gearboy MCP
 
 For sessions where we play the game live (not just static disassembly) to verify
-mechanics or complete `wiki/Sprite-Glossary.md`: the user runs **Gearboy** with its MCP
-server listening on `http://localhost:7777` (the `gearboy-mcp-server` MCP tools,
-`mcp__gearboy__*`). First-time setup each session:
+mechanics or complete `wiki/Sprite-Glossary.md`: **ALWAYS launch Gearboy with `--mcp-http`
+(never without it)** so its MCP server is listening on `http://localhost:7777` (the
+`gearboy-mcp-server` MCP tools, `mcp__gearboy__*`). Gearboy's `config.ini` has no auto-start
+flag, so always pass `--mcp-http` (or use the `gearboy` wrapper function from `env.ps1`/`env.sh`).
+First-time setup each session:
 
 1. `mcp__gearboy__get_media_info` / `get_cpu_status` to confirm it's connected and see
    what's loaded.
@@ -112,6 +114,9 @@ doubt (confirms Gearboy is actually running and has a ROM loaded).
 
 ## Standing rules
 
+- **Always launch Gearboy with `--mcp-http` (never without it).** Gearboy's `config.ini` does
+  not have an auto-start setting for MCP HTTP, so always pass `--mcp-http` explicitly (or invoke
+  the `gearboy` wrapper from `E:\decomp\env.ps1` / `env.sh`).
 - Only push to any remote (this repo or the wiki repo) when explicitly asked.
 - Always verify a bit-identical rebuild (`cd src && make verify`, EN MD5
   `9cf7725b41ee950f58c33e060718c2cf`, JP MD5 `10d92861e262069ce31559e12b927aa0`) after any

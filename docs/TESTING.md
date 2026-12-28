@@ -180,7 +180,17 @@ ASM does NOT have "30 homogeneous usable items": `$01–$1F` (31 non-zero IDs) p
 3. **Outstanding Step 3.4.5D combat follow-ups (queued for Step 3.4.5G):** Live surviving Mimic wake-and-retaliation turn, explicit player-reactive AI branch assertions (beyond active-room presence in 3.4.5D), live room-entry mercy `$C25F` combat damage cap (0/1, no poison; flag lifecycle is 3-way `EQUIV`), live damage-mode (`0/1/2/3`) & `Attack`/`Defense`/`Cloak` buff combat rolls against `ASM`, and live multi-tile death drops (`$5F62` pat `1..3`) & death light effects (`$5F96`).
 4. **Remaining Step 3.4.5E item/world edge branches (queued for Step 3.4.5G):** Boulder on Lava/Cracks/Walls, Stairs on non-`$09` tiles, Key on non-cage tiles, drop when `overlay_items[32]` is full, Mimic-in-chest spawn, `$11` Gold-B pickup live ASM trace, and longer varied multi-floor traces.
 5. **Step 3.4.5F (Next — SRAM & Config):** Bidirectional `cave_noire_c.gb` ↔ `src/game.gb` `.ram` interop (including Master Clear `0x0B` preservation), quest cursor & counters, and Config Avatar / Name Entry differential parity.
-6. **Steps 3.4.6–3.5 (Presentation & Audio):** Framebuffer/VRAM visual parity (`SMOKE` only), Bank 3/5 monster metasprites, interactive item-menu/popup rendering, animated Bank 7 tiles, and Bank 7 sound / Bank 2 PCM.
+6. **Steps 3.4.6–3.5 (Presentation & Audio):** Framebuffer/VRAM visual parity (`SMOKE` only), Bank 3/5 monster metasprites (current prototype `dungeon_view.c` points lit monsters at blank VRAM `$30/$32` and draws only 2 of 4 targeting reticule corners), interactive item-menu/popup rendering, Config cursors, Game Over/Clear banners, animated Bank 7 tiles, and Bank 7 sound / Bank 2 PCM.
+
+---
+
+## Planned 3-Tier Visual Testing Strategy (Step 3.5 — GBDK Presentation)
+
+Raw VRAM/OAM/framebuffer `memcmp` is intentionally **not** applied to every gameplay-logic test (ASM shuffles OAM slots to avoid the 10-sprites/scanline limit, animation/blink counters cause 1-frame phase jitter, and core logic tests must remain frontend-agnostic for desktop/web ports). Instead, Step 3.5 adds three visual verification tiers:
+
+- **Tier 1 — OAM/VRAM Structural Integrity (fast, runs across `GB_C` emulator checks):** Verify every active on-screen OAM entry (`0 < y < 160`, `0 < x < 168`) references non-zero VRAM tile data and expected sprite bounding boxes (catches invisible placeholder tiles and half-missing cursors immediately).
+- **Tier 2 — Order-Independent Semantic Visual Parity (`ASM` vs. `GB_C`):** Compare BG screen cells by resolved 8×8 pixel hash (independent of dynamic VRAM tile index) and OAM sprites as an unordered set of `(x, y, 8×16 pixel_hash, palette)` (independent of ASM OAM slot shuffling).
+- **Tier 3 — Curated Pixel-Exact Framebuffer Diffs (`ASM` vs. `GB_C`):** Exact framebuffer/PNG diffing against `src/game.gb` on a curated matrix of canonical quiescent screens & dungeon states (all menus, all 4 themes, dark floor, targeting, Item Menu, popups, chests, HUD, Game Over, Quest Clear).
 
 ---
 
