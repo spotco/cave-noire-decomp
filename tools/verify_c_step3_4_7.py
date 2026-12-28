@@ -349,6 +349,18 @@ def scenario_2_full_menu_to_dungeon_render(rec: th.CheckRecorder) -> None:
             rec.exact("final snapshot is in EXPLORE with 4 starting items", (snaps[0].turn_phase, sum(1 for x in snaps[0].inventory if x != 0)), ("EXPLORE", 4))
             rec.exact("atomic save file written (512 bytes)", save_file.exists() and save_file.stat().st_size == 512, True)
 
+        # Verify walkable shallow water tile 0x13 (seed 0x004A) renders as 'w' (not '#' wall)
+        p_water = subprocess.run(
+            [str(TUI_EXE), str(th.ASM_ROM_PATH), "--banks-only", "--no-save", "--script", "-"],
+            input="init_floor 1 1 1 0x004A\ndump_screen\nquit\n",
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+        rec.exact("water-stream room seed 0x004A exited 0", p_water.returncode, 0, p_water.stderr.strip())
+        rec.invariant("walkable tile 0x13 renders as 'w' (not solid '#' wall)", " w " in p_water.stdout, "seed 0x004A water stream")
+
 
 def _assert_four_way_case(
     layout: th.GameModelLayout,

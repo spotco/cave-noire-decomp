@@ -546,6 +546,7 @@ static char terrain_glyph(uint8_t raw, uint8_t ov_item) {
         case TILE_CRUMBLE:     return '~';
         case TILE_STAIRS_DOWN: return '>';
         case TILE_EXIT_DOOR:   return 'E';
+        case 0x13u:            return 'w'; /* Shallow walkable water stream (Bank 0 $2D8B class 0x01) */
         case TILE_BRIDGE_A:
         case TILE_BRIDGE_B:
         case TILE_BRIDGE_C:    return '-';
@@ -556,6 +557,7 @@ static char terrain_glyph(uint8_t raw, uint8_t ov_item) {
         case TILE_CRACK:
         case TILE_CRACK_RAW:   return ':';
         case TILE_WARP:        return '*';
+        case TILE_DARK_FOG:    return '.';
         case TILE_FAIRY_CAGE:  return 'F';
         case 0x24u: case 0x25u: case 0x26u: case 0x27u: case 0x28u: case 0x29u:
             return '.';
@@ -586,6 +588,39 @@ static const CnMonsterView *find_monster_cell(
     return NULL;
 }
 
+static const char *cell_ansi_color(
+    bool is_player, bool is_cloaked, bool is_cur, bool dark,
+    const CnMonsterView *mv, uint8_t raw_tile, uint8_t ov_item
+) {
+    if (is_cur) return "\033[1;33m";       /* Bright yellow targeting/aim bracket */
+    if (is_player) return is_cloaked ? "\033[2;36m" : "\033[1;32m"; /* Green / dim cyan */
+    if (dark) return (mv != NULL) ? "\033[1;35m" : "\033[90m";      /* Magenta eyes / dark gray fog */
+    if (mv != NULL) return (mv->is_sleeping_mimic != 0u) ? "\033[1;33m" : "\033[1;31m"; /* Red monster */
+    if ((raw_tile & DUNGEON_OVERLAY_FLAG) != 0u) {
+        return ((ov_item & DUNGEON_CHEST_CLOSED_BIT) != 0u) ? "\033[1;33m" : "\033[33m";
+    }
+    switch (raw_tile) {
+        case 0x13u:            return "\033[1;36m"; /* Cyan shallow water */
+        case TILE_LAVA_A:
+        case TILE_LAVA_B:
+        case TILE_LAVA_PIER:   return "\033[31m";   /* Red lava */
+        case TILE_STAIRS_DOWN:
+        case TILE_EXIT_DOOR:   return "\033[1;37m"; /* Bright white stairs/exit */
+        case TILE_WARP:
+        case TILE_FAIRY_CAGE:  return "\033[1;35m"; /* Bright magenta warp/fairy */
+        case TILE_HOLE:
+        case TILE_PILLAR_BODY:
+        case TILE_CRUMBLE:
+        case TILE_CRUMBLED:
+        case TILE_CRACK:
+        case TILE_CRACK_RAW:   return "\033[33m";   /* Yellow hazards */
+        case TILE_FLOOR:
+        case 0x24u: case 0x25u: case 0x26u: case 0x27u: case 0x28u: case 0x29u:
+                               return "\033[2m";    /* Dim floor dots */
+        default:               return "\033[90m";   /* Gray walls / boulders */
+    }
+}
+
 static void render_dungeon(
     const CnGame *g,
     const CnSessionView *sv,
@@ -594,7 +629,8 @@ static void render_dungeon(
     const CnInventoryView *iv,
     const CnUiView *uv,
     const CnDungeonView *dv,
-    const EventLog *log
+    const EventLog *log,
+    bool use_ansi
 ) {
     CnRoomView rv;
     CnMonsterView mons[DUNGEON_MAX_MONSTERS];
@@ -603,15 +639,18 @@ static void render_dungeon(
     bool show_cursor = (sv->substate == SUBSTATE_TARGET_ADJ ||
                         sv->substate == SUBSTATE_AIM_CURSOR ||
                         sv->substate == SUBSTATE_ADJ_ITEM);
+    const char *eol = use_ansi ? "\033[K\n" : "\n";
     char pname[MODEL_NAME_LEN + 1u];
 
     decode_player_name(pv->name, pname);
     mcount = cn_view_monsters(g, pv->active_room, mons, DUNGEON_MAX_MONSTERS);
 
-    printf("=== CAVE NOIRE [DUNGEON] %s | %s L%u B%uF/%uF | Room %u/%u | Turn %u ===\n",
+    printf("%s=== CAVE NOIRE [DUNGEON] %s | %s L%u B%uF/%uF | Room %u/%u | Turn %u ===%s%s",
+           use_ansi ? "\033[1;37m" : "",
            pname, quest_name(qv->quest_type), (unsigned)qv->quest_level,
            (unsigned)sv->current_floor, (unsigned)qv->max_floor,
-           (unsigned)pv->active_room, (unsigned)dv->room_count, (unsigned)sv->turn_count);
+           (unsigned)pv->active_room, (unsigned)dv->room_count, (unsigned)sv->turn_count,
+           use_ansi ? "\033[0m" : "", eol);
 
     printf("HP:%2u/%-2u  ATK:%2u(%2u)  DEF:%2u(%2u)  LCK:%2u  Goal:%u/%u%s",
            (unsigned)pv->hp, (unsigned)pv->max_hp,
@@ -627,20 +666,23 @@ static void render_dungeon(
     if (pv->warning_flags & WORLD_WARN_SECRET_NEAR) printf("  [? SECRET]");
     if (pv->warning_flags & WORLD_WARN_CRACK_AHEAD) printf("  [!! CRACK]");
     if (pv->warning_flags & WORLD_WARN_TRAP_FLOOR)  printf("  [! CRUMBLE]");
-    printf("\n");
+    printf("%s", eol);
 
-    printf("+------------------------------+  +- FLOOR MAP ------+\n");
+    printf("+------------------------------+  +- FLOOR MAP ------+%s", eol);
     for (r = 0u; r < DUNGEON_ROOM_ROWS; r++) {
         printf("|");
         for (c = 0u; c < DUNGEON_ROOM_COLS; c++) {
             bool is_cur = (show_cursor && uv->cursor_row == r && uv->cursor_col == c);
+            bool is_player = (pv->row == r && pv->col == c);
+            bool dark = have_room && cn_room_view_is_dark(&rv, r, c);
+            const CnMonsterView *mv = have_room ? find_monster_cell(mons, mcount, r, c) : NULL;
+            uint8_t raw_tile = have_room ? rv.tiles[r][c] : 0u;
+            uint8_t ov_item  = have_room ? rv.overlay_items[r][c] : 0u;
             char left = is_cur ? '[' : ' ';
             char right = is_cur ? ']' : ' ';
             char ch = ' ';
             if (have_room) {
-                bool dark = cn_room_view_is_dark(&rv, r, c);
-                const CnMonsterView *mv = find_monster_cell(mons, mcount, r, c);
-                if (pv->row == r && pv->col == c) {
+                if (is_player) {
                     ch = '@';
                     if (!is_cur) {
                         if (pv->active_buff == BUFF_CLOAK) {
@@ -660,10 +702,17 @@ static void render_dungeon(
                 } else if (mv != NULL) {
                     ch = monster_glyph(mv);
                 } else {
-                    ch = terrain_glyph(rv.tiles[r][c], rv.overlay_items[r][c]);
+                    ch = terrain_glyph(raw_tile, ov_item);
                 }
             }
-            printf("%c%c%c", left, ch, right);
+            if (use_ansi) {
+                const char *col = cell_ansi_color(
+                    is_player, pv->active_buff == BUFF_CLOAK, is_cur, dark, mv, raw_tile, ov_item
+                );
+                printf("%s%c%c%c\033[0m", col, left, ch, right);
+            } else {
+                printf("%c%c%c", left, ch, right);
+            }
         }
         printf("|  | ");
         for (c = 0u; c < DUNGEON_GRID_DIM; c++) {
@@ -671,45 +720,45 @@ static void render_dungeon(
             if (rid == 0u) {
                 printf(". ");
             } else if (rid == pv->active_room) {
-                printf("@ ");
+                printf("%s@ %s", use_ansi ? "\033[1;32m" : "", use_ansi ? "\033[0m" : "");
             } else if (rid == dv->stairs_room) {
-                printf("> ");
+                printf("%s> %s", use_ansi ? "\033[1;37m" : "", use_ansi ? "\033[0m" : "");
             } else if (rid == dv->exit_room && qv->quest_complete) {
-                printf("E ");
+                printf("%sE %s", use_ansi ? "\033[1;33m" : "", use_ansi ? "\033[0m" : "");
             } else {
                 printf("%u ", (unsigned)rid);
             }
         }
-        printf("|\n");
+        printf("|%s", eol);
     }
-    printf("+------------------------------+  +------------------+\n");
+    printf("+------------------------------+  +------------------+%s", eol);
 
     /* Active substate / popup / item menu */
     if (sv->substate == SUBSTATE_ITEM_MENU) {
-        printf("[ITEM MENU] %sUse   %sDrop   %sClose   (A=Select, B=Cancel)\n",
+        printf("[ITEM MENU] %sUse   %sDrop   %sClose   (A=Select, B=Cancel)%s",
                (iv->menu_action == ITEM_ACTION_USE) ? ">" : " ",
                (iv->menu_action == ITEM_ACTION_DROP) ? ">" : " ",
-               (iv->menu_action == ITEM_ACTION_CLOSE) ? ">" : " ");
+               (iv->menu_action == ITEM_ACTION_CLOSE) ? ">" : " ", eol);
     } else if (sv->substate == SUBSTATE_ITEM_SLOT) {
-        printf("[ITEM %s] Choose slot (Arrows=Move, A=Confirm, B=Back)\n",
-               (iv->menu_action == ITEM_ACTION_DROP) ? "DROP" : "USE");
+        printf("[ITEM %s] Choose slot (Arrows=Move, A=Confirm, B=Back)%s",
+               (iv->menu_action == ITEM_ACTION_DROP) ? "DROP" : "USE", eol);
     } else if (sv->substate == SUBSTATE_TARGET_ADJ) {
-        printf("[TARGET] %s at (%u,%u) (A=Act, B=Cancel)\n",
-               target_kind_str(uv->target_kind), (unsigned)uv->cursor_row, (unsigned)uv->cursor_col);
+        printf("[TARGET] %s at (%u,%u) (A=Act, B=Cancel)%s",
+               target_kind_str(uv->target_kind), (unsigned)uv->cursor_row, (unsigned)uv->cursor_col, eol);
     } else if (sv->substate == SUBSTATE_AIM_CURSOR || sv->substate == SUBSTATE_ADJ_ITEM) {
-        printf("[AIM %s] Cursor (%u,%u) (Arrows=Move, A=Confirm, B=Cancel)\n",
-               item_name(iv->pending_item_id), (unsigned)uv->cursor_row, (unsigned)uv->cursor_col);
+        printf("[AIM %s] Cursor (%u,%u) (Arrows=Move, A=Confirm, B=Cancel)%s",
+               item_name(iv->pending_item_id), (unsigned)uv->cursor_row, (unsigned)uv->cursor_col, eol);
     } else if (sv->substate == SUBSTATE_POPUP) {
         if (sv->popup_kind == POPUP_PICKUP_GOLD) {
-            printf("[POPUP] Picked up Gold! (Press A/B)\n");
+            printf("[POPUP] Picked up Gold! (Press A/B)%s", eol);
         } else if (sv->popup_kind == POPUP_PICKUP_ITEM) {
-            printf("[POPUP] Found %s! (Press A)\n", item_name(iv->pending_pickup_id));
+            printf("[POPUP] Found %s! (Press A)%s", item_name(iv->pending_pickup_id), eol);
         } else if (sv->popup_kind == POPUP_STAT) {
-            printf("[POPUP] Stats updated! HP:%u/%u ATK:%u DEF:%u LCK:%u (Press A/B)\n",
+            printf("[POPUP] Stats updated! HP:%u/%u ATK:%u DEF:%u LCK:%u (Press A/B)%s",
                    (unsigned)pv->hp, (unsigned)pv->max_hp, (unsigned)pv->eff_attack,
-                   (unsigned)pv->eff_defense, (unsigned)pv->lucky);
+                   (unsigned)pv->eff_defense, (unsigned)pv->lucky, eol);
         } else if (sv->popup_kind == POPUP_ORB_SCAN) {
-            printf("[POPUP] Orb glow result=%u (Press A/B)\n", (unsigned)iv->last_orb_scan_result);
+            printf("[POPUP] Orb glow result=%u (Press A/B)%s", (unsigned)iv->last_orb_scan_result, eol);
         }
     }
 
@@ -718,43 +767,45 @@ static void render_dungeon(
     for (i = 0u; i < MODEL_INVENTORY_SIZE; i++) {
         bool sel = (sv->substate == SUBSTATE_ITEM_SLOT && iv->menu_cursor == i);
         printf("%s%u:%-8s%s", sel ? "[" : " ", (unsigned)(i + 1u), item_name(iv->slots[i]), sel ? "]" : " ");
-        if (i == 3u) printf("\n                 ");
+        if (i == 3u) printf("%s                 ", eol);
     }
-    printf("\n");
+    printf("%s", eol);
 
     /* Active room monsters */
     printf("Room Monsters (%u): ", (unsigned)mcount);
     if (mcount == 0u) {
-        printf("(none)\n");
+        printf("(none)%s", eol);
     } else {
-        printf("\n");
+        printf("%s", eol);
         for (i = 0u; i < mcount; i++) {
             const CnMonsterView *mv = &mons[i];
-            printf("  %c %-9s #%u HP:%2u ATK:%2u DEF:%2u pos:(%u,%u) %ux%u%s\n",
+            printf("  %c %-9s #%u HP:%2u ATK:%2u DEF:%2u pos:(%u,%u) %ux%u%s%s",
                    monster_glyph(mv),
                    mv->is_sleeping_mimic ? "Chest?" : monster_class_name(mv->class_id),
                    (unsigned)mv->slot, (unsigned)mv->hp, (unsigned)mv->attack, (unsigned)mv->defense,
                    (unsigned)mv->row, (unsigned)mv->col, (unsigned)mv->width, (unsigned)mv->height,
-                   mv->is_sleeping_mimic ? " [SLEEPING]" : "");
+                   mv->is_sleeping_mimic ? " [SLEEPING]" : "", eol);
         }
     }
 
     if (log != NULL && log->count > 0u) {
-        printf("Events:\n");
+        printf("Events:%s", eol);
         for (i = 0u; i < log->count; i++) {
-            printf("  - %s\n", log->lines[i]);
+            printf("  - %s%s", log->lines[i], eol);
         }
     }
-    printf("Keys: WASD/Arrows=Move  Z/Enter=A(Menu/Act)  X/Esc=B(Wait/Cancel)  Q=Quit\n");
+    printf("Legend: @=You w=Water ^=Lava O=Hole ~=Crumble >=Stairs E=Exit $=Chest A-Z=Monsters%s", eol);
+    printf("Keys: WASD/Arrows=Move  Z/Enter=A(Menu/Act)  X/Esc=B(Wait/Cancel)  Q=Quit%s", eol);
 }
 
-static void render_screen(const CnGame *g, const CnGameData *data, const EventLog *log, bool clear_ansi) {
+static void render_screen(const CnGame *g, const CnGameData *data, const EventLog *log, bool use_ansi) {
     CnSessionView sv;
     CnPlayerView pv;
     CnQuestView qv;
     CnInventoryView iv;
     CnUiView uv;
     CnDungeonView dv;
+    const char *eol = use_ansi ? "\033[K\n" : "\n";
     char pname[MODEL_NAME_LEN + 1u];
     uint8_t i, r, c;
 
@@ -766,24 +817,25 @@ static void render_screen(const CnGame *g, const CnGameData *data, const EventLo
     (void)cn_view_dungeon(g, &dv);
     decode_player_name(pv.name, pname);
 
-    if (clear_ansi) {
-        printf("\033[2J\033[H");
+    if (use_ansi) {
+        /* Home cursor in-place inside alternate screen buffer (zero scrollback spam). */
+        fputs("\033[H", stdout);
     }
 
     switch (sv.scene) {
         case SCENE_TITLE:
-            printf("================================================\n");
-            printf("           CAVE NOIRE (Portable Core TUI)       \n");
-            printf("================================================\n");
-            printf("  Save status: %s\n", sv.sram_valid ? "Valid 512B Save Loaded" : "Fresh Session");
-            printf("  Press Z / Enter (A) or P (Start) to begin.\n");
-            printf("  Press Q to quit.\n");
+            printf("================================================%s", eol);
+            printf("           CAVE NOIRE (Portable Core TUI)       %s", eol);
+            printf("================================================%s", eol);
+            printf("  Save status: %s%s", sv.sram_valid ? "Valid 512B Save Loaded" : "Fresh Session", eol);
+            printf("  Press Z / Enter (A) or P (Start) to begin.%s", eol);
+            printf("  Press Q to quit.%s", eol);
             break;
 
         case SCENE_GUILD:
-            printf("=== GUILD HALL ===\n");
-            printf("  Hero: %s (%s)\n", pname, (pv.avatar == AVATAR_PENTARO) ? "Pentaro" : "Hinako");
-            printf("  Progress: Monster=L%u%s  Gold=L%u%s  Orb=L%u%s  Fairy=L%u%s\n",
+            printf("=== GUILD HALL ===%s", eol);
+            printf("  Hero: %s (%s)%s", pname, (pv.avatar == AVATAR_PENTARO) ? "Pentaro" : "Hinako", eol);
+            printf("  Progress: Monster=L%u%s  Gold=L%u%s  Orb=L%u%s  Fairy=L%u%s%s",
                    (unsigned)(qv.unlocked_level[0] >= MODEL_MASTER_CLEARED ? 10u : qv.unlocked_level[0]),
                    qv.unlocked_level[0] >= MODEL_MASTER_CLEARED ? "*" : "",
                    (unsigned)(qv.unlocked_level[1] >= MODEL_MASTER_CLEARED ? 10u : qv.unlocked_level[1]),
@@ -791,34 +843,34 @@ static void render_screen(const CnGame *g, const CnGameData *data, const EventLo
                    (unsigned)(qv.unlocked_level[2] >= MODEL_MASTER_CLEARED ? 10u : qv.unlocked_level[2]),
                    qv.unlocked_level[2] >= MODEL_MASTER_CLEARED ? "*" : "",
                    (unsigned)(qv.unlocked_level[3] >= MODEL_MASTER_CLEARED ? 10u : qv.unlocked_level[3]),
-                   qv.unlocked_level[3] >= MODEL_MASTER_CLEARED ? "*" : "");
-            printf("\n  %s Quest\n",  (uv.guild_cursor == GUILD_OPTION_QUEST)  ? ">" : " ");
-            printf("  %s Config\n", (uv.guild_cursor == GUILD_OPTION_CONFIG) ? ">" : " ");
+                   qv.unlocked_level[3] >= MODEL_MASTER_CLEARED ? "*" : "", eol);
+            printf("%s  %s Quest%s", eol, (uv.guild_cursor == GUILD_OPTION_QUEST)  ? ">" : " ", eol);
+            printf("  %s Config%s", (uv.guild_cursor == GUILD_OPTION_CONFIG) ? ">" : " ", eol);
             break;
 
         case SCENE_CONFIG_MENU:
-            printf("=== CONFIG MENU ===\n");
-            printf("  %s Exit to Guild\n", (uv.config_option == CONFIG_OPT_EXIT)   ? ">" : " ");
-            printf("  %s Rename Hero\n",   (uv.config_option == CONFIG_OPT_RENAME) ? ">" : " ");
-            printf("  %s Erase All\n",     (uv.config_option == CONFIG_OPT_ERASE)  ? ">" : " ");
+            printf("=== CONFIG MENU ===%s", eol);
+            printf("  %s Exit to Guild%s", (uv.config_option == CONFIG_OPT_EXIT)   ? ">" : " ", eol);
+            printf("  %s Rename Hero%s",   (uv.config_option == CONFIG_OPT_RENAME) ? ">" : " ", eol);
+            printf("  %s Erase All%s",     (uv.config_option == CONFIG_OPT_ERASE)  ? ">" : " ", eol);
             if (uv.config_confirm != CONFIG_CONFIRM_NONE) {
-                printf("\n  Confirm?  %s OK   %s NO\n",
+                printf("%s  Confirm?  %s OK   %s NO%s", eol,
                        (uv.config_confirm == CONFIG_CONFIRM_OK) ? ">" : " ",
-                       (uv.config_confirm == CONFIG_CONFIRM_NO) ? ">" : " ");
+                       (uv.config_confirm == CONFIG_CONFIRM_NO) ? ">" : " ", eol);
             }
             break;
 
         case SCENE_CONFIG_AVATAR:
-            printf("=== SELECT AVATAR ===\n");
-            printf("  %s Pentaro   %s Hinako\n",
+            printf("=== SELECT AVATAR ===%s", eol);
+            printf("  %s Pentaro   %s Hinako%s",
                    (pv.avatar == AVATAR_PENTARO) ? ">" : " ",
-                   (pv.avatar == AVATAR_HINAKO)  ? ">" : " ");
-            printf("  (Left/Right to choose, A to confirm)\n");
+                   (pv.avatar == AVATAR_HINAKO)  ? ">" : " ", eol);
+            printf("  (Left/Right to choose, A to confirm)%s", eol);
             break;
 
         case SCENE_CONFIG_NAME:
-            printf("=== NAME ENTRY ===\n");
-            printf("  Name: [%s] (cursor=%u)\n\n", pname, (unsigned)pv.name_len);
+            printf("=== NAME ENTRY ===%s", eol);
+            printf("  Name: [%s] (cursor=%u)%s%s", pname, (unsigned)pv.name_len, eol, eol);
             for (r = 0u; r < 4u; r++) {
                 printf("  ");
                 for (c = 0u; c < 15u; c++) {
@@ -832,9 +884,9 @@ static void render_screen(const CnGame *g, const CnGameData *data, const EventLo
                         printf("%s%c%s", sel ? "[" : " ", ch, sel ? "]" : " ");
                     }
                 }
-                printf("\n");
+                printf("%s", eol);
             }
-            printf("  (Arrows=Move, A=Type/END, B=Backspace)\n");
+            printf("  (Arrows=Move, A=Type/END, B=Backspace)%s", eol);
             break;
 
         case SCENE_QUEST_SELECT:
@@ -847,68 +899,72 @@ static void render_screen(const CnGame *g, const CnGameData *data, const EventLo
             uint8_t unl_lvl = qv.unlocked_level[qidx];
             uint8_t max_fl  = cn_data_max_floor(data, qk, sel_lvl);
             uint8_t tgt     = cn_data_quest_target(qk, sel_lvl);
-            printf("=== %s ===\n", (sv.scene == SCENE_LEVEL_SELECT) ? "LEVEL SELECT" : "QUEST SELECT");
-            printf("  %s[2] Gold   (L%u)     %s[3] Orb    (L%u)\n",
+            printf("=== %s ===%s", (sv.scene == SCENE_LEVEL_SELECT) ? "LEVEL SELECT" : "QUEST SELECT", eol);
+            printf("  %s[2] Gold   (L%u)     %s[3] Orb    (L%u)%s",
                    (qk == QUEST_GOLD) ? ">" : " ", (unsigned)qv.selected_level[1],
-                   (qk == QUEST_ORB)  ? ">" : " ", (unsigned)qv.selected_level[2]);
-            printf("  %s[1] Monster(L%u)     %s[4] Fairy  (L%u)\n\n",
+                   (qk == QUEST_ORB)  ? ">" : " ", (unsigned)qv.selected_level[2], eol);
+            printf("  %s[1] Monster(L%u)     %s[4] Fairy  (L%u)%s%s",
                    (qk == QUEST_MONSTER) ? ">" : " ", (unsigned)qv.selected_level[0],
-                   (qk == QUEST_FAIRY)   ? ">" : " ", (unsigned)qv.selected_level[3]);
-            printf("  Selected: %s Quest | Level %u (Unlocked %u%s) | Target: %u | Floors: %u\n",
+                   (qk == QUEST_FAIRY)   ? ">" : " ", (unsigned)qv.selected_level[3], eol, eol);
+            printf("  Selected: %s Quest | Level %u (Unlocked %u%s) | Target: %u | Floors: %u%s",
                    quest_name(qk), (unsigned)sel_lvl,
                    (unsigned)(unl_lvl >= MODEL_MASTER_CLEARED ? 10u : unl_lvl),
                    (unl_lvl >= MODEL_MASTER_CLEARED) ? " MASTER*" : "",
-                   (unsigned)tgt, (unsigned)max_fl);
+                   (unsigned)tgt, (unsigned)max_fl, eol);
             break;
         }
 
         case SCENE_QUEST_CONFIRM:
-            printf("=== MISSION SCROLL ===\n");
-            printf("  Quest:  %s (Level %u)\n", quest_name(qv.quest_type), (unsigned)qv.quest_level);
-            printf("  Goal:   %u\n", (unsigned)qv.quest_target);
-            printf("\n  %s OK     %s NO\n",
+            printf("=== MISSION SCROLL ===%s", eol);
+            printf("  Quest:  %s (Level %u)%s", quest_name(qv.quest_type), (unsigned)qv.quest_level, eol);
+            printf("  Goal:   %u%s", (unsigned)qv.quest_target, eol);
+            printf("%s  %s OK     %s NO%s", eol,
                    (uv.confirm_cursor == CONFIRM_OPTION_OK) ? ">" : " ",
-                   (uv.confirm_cursor == CONFIRM_OPTION_NO) ? ">" : " ");
+                   (uv.confirm_cursor == CONFIRM_OPTION_NO) ? ">" : " ", eol);
             break;
 
         case SCENE_CHARACTER_SHEET:
-            printf("=== CHARACTER SHEET ===\n");
-            printf("  Hero: %s (%s)\n", pname, (pv.avatar == AVATAR_PENTARO) ? "Pentaro" : "Hinako");
-            printf("  HP: %u/%u   ATK: %u   DEF: %u   LCK: %u\n",
+            printf("=== CHARACTER SHEET ===%s", eol);
+            printf("  Hero: %s (%s)%s", pname, (pv.avatar == AVATAR_PENTARO) ? "Pentaro" : "Hinako", eol);
+            printf("  HP: %u/%u   ATK: %u   DEF: %u   LCK: %u%s",
                    (unsigned)pv.hp, (unsigned)pv.max_hp,
-                   (unsigned)pv.attack, (unsigned)pv.defense, (unsigned)pv.lucky);
-            printf("  Press A to receive starting items...\n");
+                   (unsigned)pv.attack, (unsigned)pv.defense, (unsigned)pv.lucky, eol);
+            printf("  Press A to receive starting items...%s", eol);
             break;
 
         case SCENE_ITEM_LOADOUT:
         case SCENE_DUNGEON_READY:
-            printf("=== STARTING ITEM LOADOUT ===\n");
+            printf("=== STARTING ITEM LOADOUT ===%s", eol);
             for (i = 0u; i < MODEL_STARTING_ITEMS; i++) {
                 if (i < uv.loadout_revealed) {
-                    printf("  [%u] %s\n", (unsigned)(i + 1u), item_name(iv.slots[i]));
+                    printf("  [%u] %s%s", (unsigned)(i + 1u), item_name(iv.slots[i]), eol);
                 } else {
-                    printf("  [%u] ...\n", (unsigned)(i + 1u));
+                    printf("  [%u] ...%s", (unsigned)(i + 1u), eol);
                 }
             }
             if (uv.loadout_revealed >= MODEL_STARTING_ITEMS) {
-                printf("  Press A to enter the dungeon!\n");
+                printf("  Press A to enter the dungeon!%s", eol);
             }
             break;
 
         case SCENE_DUNGEON:
-            render_dungeon(g, &sv, &pv, &qv, &iv, &uv, &dv, log);
+            render_dungeon(g, &sv, &pv, &qv, &iv, &uv, &dv, log, use_ansi);
             break;
 
         default:
-            printf("=== SCENE %u ===\n", (unsigned)sv.scene);
+            printf("=== SCENE %u ===%s", (unsigned)sv.scene, eol);
             break;
     }
 
     if (sv.scene != SCENE_DUNGEON && log != NULL && log->count > 0u) {
-        printf("\nEvents:\n");
+        printf("%sEvents:%s", eol, eol);
         for (i = 0u; i < log->count; i++) {
-            printf("  - %s\n", log->lines[i]);
+            printf("  - %s%s", log->lines[i], eol);
         }
+    }
+    if (use_ansi) {
+        /* Erase any remaining rows below the rendered frame, then flush in one write. */
+        fputs("\033[J", stdout);
     }
     fflush(stdout);
 }
@@ -942,6 +998,38 @@ static uint8_t parse_action_mask(const char *action) {
         else if (strcmp(tok, "start") == 0)  mask |= INPUT_START;
     }
     return mask;
+}
+
+static char g_tui_outbuf[16384];
+static bool g_alt_screen_active = false;
+
+static void tui_term_leave(void) {
+    if (g_alt_screen_active) {
+        fputs("\033[0m\033[?25h\033[?1049l", stdout);
+        fflush(stdout);
+        g_alt_screen_active = false;
+    }
+}
+
+static void tui_term_enter(bool use_ansi) {
+    if (!use_ansi) return;
+#ifdef _WIN32
+    {
+        HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
+        DWORD mode = 0u;
+#ifndef ENABLE_VIRTUAL_TERMINAL_PROCESSING
+#define ENABLE_VIRTUAL_TERMINAL_PROCESSING 0x0004u
+#endif
+        if (h != INVALID_HANDLE_VALUE && GetConsoleMode(h, &mode)) {
+            SetConsoleMode(h, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+        }
+    }
+#endif
+    setvbuf(stdout, g_tui_outbuf, _IOFBF, sizeof(g_tui_outbuf));
+    fputs("\033[?1049h\033[?25l\033[2J\033[H", stdout);
+    fflush(stdout);
+    g_alt_screen_active = true;
+    atexit(tui_term_leave);
 }
 
 #ifndef _WIN32
@@ -1275,6 +1363,7 @@ int main(int argc, char **argv) {
 #ifndef _WIN32
         term_enable_raw();
 #endif
+        tui_term_enter(!plain_mode);
         for (;;) {
             CnSessionView sv;
             CnUiView uv;
