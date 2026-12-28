@@ -226,10 +226,11 @@ static void step_title(GameModel *m, uint8_t pressed) {
 }
 
 static void step_guild(GameModel *m, uint8_t pressed) {
-    if (pressed & INPUT_UP) {
-        m->ui.guild_cursor = GUILD_OPTION_QUEST;
-    } else if (pressed & INPUT_DOWN) {
-        m->ui.guild_cursor = GUILD_OPTION_CONFIG;
+    /* Exact Bank 1 $64DC / $6505 = {$42,$00,$01,$41}: UP/DOWN wrap between 0 (Quest) and 1 (Config). */
+    if (pressed & (INPUT_UP | INPUT_DOWN)) {
+        m->ui.guild_cursor = (m->ui.guild_cursor == GUILD_OPTION_QUEST)
+            ? GUILD_OPTION_CONFIG
+            : GUILD_OPTION_QUEST;
     } else if (pressed & INPUT_A) {
         if (m->ui.guild_cursor == GUILD_OPTION_QUEST) {
             /* Exact Bank 0 $07EE-$07F1: fill default name if blank, restore last quest cursor ($A007). */

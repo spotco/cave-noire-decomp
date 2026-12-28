@@ -126,14 +126,15 @@ static void test_quest_map_and_level_clamping(void) {
     check_exact("init_scene_title", m.scene == SCENE_TITLE, "must start on SCENE_TITLE");
     check_exact("title_start_to_guild", menu_step(&m, INPUT_START) && m.scene == SCENE_GUILD, "Start -> Guild");
 
-    /* Guild Up/Down clamping */
+    /* Guild Up/Down wrapping (exact Bank 1 $64DC / $6505 = {$42,$00,$01,$41}) */
     menu_step(&m, INPUT_UP);
-    check_exact("guild_up_clamps_0", m.ui.guild_cursor == GUILD_OPTION_QUEST, "Up stays 0");
+    check_exact("guild_up_wraps_0_to_1", m.ui.guild_cursor == GUILD_OPTION_CONFIG, "Up from 0 wraps -> 1");
     menu_step(&m, INPUT_DOWN);
-    check_exact("guild_down_to_1", m.ui.guild_cursor == GUILD_OPTION_CONFIG, "Down -> 1");
+    check_exact("guild_down_wraps_1_to_0", m.ui.guild_cursor == GUILD_OPTION_QUEST, "Down from 1 wraps -> 0");
     menu_step(&m, INPUT_DOWN);
-    check_exact("guild_down_clamps_1", m.ui.guild_cursor == GUILD_OPTION_CONFIG, "Down stays 1");
+    check_exact("guild_down_0_to_1", m.ui.guild_cursor == GUILD_OPTION_CONFIG, "Down from 0 -> 1");
     menu_step(&m, INPUT_UP);
+    check_exact("guild_up_1_to_0", m.ui.guild_cursor == GUILD_OPTION_QUEST, "Up from 1 -> 0");
     menu_step(&m, INPUT_A);
     check_exact("guild_a_to_qsel", m.scene == SCENE_QUEST_SELECT, "A -> Quest Select");
 

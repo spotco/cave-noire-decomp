@@ -128,23 +128,44 @@ Both builds are **strictly test-only** and never replace the unmodified referenc
 6. **C Visual — Orb Scan / Active Item / Poison / Buff HUD (`c_src/dungeon_view.c`, `c_src/items_sram.c`, `c_src/game_turn.c`):** Ported `Call_000_2c45` (`$8A80`/`$8AC0`), `Call_000_2bc2` (`$AC..$AF`, `$96..$99` + `$9A2C`, `$A8..$AB` + vertical `$9A0F/$9A2F`), and `Call_000_330d` overhead orb sprite (`$70/$74/$78`) -> full-screen `0/23,040 px` Orb Scan with zero HUD mask. Regression: `dual_parity` `P3-V3` + `step3_5_1_hardening` S3.
 7. **C Visual — HUD Face Tile `$92..$95` Condition (`c_src/dungeon_view.c`):** Caught by P2 Q2 `0x1991` step 33. `$92..$95` is driven by transient monster-turn `$C108` bit 0, not `quest_complete` (`$C103`). Fixed to keep `$8E..$91` on settled player turns. Regression: `dual_parity` P2 Q2.
 8. **C Visual — Overhead Warning & Orb Sprite Palette `OBP1` (`c_src/dungeon_view.c`):** Caught by P5 Q2 `0x0105` step 10. `Call_000_332d` (`$334C`) uses `attr = 0x10` (`OBP1`), not `0x00` (`OBP0`). Regression: `dual_parity` P5 Q2.
+9. **C Gameplay/Menu — Guild Cursor Wrapping (`c_src/menu_logic.c`):** Caught immediately by paired interactive play (`play_paired.py` step 16 `UP` on Quest). Bank 1 `$64DC`/`$6505 = {$42, $00, $01, $41}` wraps `UP`/`DOWN` between `0` (Quest) and `1` (Config) instead of clamping. Fixed `step_guild()` and added mandatory regressions in `c_src/tests/test_menu_logic.c` and `tools/verify_paired_play.py` (`PP1`).
 
 ---
 
 ## 4. Commands, Coverage by Quest & Seed, and Negative Controls
 
 ### Exact Commands
-- **Normal Development Regression Gate (includes fast `dual_parity`):**
+- **Normal Development Regression Gate (26 mandatory suites, fail-closed; includes `dual_parity`, `paired_play`, and `runner_gate_check`):**
   ```bash
   python tools/run_tests.py
   ```
-- **Focused Dual-Parity Fast Gate (`43` checks across 6 scenarios, ~35s):**
+- **Partial Fast Run (skips PyBoy suites; explicitly labeled PARTIAL RUN, NOT the full gate):**
   ```bash
-  python tools/verify_dual_parity.py --seed 0x1991
+  python tools/run_tests.py --fast
   ```
-- **Broader Reproducible Seed Sweep (`51` checks across 16 uninterrupted cold-boot traces / 10 seeds, ~90s):**
+- **Default Paired Interactive Development Play (side-by-side `GB_C_DET` + `ASM_DET`):**
   ```bash
-  python tools/verify_dual_parity.py --sweep 8
+  python tools/play_paired.py
+  # or from c_src/:
+  cd c_src && make play
+  ```
+- **Paired Interactive Options & Explicit Diagnostic Modes:**
+  ```bash
+  python tools/play_paired.py --seed 0x0105 --visuals fast   # custom seed & fast incremental visuals (default)
+  python tools/play_paired.py --visuals full                 # full animation-cycle framebuffer sweep
+  python tools/play_paired.py --visuals off                  # state + RNG parity only (recorded in policy)
+  python tools/play_paired.py --tui                          # terminal keyboard mode (no GUI window)
+  python tools/play_paired.py --script "a,a,a,a,a,a,up,up"   # scripted run via same PairedParitySession engine
+  python tools/play_paired.py --replay "<bundle_dir>"        # cold-boot verbatim replay of a saved failure bundle
+  python tools/play_paired.py --mode standalone-c            # explicit diagnostic: release C ROM (natural RNG)
+  python tools/play_paired.py --mode standalone-asm          # explicit diagnostic: unmodified ASM ROM (natural RNG)
+  ```
+- **Focused Dual-Parity & Paired-Play Verification Suites:**
+  ```bash
+  python tools/verify_dual_parity.py --seed 0x1991           # 43 checks across 6 scenarios (~45s)
+  python tools/verify_dual_parity.py --sweep 8               # 51 checks across 16 traces / 10 seeds (~90s)
+  python tools/verify_paired_play.py                         # 31 checks across 5 scenarios (~11s)
+  python tools/verify_runner_gate.py                         # 31 runner fail-closed negative controls (~5s)
   ```
 
 ### Uninterrupted Cold-Boot Coverage (`P2` + `P5 --sweep 8`, ZERO Mid-Run State/RNG Interventions)
@@ -183,7 +204,26 @@ Both builds are **strictly test-only** and never replace the unmodified referenc
 
 ---
 
-## 5. Remaining Limitations & Standing Policy
+## 5. Default Paired Interactive Development (`tools/play_paired.py`)
+
+`tools/paired_session.py` (`PairedParitySession`) and `tools/play_paired.py` make deterministic dual parity the default interactive development launch path:
+
+- **Default Behavior (`--mode paired`):** Launches a side-by-side Tk window (`GB_C_DET` left, `ASM_DET` right, 3x scale) with a live telemetry bar (seed, step, scene/phase, player/floor/HP, RNG state & call count, visual tier, and per-action latency). Fails closed immediately if deterministic ROMs or `_g_det_rng_log` symbols are missing (never silently falls back to standalone).
+- **Explicit Diagnostic Modes:** `--mode standalone-c` / `--mode natural-rng-c` runs unmodified release `c_src/cave_noire_c.gb` (verified to exclude `_g_det_rng_log`), and `--mode standalone-asm` / `--mode natural-rng-asm` runs unmodified bit-identical `src/game.gb`.
+- **Fail-Closed Discrepancy Handling & Verbatim Replay:** Halts immediately on any state, RNG call-stream, visual, instrumentation, overflow, or timeout error; writes a complete schema-v3 failure bundle under `scratch/test_failures/paired_play/` (git commit, ROM SHA-256 hashes, seed, initial SRAM, comparison policy, complete `action_history`, diffs, paired screenshots + diff heatmap, paired savestates, and exact `--replay` command). Verified end-to-end by `tools/verify_paired_play.py` (`PP2` & `PP3`) using disposable 1-byte-mutated ROMs.
+- **Measured Interactive Responsiveness (Windows host, headless PyBoy backend):**
+  - Full 29-action cold-boot menu + Config/Name + SRAM + dungeon trace (`--visuals fast`): **`p50 = 14.0 ms`**, **`p95 = 112.6 ms`** (Item Loadout reveal), **`max = 245.9 ms`** (initial cold boot).
+  - Live 31-action Q1 `0x1991` combat + `TARGET_ADJ` (including `ANIM-FROZEN-PHASE`) + Heal `POPUP_STAT` + B2F stairs descent (`--visuals fast`): **`p50 = 24.1 ms`**, **`p95 = 118.9 ms`**, **`max = 243.1 ms`** (cold boot; worst combat/frozen-phase step `~88–90 ms` after fast-path `$9497` + `ANIM-FROZEN-PHASE` optimization, down from `630–1,050 ms`).
+  - Seed `0x0105` dungeon trace by visual policy: **`--visuals fast` `p50 = 19.2 ms`**, **`--visuals full` `p50 = 24.2 ms`**, **`--visuals off` `p50 = 10.8 ms`**.
+- **Usability & Coverage Limits (Honestly Disclosed):**
+  - Paired interactive play is **step-based at semantic action boundaries** (one discrete keypress per turn/menu action), not continuous 60 fps held-button real-time streaming.
+  - **Audio parity** is not yet compared during paired interactive play (`audio_compared: false` in `ComparisonPolicy`; live audio remains gated independently by `step3_5_1_hardening` S2).
+  - **Unmapped gameplay state** (inactive room contents beyond active room, `monsters_ai_state`, internal C 64-vs-128 overlay ceiling) has not yet been fully inventoried and mapped for full-state proof.
+  - **Visual gaps:** `CLEARED` (Bank 1 `$6B95` celebration cutscene) and `TITLE` crawl remain `NOT-COMPARED`.
+
+---
+
+## 6. Remaining Limitations & Standing Policy
 
 - **Unobserved / Non-Mapped Fields:** `monsters_ai_state` (ASM `+$0F` internal packing vs C `ai_state`, compared `GB_C <-> NATIVE_C` only), C 64-vs-128 overlay slot ceiling, and audio waveform equality (covered separately in `step3_5_1_hardening` S2).
 - **Non-Frame-Locked Timing:** Controlled parity compares settled action boundaries and animation-cycle frames (not VBlank-for-VBlank timing), and suppresses `$05E2` idle RNG + `$16DE` celebration RNG. Unmodified `src/game.gb` and natural-RNG tests remain mandatory independent gates.

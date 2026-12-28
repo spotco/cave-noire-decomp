@@ -7,6 +7,9 @@
 #   make test-native     - compile & run desktop C unit tests + trace runner + TUI (GCC/Clang, no GBDK)
 #   make test-sanitizers - compile & run desktop C tests + trace runner under ASan + UBSan
 #   make test-coverage   - generate baseline native C line & branch coverage report (gcov)
+#   make play            - launch default paired deterministic dual-parity play (ASM + C)
+#   make play-standalone-c   - diagnostic standalone release C ROM (natural RNG)
+#   make play-standalone-asm - diagnostic standalone unmodified ASM ROM (natural RNG)
 #   make clean           - remove build outputs and generated assets
 
 LCC     ?= lcc
@@ -65,13 +68,22 @@ PORTABLE_HDRS := game_model.h det_rng.h dungeon_common.h dungeon_engine.h combat
                  items_sram.h player_world.h game_turn.h menu_logic.h \
                  cn_data.h cn_core.h
 
-.PHONY: all deterministic assets frontend test-native test-sanitizers test-coverage clean
+.PHONY: all deterministic assets frontend play play-standalone-c play-standalone-asm test-native test-sanitizers test-coverage clean
 
 all: $(TARGET)
 
 deterministic: $(DET_TARGET) $(NATIVE_TRACE_DET)
 
 frontend: $(NATIVE_FRONTEND)
+
+play: $(DET_TARGET)
+	$(PYTHON) ../tools/play_paired.py
+
+play-standalone-c: $(TARGET)
+	$(PYTHON) ../tools/play_paired.py --mode standalone-c
+
+play-standalone-asm:
+	$(PYTHON) ../tools/play_paired.py --mode standalone-asm
 
 assets: $(GEN_HDR)
 

@@ -15,6 +15,17 @@ For everything else — mechanics documented so far, RAM map, how much of the co
 identified, and what's still open — see the
 **[wiki](https://github.com/soulflyman/cave-noire-decomp/wiki)**.
 
+## C Port Development & Paired Dual-Parity Play
+
+The default development launch path runs the deterministic C Game Boy build (`c_src/cave_noire_c_deterministic.gb`) side-by-side with the deterministic ASM oracle (`src/asm_deterministic.gb`), checking mapped gameplay state, ordered RNG calls, and settled visuals on every action and halting immediately with a replayable failure bundle on any discrepancy:
+
+```sh
+python tools/play_paired.py          # default paired deterministic play (or: cd c_src && make play)
+python tools/run_tests.py            # full fail-closed regression gate (26 mandatory suites)
+```
+
+Explicit standalone / natural-RNG diagnostic modes remain available via `python tools/play_paired.py --mode standalone-c` or `--mode standalone-asm`. See [`docs/PARITY_MODE.md`](docs/PARITY_MODE.md) and [`docs/TESTING.md`](docs/TESTING.md) for full details.
+
 ## Tooling
 
 Dynamic analysis (verifying a mechanic by actually watching RAM change, not just reading
