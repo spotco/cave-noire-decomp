@@ -299,7 +299,7 @@ uint8_t combat_calculate_damage(
             if (m->stats.hp < 2u) {
                 return 0u;
             }
-            return cn_rng_next(&m->rng_state, 2u);
+            return cn_rng_next_site(&m->rng_state, 2u, CN_RNG_SITE_COMBAT_MERCY);
         }
         atk     = ms->attack;
         def     = cn_effective_defense(m);
@@ -307,7 +307,7 @@ uint8_t combat_calculate_damage(
         tbl_idx = (ms->combat_table < 7u) ? ms->combat_table : 0u;
     }
 
-    roll = cn_rng_next(&m->rng_state, 16u);
+    roll = cn_rng_next_site(&m->rng_state, 16u, CN_RNG_SITE_COMBAT_TABLE);
     if (rom != NULL && rom->read_u8 != NULL) {
         row_ptr = cn_rom_u16(rom, CN_ROM_BANK_2, (uint16_t)(0x615Au + (uint16_t)tbl_idx * 2u));
         entry   = cn_rom_u8(rom, CN_ROM_BANK_2, (uint16_t)(row_ptr + roll));
@@ -531,13 +531,15 @@ bool combat_damage_monster_slot(
         }
     }
 
-    /* 4. Increment Monster Quest progress (Call_001_5b57). */
+    /* 4. Increment Monster Quest progress (Call_001_5b57). Exit Door check
+     *    ($0B28 Bank1_5D30) runs in game_turn.c run_post_turn_ex AFTER poison &
+     *    monster retaliation so same-turn lethal retaliation keeps quest_complete==0.
+     */
     if (m->quest.quest_type == QUEST_MONSTER && d->quest_progress < 99u) {
         d->quest_progress++;
         d->view_dirty |= VIEW_DIRTY_HUD;
     }
 
-    (void)combat_check_quest_complete(m, rom);
     return true;
 }
 

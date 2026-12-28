@@ -162,6 +162,8 @@ def main() -> int:
         return _inner
 
     results.append(run_suite("asm_bit_identical", "BIT-IDENTICAL", sub(["make", "verify"], REPO_ROOT / "src")))
+    asm_det_build = run_suite("asm_det_build", "BUILD", sub(["make", "deterministic"], REPO_ROOT / "src"))
+    results.append(asm_det_build)
     results.append(run_suite("native_c_unit_tests", "UNIT", sub(["make", "test-native"], REPO_ROOT / "c_src")))
     results.append(run_suite("native_c_sanitizers", "UNIT+SAN", sub(["make", "test-sanitizers"], REPO_ROOT / "c_src")))
     results.append(
@@ -174,6 +176,8 @@ def main() -> int:
 
     c_build = run_suite("gbdk_c_build", "BUILD", sub(["make"], REPO_ROOT / "c_src"))
     results.append(c_build)
+    c_det_build = run_suite("gbdk_c_det_build", "BUILD", sub(["make", "deterministic"], REPO_ROOT / "c_src"))
+    results.append(c_det_build)
 
     if c_build.status == "PASS":
         results.append(run_suite("layout_manifest_check", "UNIT", _check_layout_manifest))
@@ -196,6 +200,7 @@ def main() -> int:
         ("step3_4_7_alt_frontend", "4-WAY TUI+SRAM"),
         ("step3_5_visual", "TIER1-3+APU"),
         ("step3_5_1_hardening", "PAUSE+AUD-NEG+E2E"),
+        ("dual_parity", "DUAL PARITY+RNG+FB"),
     ]
     if args.fast:
         for sname, stier in pyboy_suites:
@@ -312,6 +317,19 @@ def main() -> int:
                 sub([sys.executable, str(TOOLS_DIR / "verify_c_step3_5_1.py")], REPO_ROOT),
             )
         )
+        if asm_det_build.status == "PASS" and c_det_build.status == "PASS":
+            dp_cmd = [sys.executable, str(TOOLS_DIR / "verify_dual_parity.py"), "--seed", str(args.seed)]
+            if args.stress > 0:
+                dp_cmd.extend(["--extra-seeds", str(args.stress)])
+            results.append(
+                run_suite(
+                    "dual_parity",
+                    "DUAL PARITY+RNG+FB",
+                    sub(dp_cmd, REPO_ROOT),
+                )
+            )
+        else:
+            results.append(SuiteResult("dual_parity", "DUAL PARITY+RNG+FB", "FAIL", 0.0, "deterministic ROM build failed"))
 
     print("\n" + "=" * 92)
     print(f"{'SUITE':24s} {'TIER':18s} {'STATUS':10s} {'TIME':8s}  NOTE")

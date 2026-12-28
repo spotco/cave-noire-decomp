@@ -41,12 +41,52 @@ from pyboy import PyBoy
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ASM_ROM_PATH = REPO_ROOT / "src" / "game.gb"
 ASM_SYM_PATH = REPO_ROOT / "src" / "game.sym"
+ASM_DET_ROM_PATH = REPO_ROOT / "src" / "asm_deterministic.gb"
+ASM_DET_SYM_PATH = REPO_ROOT / "src" / "asm_deterministic.sym"
 C_ROM_PATH = REPO_ROOT / "c_src" / "cave_noire_c.gb"
 C_NOI_PATH = REPO_ROOT / "c_src" / "cave_noire_c.noi"
+C_DET_ROM_PATH = REPO_ROOT / "c_src" / "cave_noire_c_deterministic.gb"
+C_DET_NOI_PATH = REPO_ROOT / "c_src" / "cave_noire_c_deterministic.noi"
 FAILURE_ROOT = REPO_ROOT / "scratch" / "test_failures"
 
 # Original ASM WRAM RNG address ($C011-$C012, 16-bit LCG state)
 ASM_WRAM_RNG_ADDR = 0xC011
+
+RNG_SITE_NAMES: dict[int, str] = {
+    0: "UNKNOWN_OR_IDLE",
+    1: "FLOOR_TRANSFORM",
+    2: "FLOOR_LAYOUT",
+    3: "ROOM_HFLIP",
+    4: "ROOM_VFLIP",
+    5: "ROOM_TEMPLATE",
+    6: "TIER5_ROOM",
+    7: "CORRIDOR_POS",
+    8: "WEIGHTED_ITEM",
+    9: "BONUS_ROOM",
+    10: "GOLD_AMOUNT",
+    11: "COMBAT_MERCY",
+    12: "COMBAT_TABLE",
+    13: "CLEAR_CUTSCENE",
+}
+
+# Maps ASM return PC (pushed on stack by `call $0455`/`call $0456`, i.e. call_pc + 3)
+# to semantic CN_RNG_SITE_* ID.
+ASM_RET_PC_TO_RNG_SITE: dict[int, int] = {
+    0x05E5: 0,   # Bank 0 $05E2: per-VBlank idle tick (suppressed in asm_deterministic.gb)
+    0x117B: 1,   # Bank 0 $1178: floor symmetry transform
+    0x132E: 2,   # Bank 0 $132B: floor layout index
+    0x13A2: 3,   # Bank 0 $139F: room H-flip
+    0x13B1: 4,   # Bank 0 $13AE: room V-flip
+    0x13D0: 5,   # Bank 0 $13CD: room template pick
+    0x2321: 6,   # Bank 0 $231E: 5+ room tier-5 assignment
+    0x2554: 7,   # Bank 0 $2551: corridor overlap coordinate
+    0x742A: 8,   # Bank 1 $7427: weighted item pick (tree blessing + floor chests)
+    0x7491: 9,   # Bank 1 $748E: bonus-slot eligible room pick
+    0x50FA: 10,  # Bank 1 $50F7: gold pile amount
+    0x5C2A: 11,  # Bank 1 $5C27: room-entry mercy combat damage
+    0x5C32: 12,  # Bank 1 $5C2F: combat damage table roll
+    0x16E1: 13,  # Bank 0 $16DE: Quest Clear celebration cutscene (ASM-only)
+}
 
 LAYOUT_MAGIC = b"CNLY"
 LAYOUT_VERSION = 7
@@ -399,6 +439,16 @@ class FixtureError(RuntimeError):
         super().__init__(msg)
         self.label = label
         self.detail = detail
+
+
+class RngInstrumentationError(RuntimeError):
+    """Raised when deterministic RNG tracing detects missing/unknown call sites,
+    corrupt log metadata, or unbalanced emulator hooks.
+    """
+
+
+class RngLogOverflowError(RngInstrumentationError):
+    """Raised when the deterministic C RNG ring buffer overflows without being consumed."""
 
 
 # ---------------------------------------------------------------------------
@@ -856,6 +906,233 @@ def read_c_rng(session: RomSession, layout: GameModelLayout) -> int:
 def seed_c_rng(session: RomSession, layout: GameModelLayout, seed: int, reason: str = "") -> None:
     """Seed C build's GameModel.rng_state via compile-time layout descriptor."""
     session.record_rng_seed("C", layout.addr("rng_state"), seed, reason=reason)
+
+
+@dataclass(frozen=True)
+class RngCallRecord:
+    seq: int
+    site_id: int
+    site_name: str
+    bound: int
+    pre_state: int
+    post_state: int
+    result: int
+    caller_pc: int | None = None
+
+    def normalized_tuple(self) -> tuple[int, str, int, int, int, int]:
+        return (
+            self.site_id,
+            self.site_name,
+            self.bound,
+            self.pre_state,
+            self.post_state,
+            self.result,
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        d: dict[str, Any] = {
+            "seq": self.seq,
+            "site_id": self.site_id,
+            "site_name": self.site_name,
+            "bound": self.bound,
+            "pre_state": f"0x{self.pre_state:04X}",
+            "post_state": f"0x{self.post_state:04X}",
+            "result": self.result,
+        }
+        if self.caller_pc is not None:
+            d["caller_pc"] = f"0x{self.caller_pc:04X}"
+        return d
+
+
+class AsmRngTracer:
+    """Live PyBoy execution hook tracing every call to ASM Bank 0 $0456-$04A9.
+
+    Captures exact (seq, site_id, bound, pre_state, post_state, result, caller_pc)
+    without modifying ROM or WRAM, and fails loudly via `assert_healthy()` on any
+    unknown call site, detached hook, or unbalanced enter/exit pair.
+    """
+
+    def __init__(self, session: RomSession) -> None:
+        self._session = session
+        self._pending: list[tuple[int, int, int, int]] = []  # (ret_pc, site_id, bound, pre_state)
+        self.calls: list[RngCallRecord] = []
+        self.unknown_calls: list[dict[str, Any]] = []
+        self.unbalanced_exits: int = 0
+        self._attached = False
+
+    def attach(self) -> "AsmRngTracer":
+        if self._attached:
+            return self
+        pb = self._session.pb
+        pb.hook_register(0, 0x0456, self._on_enter, None)
+        pb.hook_register(0, 0x04A9, self._on_exit, None)
+        self._attached = True
+        return self
+
+    def detach(self) -> None:
+        if not self._attached or not self._session.is_open:
+            return
+        pb = self._session.pb
+        pb.hook_deregister(0, 0x0456)
+        pb.hook_deregister(0, 0x04A9)
+        self._attached = False
+
+    def reset(self) -> None:
+        self._pending.clear()
+        self.calls.clear()
+        self.unknown_calls.clear()
+        self.unbalanced_exits = 0
+
+    def assert_healthy(self, *, allow_idle: bool = False) -> None:
+        """Raise RngInstrumentationError if hooks are detached, unbalanced, or saw unknown call sites."""
+        if not self._attached:
+            raise RngInstrumentationError("AsmRngTracer is not attached to PyBoy session")
+        if self._pending:
+            raise RngInstrumentationError(
+                f"AsmRngTracer has {len(self._pending)} unmatched $0456 enter hook(s): {self._pending}"
+            )
+        if self.unbalanced_exits:
+            raise RngInstrumentationError(
+                f"AsmRngTracer observed {self.unbalanced_exits} unmatched $04A9 exit hook(s)"
+            )
+        bad = [
+            u for u in self.unknown_calls
+            if not (allow_idle and u.get("ret_pc") == "0x05E5")
+        ]
+        if bad:
+            raise RngInstrumentationError(
+                f"AsmRngTracer observed {len(bad)} unknown/unexpected ASM RNG call site(s): {bad[:5]}"
+            )
+
+    def _on_enter(self, _ctx: Any) -> None:
+        pb = self._session.pb
+        reg = pb.register_file
+        sp = int(reg.SP)
+        ret_pc = int(pb.memory[sp]) | (int(pb.memory[(sp + 1) & 0xFFFF]) << 8)
+        site_id = ASM_RET_PC_TO_RNG_SITE.get(ret_pc, 0)
+        bound = int(reg.A) & 0xFF
+        pre = int(pb.memory[0xC011]) | (int(pb.memory[0xC012]) << 8)
+        if ret_pc not in ASM_RET_PC_TO_RNG_SITE or site_id == 0:
+            self.unknown_calls.append({
+                "ret_pc": f"0x{ret_pc:04X}",
+                "caller_pc": f"0x{(ret_pc - 3) & 0xFFFF:04X}",
+                "site_id": site_id,
+                "bound": bound,
+                "pre_state": f"0x{pre:04X}",
+            })
+        self._pending.append((ret_pc, site_id, bound, pre))
+
+    def _on_exit(self, _ctx: Any) -> None:
+        if not self._pending:
+            self.unbalanced_exits += 1
+            return
+        ret_pc, site_id, bound, pre = self._pending.pop()
+        pb = self._session.pb
+        post = int(pb.memory[0xC011]) | (int(pb.memory[0xC012]) << 8)
+        result = int(pb.register_file.A) & 0xFF
+        seq = len(self.calls)
+        self.calls.append(
+            RngCallRecord(
+                seq=seq,
+                site_id=site_id,
+                site_name=RNG_SITE_NAMES.get(site_id, f"SITE_{site_id}"),
+                bound=bound,
+                pre_state=pre,
+                post_state=post,
+                result=result,
+                caller_pc=(ret_pc - 3) & 0xFFFF,
+            )
+        )
+
+
+def read_c_det_rng_log(
+    session: RomSession,
+    log_addr: int,
+    *,
+    prev_total: int | None = None,
+    advance_cursor: bool = False,
+) -> tuple[int, int, list[RngCallRecord]]:
+    """Read `_g_det_rng_log` v2 (660 B) from deterministic C ROM WRAM.
+
+    Strictly validates magic, version, capacity, overflow latch, delta <= 64,
+    contiguous sequence numbers, and non-zero site_id. When `prev_total` is
+    provided, returns ONLY the delta records since `prev_total` and raises
+    `RngLogOverflowError` if more than 64 calls occurred without consumption.
+    When `advance_cursor=True`, updates WRAM `consumed_calls = total_calls`.
+    """
+    blob = session.read_bytes(log_addr, 660)
+    magic = blob[0:4]
+    if magic != b"CNRN":
+        raise RngInstrumentationError(f"_g_det_rng_log bad magic at 0x{log_addr:04X}: {magic!r}")
+    version = blob[4]
+    cap = blob[5]
+    overflowed = blob[6]
+    if version != 2 or cap != 64:
+        raise RngInstrumentationError(f"_g_det_rng_log unexpected version={version} cap={cap} (expected v2, cap=64)")
+    total_calls = int.from_bytes(blob[8:12], "little")
+    consumed_calls = int.from_bytes(blob[12:16], "little")
+    seed_init = int.from_bytes(blob[16:18], "little")
+
+    if overflowed != 0:
+        raise RngLogOverflowError(
+            f"C deterministic RNG log latched overflowed={overflowed} "
+            f"(total_calls={total_calls}, consumed_calls={consumed_calls}, cap={cap})"
+        )
+
+    start_seq = consumed_calls if prev_total is None else prev_total
+    if total_calls < start_seq:
+        raise RngInstrumentationError(
+            f"C deterministic RNG log total_calls moved backward: {total_calls} < {start_seq}"
+        )
+    delta = total_calls - start_seq
+    if delta > cap:
+        raise RngLogOverflowError(
+            f"C deterministic RNG log overflow: {delta} unconsumed calls exceed capacity {cap} "
+            f"(start_seq={start_seq}, total_calls={total_calls})"
+        )
+
+    out: list[RngCallRecord] = []
+    for seq in range(start_seq, total_calls):
+        slot = seq & (cap - 1)
+        off = 20 + slot * 10
+        e_seq = blob[off] | (blob[off + 1] << 8)
+        pre = blob[off + 2] | (blob[off + 3] << 8)
+        post = blob[off + 4] | (blob[off + 5] << 8)
+        site_id = blob[off + 6]
+        bound = blob[off + 7]
+        result = blob[off + 8]
+        if e_seq != (seq & 0xFFFF):
+            raise RngInstrumentationError(
+                f"C deterministic RNG log seq discontinuity at slot {slot}: entry.seq={e_seq}, expected={seq & 0xFFFF}"
+            )
+        if site_id == 0:
+            raise RngInstrumentationError(
+                f"C deterministic RNG log recorded UNKNOWN site_id=0 at seq={seq}"
+            )
+        out.append(
+            RngCallRecord(
+                seq=seq,
+                site_id=site_id,
+                site_name=RNG_SITE_NAMES.get(site_id, f"SITE_{site_id}"),
+                bound=bound,
+                pre_state=pre,
+                post_state=post,
+                result=result,
+            )
+        )
+
+    if advance_cursor and total_calls != consumed_calls:
+        session.write_bytes(log_addr + 12, total_calls.to_bytes(4, "little"))
+
+    return total_calls, seed_init, out
+
+
+def reset_c_det_rng_log(session: RomSession, log_addr: int, seed: int) -> None:
+    """Reset `_g_det_rng_log` counters/overflow flag and record `seed_init` when seeding pre-window."""
+    session.write_u8(log_addr + 6, 0)                      # overflowed = 0
+    session.write_bytes(log_addr + 8, (0).to_bytes(4, "little"))   # total_calls = 0
+    session.write_bytes(log_addr + 12, (0).to_bytes(4, "little"))  # consumed_calls = 0
+    session.write_u16_le(log_addr + 16, seed & 0xFFFF)     # seed_init = seed
 
 
 # ---------------------------------------------------------------------------

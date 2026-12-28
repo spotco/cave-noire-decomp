@@ -324,7 +324,8 @@ static void test_combat_formula_and_drops(const DungeonRomSource *rom) {
     check_true("kill_crab_returns_true", combat_damage_monster_slot(&m, 0u, 10u, true, rom));
     check_eq("crab_slot_cleared", m.combat.monsters[0].class_id, 0u);
     check_eq("monster_quest_progress_1", m.dungeon.quest_progress, 1u);
-    check_eq("quest_complete_opened", m.dungeon.quest_complete, 1u);
+    check_true("quest_complete_opened", combat_check_quest_complete(&m, rom));
+    check_eq("quest_complete_flag_1", m.dungeon.quest_complete, 1u);
     /* Verify drop item placed at (3,5) as exposed overlay */
     {
         uint8_t raw = m.dungeon.rooms[0].tiles[3][5];
@@ -1386,6 +1387,46 @@ static void test_step3_4_5e_items_and_world(const DungeonRomSource *rom) {
     check_eq("g_gold_b_popup_gold", m.combat.substate, SUBSTATE_POPUP);
     check_eq("g_gold_b_popup_kind", m.combat.popup_kind, POPUP_PICKUP_GOLD);
     check_eq("g_gold_b_immediate_complete", m.dungeon.quest_complete, 1u);
+
+    /* 9i. Dual-Parity Regression: Orb ($07) pickup in Quest 3 immediately marks
+     *     quest_complete & spawns Exit Door while entering POPUP_ITEM (matching
+     *     ASM Bank 1 $503F -> $5068 Call_001_50a2 -> $0B28/$5D30).
+     */
+    setup_arena(&m, QUEST_ORB, 1u);
+    m.quest.quest_target = 1u;
+    m.dungeon.exit_room = 1u;
+    m.dungeon.rooms[0].template_id = 0u;
+    m.dungeon.overlay_item[11] = ITEM_ORB;
+    m.dungeon.overlay_under_tile[11] = TILE_FLOOR;
+    m.dungeon.rooms[0].tiles[3][4] = (uint8_t)(DUNGEON_OVERLAY_FLAG | 11u);
+    check_eq("dp_orb_begin_ev", game_turn_step(&m, INPUT_A, &ops), WORLD_EVENT_ITEM_PICKED_UP);
+    check_eq("dp_orb_popup_item", m.combat.substate, SUBSTATE_POPUP);
+    check_eq("dp_orb_popup_kind", m.combat.popup_kind, POPUP_PICKUP_ITEM);
+    check_eq("dp_orb_prog_1", m.dungeon.quest_progress, 1u);
+    check_eq("dp_orb_immediate_complete", m.dungeon.quest_complete, 1u);
+
+    /* 9j. Dual-Parity Regression (seed 0x0421 step 65): slaying the final target monster
+     *     and dying to another monster's retaliation on the same turn must enter GAME_OVER
+     *     with quest_complete == 0 (matching ASM $0B28/$0B33 check order).
+     */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.quest.quest_target = 3u;
+    m.dungeon.quest_progress = 2u;
+    m.dungeon.exit_room = 1u;
+    m.dungeon.rooms[0].template_id = 0u;
+    m.stats.hp = 1u;
+    m.stats.attack = 20u;
+    m.stats.defense = 1u;
+    monster_init_slot(&m, 0u, 6u, 1u, 3u, 5u, rom, false); /* 1-HP target RIGHT of player (3,4) */
+    m.combat.monsters[0].hp = 1u;
+    monster_init_slot(&m, 1u, 2u, 1u, 3u, 3u, rom, false); /* Lethal retaliator LEFT of player (3,4) */
+    m.combat.monsters[1].attack = 30u;
+    m.rng_state = 0x0001u;
+    game_turn_step(&m, INPUT_RIGHT, &ops); /* Enter TARGET_ADJ on slot 0 */
+    game_turn_step(&m, INPUT_A, &ops);     /* Slay monster 3/3, then die to slot 1 retaliation */
+    check_eq("dp_sim_kill_death_prog_3", m.dungeon.quest_progress, 3u);
+    check_eq("dp_sim_kill_death_gameover", m.dungeon.run_outcome, RUN_GAME_OVER);
+    check_eq("dp_sim_kill_death_complete_0", m.dungeon.quest_complete, 0u);
 }
 
 int main(int argc, char **argv) {

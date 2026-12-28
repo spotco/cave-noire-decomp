@@ -2,6 +2,7 @@
 #
 # Targets:
 #   make                 - build c_src/cave_noire_c.gb (256 KB MBC5)
+#   make deterministic   - build test-only c_src/cave_noire_c_deterministic.gb + native_trace_runner_det (-DCN_DETERMINISTIC_RNG=1)
 #   make frontend        - build c_src/build/cave_noire_tui (minimal desktop TUI frontend)
 #   make test-native     - compile & run desktop C unit tests + trace runner + TUI (GCC/Clang, no GBDK)
 #   make test-sanitizers - compile & run desktop C tests + trace runner under ASan + UBSan
@@ -23,8 +24,12 @@ EXE :=
 endif
 
 TARGET          := cave_noire_c.gb
+DET_TARGET      := cave_noire_c_deterministic.gb
 BUILD           := build
+BUILD_DET       := build_det
 GEN             := gen
+DET_SEED        ?= 0x1991u
+DET_CFLAGS      := -DCN_DETERMINISTIC_RNG=1 -DCN_DETERMINISTIC_SEED=$(DET_SEED)
 NATIVE_MENU     := $(BUILD)/test_menu_logic$(EXE)
 NATIVE_DUNGEON  := $(BUILD)/test_dungeon_engine$(EXE)
 NATIVE_WORLD    := $(BUILD)/test_player_world$(EXE)
@@ -34,6 +39,7 @@ NATIVE_EXAMPLE  := $(BUILD)/headless_consumer$(EXE)
 NATIVE_FRONTEND := $(BUILD)/cave_noire_tui$(EXE)
 NATIVE_FUZZ     := $(BUILD)/test_fuzz_invariants$(EXE)
 NATIVE_TRACE    := $(BUILD)/native_trace_runner$(EXE)
+NATIVE_TRACE_DET := $(BUILD_DET)/native_trace_runner_det$(EXE)
 
 # MBC5 + RAM + BATTERY (0x1B), 16 ROM banks (256 KB), 1 RAM bank (8 KB)
 # -Wl-j -Wl-m emit .noi and .map symbol tables for oracle/debugger inspection.
@@ -51,14 +57,19 @@ CORE_SRCS  := main.c core.c gfx_loader.c menu_logic.c menu_view.c \
               dungeon_overlay.c sound_gb.c model_layout.c
 CORE_OBJS  := $(patsubst %.c,$(BUILD)/%.o,$(CORE_SRCS))
 GEN_OBJS   := $(patsubst $(GEN)/%.c,$(BUILD)/%.o,$(GEN_SRCS))
+DET_CORE_SRCS := $(CORE_SRCS) det_rng.c
+DET_CORE_OBJS := $(patsubst %.c,$(BUILD_DET)/%.o,$(DET_CORE_SRCS))
+DET_GEN_OBJS  := $(patsubst $(GEN)/%.c,$(BUILD_DET)/%.o,$(GEN_SRCS))
 
-PORTABLE_HDRS := game_model.h dungeon_common.h dungeon_engine.h combat_monsters.h \
+PORTABLE_HDRS := game_model.h det_rng.h dungeon_common.h dungeon_engine.h combat_monsters.h \
                  items_sram.h player_world.h game_turn.h menu_logic.h \
                  cn_data.h cn_core.h
 
-.PHONY: all assets frontend test-native test-sanitizers test-coverage clean
+.PHONY: all deterministic assets frontend test-native test-sanitizers test-coverage clean
 
 all: $(TARGET)
+
+deterministic: $(DET_TARGET) $(NATIVE_TRACE_DET)
 
 frontend: $(NATIVE_FRONTEND)
 
@@ -69,6 +80,9 @@ $(GEN_HDR) $(GEN_SRCS): ../tools/export_assets_c.py $(ASSET_DEPS)
 
 $(BUILD):
 	mkdir -p $(BUILD)
+
+$(BUILD_DET):
+	mkdir -p $(BUILD_DET)
 
 # Dedicated ROM banks for portable C99 modules (zero GBDK pragmas inside modules):
 #   Bank 8  : dungeon_engine.o
@@ -120,6 +134,52 @@ $(BUILD)/%.o: $(GEN)/%.c $(GEN_HDR) | $(BUILD)
 $(TARGET): $(CORE_OBJS) $(GEN_OBJS)
 	$(LCC) $(LCCFLAGS) -o $@ $(CORE_OBJS) $(GEN_OBJS)
 
+# Test-only deterministic build (-DCN_DETERMINISTIC_RNG=1) into build_det/
+$(BUILD_DET)/dungeon_engine.o: dungeon_engine.c $(PORTABLE_HDRS) | $(BUILD_DET)
+	$(LCC) $(DET_CFLAGS) -Wf-bo8 -c -o $@ $<
+
+$(BUILD_DET)/combat_monsters.o: combat_monsters.c $(PORTABLE_HDRS) | $(BUILD_DET)
+	$(LCC) $(DET_CFLAGS) -Wf-bo9 -c -o $@ $<
+
+$(BUILD_DET)/items_sram.o: items_sram.c $(PORTABLE_HDRS) | $(BUILD_DET)
+	$(LCC) $(DET_CFLAGS) -Wf-bo10 -c -o $@ $<
+
+$(BUILD_DET)/player_world.o: player_world.c $(PORTABLE_HDRS) | $(BUILD_DET)
+	$(LCC) $(DET_CFLAGS) -Wf-bo11 -c -o $@ $<
+
+$(BUILD_DET)/menu_logic.o: menu_logic.c $(PORTABLE_HDRS) | $(BUILD_DET)
+	$(LCC) $(DET_CFLAGS) -Wf-bo12 -c -o $@ $<
+
+$(BUILD_DET)/game_turn.o: game_turn.c $(PORTABLE_HDRS) | $(BUILD_DET)
+	$(LCC) $(DET_CFLAGS) -Wf-bo12 -c -o $@ $<
+
+$(BUILD_DET)/cn_core.o: cn_core.c $(PORTABLE_HDRS) | $(BUILD_DET)
+	$(LCC) $(DET_CFLAGS) -Wf-bo13 -c -o $@ $<
+
+$(BUILD_DET)/cn_data.o: cn_data.c $(PORTABLE_HDRS) | $(BUILD_DET)
+	$(LCC) $(DET_CFLAGS) -Wf-bo14 -c -o $@ $<
+
+$(BUILD_DET)/menu_view.o: menu_view.c $(GEN_HDR) core.h gfx_loader.h menu_view.h $(PORTABLE_HDRS) | $(BUILD_DET)
+	$(LCC) $(DET_CFLAGS) -Wf-bo14 -c -o $@ $<
+
+$(BUILD_DET)/dungeon_overlay.o: dungeon_overlay.c $(GEN_HDR) core.h gfx_loader.h dungeon_overlay.h $(PORTABLE_HDRS) | $(BUILD_DET)
+	$(LCC) $(DET_CFLAGS) -Wf-bo14 -c -o $@ $<
+
+$(BUILD_DET)/sound_gb.o: sound_gb.c sound_gb.h | $(BUILD_DET)
+	$(LCC) $(DET_CFLAGS) -Wf-bo15 -c -o $@ $<
+
+$(BUILD_DET)/%.o: %.c $(GEN_HDR) core.h gfx_loader.h menu_view.h dungeon_view.h dungeon_overlay.h sound_gb.h sram_io.h wram.h $(PORTABLE_HDRS) | $(BUILD_DET)
+	$(LCC) $(DET_CFLAGS) -c -o $@ $<
+
+$(BUILD_DET)/%.o: $(GEN)/%.c $(GEN_HDR) | $(BUILD_DET)
+	$(LCC) -c -o $@ $<
+
+$(DET_TARGET): $(DET_CORE_OBJS) $(DET_GEN_OBJS)
+	$(LCC) $(LCCFLAGS) -o $@ $(DET_CORE_OBJS) $(DET_GEN_OBJS)
+
+$(NATIVE_TRACE_DET): tests/native_trace_runner.c det_rng.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c $(PORTABLE_HDRS) | $(BUILD_DET)
+	PATH="$(dir $(HOST_CC)):$$PATH" "$(HOST_CC)" $(HOST_CFLAGS) $(DET_CFLAGS) -o $@ tests/native_trace_runner.c det_rng.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c
+
 $(NATIVE_MENU): tests/test_menu_logic.c menu_logic.c $(PORTABLE_HDRS) | $(BUILD)
 	PATH="$(dir $(HOST_CC)):$$PATH" "$(HOST_CC)" $(HOST_CFLAGS) -o $@ tests/test_menu_logic.c menu_logic.c
 
@@ -163,4 +223,4 @@ test-coverage:
 	$(PYTHON) ../tools/report_coverage.py
 
 clean:
-	rm -rf $(BUILD) $(GEN) $(TARGET) *.ihx *.map *.noi *.sym *.cdb
+	rm -rf $(BUILD) $(BUILD_DET) $(GEN) $(TARGET) $(DET_TARGET) *.ihx *.map *.noi *.sym *.cdb

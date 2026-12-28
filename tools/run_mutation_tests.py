@@ -137,9 +137,35 @@ CURATED_MUTATIONS: tuple[MutationSpec, ...] = (
     MutationSpec(
         name="gold_pickup_skips_immediate_quest_complete",
         rel_path="game_turn.c",
-        target="                    if (p_ev == WORLD_EVENT_GOLD_PICKED_UP && ops->check_quest_complete != NULL) {\n                        (void)ops->check_quest_complete(m, ops->rom);\n                    }",
-        replacement="                    if (p_ev == WORLD_EVENT_GOLD_PICKED_UP && ops->check_quest_complete == NULL) {\n                        (void)ops->check_quest_complete(m, ops->rom);\n                    }",
+        target="                    if ((p_ev == WORLD_EVENT_GOLD_PICKED_UP ||\n"
+               "                         (p_ev == WORLD_EVENT_ITEM_PICKED_UP &&\n"
+               "                          m->quest.quest_type == QUEST_ORB &&\n"
+               "                          m->combat.pending_pickup_id == ITEM_ORB)) &&\n"
+               "                        ops->check_quest_complete != NULL) {\n"
+               "                        (void)ops->check_quest_complete(m, ops->rom);\n"
+               "                    }",
+        replacement="                    if ((p_ev == WORLD_EVENT_ITEM_PICKED_UP &&\n"
+                    "                         m->quest.quest_type == QUEST_ORB &&\n"
+                    "                         m->combat.pending_pickup_id == ITEM_ORB) &&\n"
+                    "                        ops->check_quest_complete != NULL) {\n"
+                    "                        (void)ops->check_quest_complete(m, ops->rom);\n"
+                    "                    }",
         description="Reintroduces pre-3.4.5G bug where Gold pickup ($10/$11) fails to trigger quest_complete & Exit Door before POPUP_GOLD.",
+    ),
+    MutationSpec(
+        name="orb_pickup_skips_immediate_quest_complete",
+        rel_path="game_turn.c",
+        target="                    if ((p_ev == WORLD_EVENT_GOLD_PICKED_UP ||\n"
+               "                         (p_ev == WORLD_EVENT_ITEM_PICKED_UP &&\n"
+               "                          m->quest.quest_type == QUEST_ORB &&\n"
+               "                          m->combat.pending_pickup_id == ITEM_ORB)) &&\n"
+               "                        ops->check_quest_complete != NULL) {\n"
+               "                        (void)ops->check_quest_complete(m, ops->rom);\n"
+               "                    }",
+        replacement="                    if (p_ev == WORLD_EVENT_GOLD_PICKED_UP && ops->check_quest_complete != NULL) {\n"
+                    "                        (void)ops->check_quest_complete(m, ops->rom);\n"
+                    "                    }",
+        description="Reintroduces pre-dual-parity bug where Orb pickup ($07) fails to trigger quest_complete & Exit Door before POPUP_ITEM.",
     ),
 )
 

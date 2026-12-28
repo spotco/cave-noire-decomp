@@ -235,7 +235,7 @@ WorldEvent item_pickup_at_player(GameModel *m) {
         } else {
             bound = (uint8_t)(m->stats.lucky >> 1);
         }
-        rolled = cn_clamp_99((uint16_t)cn_rng_next(&m->rng_state, bound) + 1u);
+        rolled = cn_clamp_99((uint16_t)cn_rng_next_site(&m->rng_state, bound, CN_RNG_SITE_GOLD_AMOUNT) + 1u);
         if (m->quest.quest_type == QUEST_GOLD) {
             d->quest_progress = cn_clamp_99((uint16_t)d->quest_progress + (uint16_t)rolled);
         }
@@ -312,7 +312,7 @@ WorldEvent item_begin_pickup_at_player(GameModel *m) {
         } else {
             bound = (uint8_t)(m->stats.lucky >> 1);
         }
-        rolled = cn_clamp_99((uint16_t)cn_rng_next(&m->rng_state, bound) + 1u);
+        rolled = cn_clamp_99((uint16_t)cn_rng_next_site(&m->rng_state, bound, CN_RNG_SITE_GOLD_AMOUNT) + 1u);
         if (m->quest.quest_type == QUEST_GOLD) {
             d->quest_progress = cn_clamp_99((uint16_t)d->quest_progress + (uint16_t)rolled);
         }
@@ -598,6 +598,7 @@ void item_use_slot(
                 }
                 m->combat.last_orb_scan_result = found_code;
                 m->dungeon.turn_count++;
+                m->dungeon.view_dirty |= VIEW_DIRTY_HUD;
                 m->dungeon.last_world_event = WORLD_EVENT_ITEM_USED;
                 out->code = ITEM_RES_ORB_SCAN;
                 return;

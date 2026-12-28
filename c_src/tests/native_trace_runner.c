@@ -30,6 +30,7 @@
 #include <string.h>
 
 #include "game_model.h"
+#include "det_rng.h"
 #include "dungeon_common.h"
 #include "menu_logic.h"
 #include "dungeon_engine.h"
@@ -282,7 +283,45 @@ static void emit_snapshot(const GameModel *m, int step_index, const char *action
                    (unsigned)ms->ai_state);
         }
     }
-    printf("],\"rng_state\":%u}\n", (unsigned)m->rng_state);
+    printf("],\"rng_state\":%u", (unsigned)m->rng_state);
+#ifdef CN_DETERMINISTIC_RNG
+    {
+        uint32_t cur_total = g_det_rng_log.total_calls;
+        uint32_t start_seq = g_det_rng_log.consumed_calls;
+        uint32_t delta     = cur_total - start_seq;
+        if (g_det_rng_log.overflowed != 0u || delta > CN_DET_RNG_LOG_CAP) {
+            fprintf(stderr,
+                    "ERROR: deterministic C RNG log overflow at step %d (%s): delta=%lu > cap=%u (overflowed=%u)\n",
+                    step_index, action, (unsigned long)delta, (unsigned)CN_DET_RNG_LOG_CAP,
+                    (unsigned)g_det_rng_log.overflowed);
+            exit(4);
+        }
+        printf(",\"rng_total_calls\":%lu,\"rng_calls\":[", (unsigned long)cur_total);
+        {
+            uint32_t s;
+            bool rfirst = true;
+            for (s = start_seq; s < cur_total; s++) {
+                const CnDetRngEntry *e = &g_det_rng_log.entries[s & (CN_DET_RNG_LOG_CAP - 1u)];
+                if (e->site_id == CN_RNG_SITE_UNKNOWN) {
+                    fprintf(stderr, "ERROR: unknown RNG site_id=0 at seq=%lu\n", (unsigned long)s);
+                    exit(4);
+                }
+                if (!rfirst) printf(",");
+                rfirst = false;
+                printf("{\"seq\":%lu,\"site_id\":%u,\"bound\":%u,\"pre_state\":%u,\"post_state\":%u,\"result\":%u}",
+                       (unsigned long)s,
+                       (unsigned)e->site_id,
+                       (unsigned)e->bound,
+                       (unsigned)e->pre_state,
+                       (unsigned)e->post_state,
+                       (unsigned)e->result);
+            }
+        }
+        printf("]");
+        g_det_rng_log.consumed_calls = cur_total;
+    }
+#endif
+    printf("}\n");
 }
 
 int main(int argc, char **argv) {
@@ -332,6 +371,9 @@ int main(int argc, char **argv) {
             m.stats              = base_stats_for_level((uint8_t)qlvl);
             m.current_floor      = (uint8_t)flr;
             m.rng_state          = (uint16_t)seed;
+#ifdef CN_DETERMINISTIC_RNG
+            cn_det_rng_reset(m.rng_state);
+#endif
             if (!dungeon_generate_floor(&m, &rom)) {
                 fprintf(stderr, "ERROR: dungeon_generate_floor failed (q=%u lvl=%u f=%u seed=0x%04X)\n",
                         qtype, qlvl, flr, seed);
@@ -445,6 +487,9 @@ int main(int argc, char **argv) {
             unsigned seed = 0u;
             if (sscanf(line, "%*s %x", &seed) == 1) {
                 m.rng_state = (uint16_t)seed;
+#ifdef CN_DETERMINISTIC_RNG
+                cn_det_rng_reset(m.rng_state);
+#endif
             }
         } else if (strcmp(cmd, "step") == 0) {
             char act[64];

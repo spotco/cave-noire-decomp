@@ -254,39 +254,37 @@ static void draw_quest_confirm_sprites(const GameModel *m) {
     hide_oam_from(6u);
 }
 
-static void draw_character_sheet_name_bg(const GameModel *m) {
-    /* Draw 8x16 player name into top-left box of Character Sheet ($9842/$9862)
-     * Provenance: Bank 3 $6DD1 (tile = 0x80 + ch*2 top, +1 bottom; 0x3A = space -> 0x00).
-     */
-    uint8_t *row_top = (uint8_t *)0x9842u;
-    uint8_t *row_bot = (uint8_t *)0x9862u;
-    uint8_t i;
-    for (i = 0; i < MODEL_NAME_LEN; i++) {
-        uint8_t ch = m->profile.name[i];
-        if (ch == MODEL_NAME_CHAR_SPACE) {
-            row_top[i] = 0x00u;
-            row_bot[i] = 0x00u;
-        } else {
-            uint8_t tile = (uint8_t)(0x80u + (ch << 1));
-            row_top[i] = tile;
-            row_bot[i] = (uint8_t)(tile + 1u);
-        }
-    }
-}
-
 static void draw_character_sheet_sprites(const GameModel *m) {
-    /* Provenance: Bank 3 $7D27 (HP, MaxHP, Atk, Def, Luck digit sprite coordinates) */
+    /* Provenance: Bank 3 $7D27 (HP, MaxHP, Atk, Def, Luck digit sprites),
+     * Bank 3 $6DD1 (player name OAM at Y=32, X=24+i*8, tile=0x80+ch*2),
+     * status footer icon (0x16/0x18), and portrait eye blink (0x78/0x7A resting).
+     */
+    uint8_t sidx = 14u;
+    uint8_t i;
     draw_two_digit_sprites(0u, 0x40u, 0x30u, 0x38u, m->stats.hp,      0x10u);
     draw_two_digit_sprites(2u, 0x40u, 0x48u, 0x50u, m->stats.max_hp,  0x10u);
     draw_two_digit_sprites(4u, 0x60u, 0x40u, 0x48u, m->stats.attack,  0x10u);
     draw_two_digit_sprites(6u, 0x80u, 0x40u, 0x48u, m->stats.defense, 0x10u);
     draw_two_digit_sprites(8u, 0x60u, 0x88u, 0x90u, m->stats.lucky,   0x10u);
-    hide_oam_from(10u);
+    set_oam_sprite(10u, 0x80u, 0x88u, 0x16u, 0x00u);
+    set_oam_sprite(11u, 0x80u, 0x90u, 0x18u, 0x00u);
+    set_oam_sprite(12u, 0x2Cu, 0x7Cu, 0x78u, 0x00u);
+    set_oam_sprite(13u, 0x2Cu, 0x84u, 0x7Au, 0x00u);
+    for (i = 0u; i < MODEL_NAME_LEN; i++) {
+        uint8_t ch = m->profile.name[i];
+        if (ch != MODEL_NAME_CHAR_SPACE) {
+            set_oam_sprite(sidx++, 0x20u, (uint8_t)(0x18u + (uint8_t)(i << 3)), (uint8_t)(0x80u + (ch << 1)), 0x00u);
+        }
+    }
+    hide_oam_from(sidx);
 }
 
 static void draw_item_loadout_sprites(const GameModel *m) {
-    /* Provenance: Bank 3 $7EA3 (exact X positions 0x20, 0x40, 0x60, 0x80) */
+    /* Provenance: Bank 3 $7EA3 (item icons at X=0x20,0x40,0x60,0x80;
+     * standing avatar 4-sprite metasprite before the blessing tree at Y=0x78/0x88, X=0x50/0x58).
+     */
     uint8_t i;
+    uint8_t av_base = (m->profile.avatar == 0u) ? 0x80u : 0x88u;
     for (i = 0; i < MODEL_STARTING_ITEMS; i++) {
         uint8_t s0 = (uint8_t)(i * 2u);
         uint8_t s1 = (uint8_t)(s0 + 1u);
@@ -300,7 +298,11 @@ static void draw_item_loadout_sprites(const GameModel *m) {
             move_sprite(s1, 0u, 0u);
         }
     }
-    hide_oam_from(8u);
+    set_oam_sprite(8u,  0x78u, 0x50u, av_base,                  0x00u);
+    set_oam_sprite(9u,  0x88u, 0x50u, (uint8_t)(av_base + 2u),  0x00u);
+    set_oam_sprite(10u, 0x78u, 0x58u, (uint8_t)(av_base + 4u),  0x00u);
+    set_oam_sprite(11u, 0x88u, 0x58u, (uint8_t)(av_base + 6u),  0x00u);
+    hide_oam_from(12u);
 }
 
 static void write_stats_col_bg(uint16_t base_addr, const uint8_t vals[10]) {
@@ -369,9 +371,6 @@ void menu_view_enter_scene(const GameModel *m) {
             break;
         case SCENE_CHARACTER_SHEET:
             gfx_load_character_sheet_screen(m->profile.avatar);
-            core_lcd_off();
-            draw_character_sheet_name_bg(m);
-            core_lcd_on();
             break;
         case SCENE_ITEM_LOADOUT:
         case SCENE_DUNGEON_READY:

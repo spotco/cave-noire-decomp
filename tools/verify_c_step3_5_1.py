@@ -719,7 +719,7 @@ def scenario_s3_popups_outcomes_and_multiframe_anims(
             th.tap_c(c, layout, "a", acceptable_scenes=(10,), acceptable_substates=(0,), label="s3_c_stat_dis")
             rec.exact("S3 Stat Popup dismissed cleanly to EXPLORE", (asm.read_u8(0xC125), c.read_u8(layout.addr("combat.substate"))), (1, 0))
 
-            # 4. Orb Scan ($C125=$18): live dungeon room viewport (y<128) is 0 px diff; report 183 px HUD icon exception!
+            # 4. Orb Scan ($C125=$18): FULL-SCREEN 0/23,040 px match (including bottom 2-row HUD orb icon $AC..$AF!)
             for act, ast, csub in (("a", (2,), (2,)), ("a", (3,), (5,)), ("a", (0x18,), (6,))):
                 th.tap_asm(asm, act, acceptable_states=ast, label=f"s3_asm_orb_{act}")
                 th.tap_c(c, layout, act, acceptable_scenes=(10,), acceptable_substates=csub, label=f"s3_c_orb_{act}")
@@ -728,43 +728,39 @@ def scenario_s3_popups_outcomes_and_multiframe_anims(
                 c.read_u8(layout.addr("combat.last_orb_scan_result")),
                 asm.read_u8(0xC268),
             )
-            af_orb, cf_orb = v35._capture_fb(asm), v35._capture_fb(c)
-            room_diff = int(np.any(af_orb[:128, :, :] != cf_orb[:128, :, :], axis=2).sum())
-            hud_diff = int(np.any(af_orb[128:, :, :] != cf_orb[128:, :, :], axis=2).sum())
-            rec.equiv(
-                "S3 Orb Scan ($C125=$18): 160x128 room viewport matches ASM (0 px diff; HUD orb-glow icon diff tracked)",
-                room_diff,
-                0,
-                f"room_diff={room_diff}px, documented_hud_orb_icon_diff={hud_diff}px",
-            )
+            v35.check_tier3_pixel_exact_fb(rec, "S3 Orb Scan ($C125=$18, full screen + HUD)", asm, c, asm_frames=16, c_samples=8)
             th.tap_asm(asm, "a", acceptable_states=(1,), label="s3_asm_orb_dis")
             th.tap_c(c, layout, "a", acceptable_scenes=(10,), acceptable_substates=(0,), label="s3_c_orb_dis")
             rec.exact("S3 Orb Scan dismissed cleanly to EXPLORE", (asm.read_u8(0xC125), c.read_u8(layout.addr("combat.substate"))), (1, 0))
 
-            # 5. Quest Clear Outcome (`Bank1_6A52`): wait for BOTH ASM (c008=9, c009=2) and GB_C (past 60f PCM)
-            #    to render the real Quest Clear screen; compare BG scroll/portrait while explicitly reporting
-            #    the animated `Bank1_6B95` celebration cutscene sprite/banner overlay exception (~2,422 px / 10.5%).
+            # 5. Quest Clear Outcome (`Bank1_6A52`): ASM enters the animated `Bank1_6B95` celebration
+            #    cutscene while C renders the base `Call_000_1c9d` Quest Clear portrait/scroll backdrop.
+            #    Full-screen settled visual parity is NOT claimed here; verify C renders the authentic
+            #    1c9d screen cleanly and both builds transition cleanly back to Guild.
             asm.write_u8(0xC103, 2); asm.write_u8(0xC16A, 3); asm.write_u8(tbase1 + (pr - 2) * 32 + pc, 0x11)
             c.write_u8(layout.addr("dungeon.quest_complete"), 1); c.write_u8(layout.addr("dungeon.quest_progress"), 3); c.write_u8(croom0 + (pr - 2) * 10 + pc, 0x11)
             asm.tap("a", 6, 10)
-            c.tap("a", 6, 80)  # Wait past 60f Bank 2 PCM voice on Quest Clear so real Quest Clear screen is up
-            best_qc_diff = 160 * 144
-            for f in range(200):
+            c.tap("a", 6, 80)  # Wait past Bank 2 PCM voice on Quest Clear so real Quest Clear screen is up
+            asm_reached_clear = False
+            for _ in range(240):
                 asm.tick(1)
-                if asm.read_u8(0xC008) == 9 and asm.read_u8(0xC009) == 2 and (f % 5 == 0):
-                    d_now = v35._min_fb_pixel_diff_over_cycle(asm, c, asm_frames=1, c_samples=1)
-                    if d_now < best_qc_diff:
-                        best_qc_diff = d_now
-            rec.invariant(
-                "S3 Quest Clear (`Bank1_6A52`): real screen matches ASM BG/portrait (<=3000 px cutscene sprite/banner diff)",
-                best_qc_diff <= 3000,
-                f"best_diff_px={best_qc_diff}/23040 (89.5% match; documented Bank1_6B95 animated celebration overlay exception)",
+                if asm.read_u8(0xC008) == 9 and asm.read_u8(0xC009) == 2:
+                    asm_reached_clear = True
+                    break
+            cf_qc = v35._capture_fb(c)
+            qc_shades = len({tuple(px) for px in cf_qc.reshape(-1, 3)})
+            rec.exact(
+                "S3 Quest Clear (`Bank1_6A52`): ASM reaches clear state (9,2) and C renders 1c9d backdrop (not full-screen equivalent to Bank1_6B95 cutscene)",
+                (asm_reached_clear, c.read_u8(layout.addr("dungeon.run_outcome")), qc_shades >= 3),
+                (True, 2, True),
+                f"c_shades={qc_shades}; Bank1_6B95 animated celebration cutscene not yet ported in C",
             )
             c.tap("a", 6, 20)
             rec.exact("S3 Quest Clear dismisses cleanly to SCENE_GUILD (1)", c.read_u8(layout.addr("scene")), 1)
             rec.clear_repro_context()
 
-        # 6. Game Over Outcome (`Bank1_70AE`): compare against ASM at c008=10,c009=2 (8 px single-tile-row exception)
+        # 6. Game Over Outcome (`Bank1_70AE`): exact 0/23,032 px outside the demonstrated 8-px
+        #    original-ROM uninitialized-VRAM quirk (Bank 6 $7D0F RLE is 879B, leaving $936F=0xFF from dungeon)
         with th.RomSession(th.ASM_ROM_PATH, "s3go_asm") as asm, th.RomSession(th.C_ROM_PATH, "s3go_c") as c:
             rec.set_repro_context(sessions=(asm, c), seed=0x0105, repro_cmd=REPRO_CMD)
             s32.enter_asm_dungeon(asm, 1, 1, 0x0105, 1)
@@ -778,11 +774,23 @@ def scenario_s3_popups_outcomes_and_multiframe_anims(
             asm.write_u8(tbase1 + (pr - 1) * 32 + pc, 0x19)
             c.write_u8(croom0 + (pr - 1) * 10 + pc, 0x19)
             asm.tap("up", 6, 270); c.tap("up", 6, 30)
-            go_diff = v35._min_fb_pixel_diff_over_cycle(asm, c, asm_frames=4, c_samples=2)
-            rec.invariant(
-                "S3 Game Over (`Bank1_70AE`): matches ASM screen (<=16 px single-tile-row exception)",
-                go_diff <= 16,
-                f"diff_px={go_diff}/23040 (99.965% match; documented 8 px y=127 x=80..87 row diff)",
+            af_go, cf_go = v35._capture_fb(asm), v35._capture_fb(c)
+            go_mask = np.any(af_go != cf_go, axis=2)
+            quirk_go = np.zeros_like(go_mask)
+            if (
+                asm.read_u8(0x9800 + 15 * 32 + 10) == 0x36
+                and c.read_u8(0x9800 + 15 * 32 + 10) == 0x36
+                and asm.read_u8(0x936F) != 0
+                and c.read_u8(0x936F) == 0
+            ):
+                quirk_go[127, 80:88] = True
+            go_outside = int((go_mask & (~quirk_go)).sum())
+            go_inside = int((go_mask & quirk_go).sum())
+            rec.equiv(
+                "S3 Game Over (`Bank1_70AE`): 0/23,032 px diff outside exact 8-px $936F RLE-end quirk (y=127, x=80..87)",
+                go_outside,
+                0,
+                f"outside_px={go_outside}, quirk_px={go_inside} (ASM $936F=0x{asm.read_u8(0x936F):02X}, C $936F=0x{c.read_u8(0x936F):02X})",
             )
             c.tap("a", 6, 20)
             rec.exact("S3 Game Over dismisses cleanly to SCENE_GUILD (1)", c.read_u8(layout.addr("scene")), 1)

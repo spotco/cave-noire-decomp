@@ -77,11 +77,6 @@ static void run_post_turn_ex(GameModel *m, const GameTurnOps *ops, bool is_room_
     /* Exact Bank 0 $33AE: clear prior turn's room-entry mercy on turn completion. */
     m->combat.room_entry_mercy = 0u;
 
-    if (ops->check_quest_complete != NULL) {
-        if (ops->check_quest_complete(m, ops->rom)) {
-            m->dungeon.last_world_event = WORLD_EVENT_EXIT_APPEARED;
-        }
-    }
     if (ops->tick_status != NULL) {
         ops->tick_status(m);
     }
@@ -96,6 +91,15 @@ static void run_post_turn_ex(GameModel *m, const GameTurnOps *ops, bool is_room_
     }
     if (ops->run_monster_turn != NULL) {
         (void)ops->run_monster_turn(m, ops->rom);
+    }
+    /* Exact Bank 0 $0B28-$0B37: Bank1_5D30_CheckQuestSpecialFlag runs AFTER poison &
+     * monster retaliation on the next active frame, so a player who dies on the same
+     * turn they reach the kill target enters Game Over with quest_complete == 0 ($C103=0).
+     */
+    if (m->dungeon.run_outcome == RUN_ACTIVE && ops->check_quest_complete != NULL) {
+        if (ops->check_quest_complete(m, ops->rom)) {
+            m->dungeon.last_world_event = WORLD_EVENT_EXIT_APPEARED;
+        }
     }
 }
 
@@ -618,6 +622,7 @@ WorldEvent game_turn_step(GameModel *m, uint8_t pressed_input, const GameTurnOps
         if ((pressed_input & (INPUT_A | INPUT_B)) != 0u) {
             m->combat.substate   = SUBSTATE_EXPLORE;
             m->combat.popup_kind = POPUP_NONE;
+            d->view_dirty       |= VIEW_DIRTY_HUD;
             run_inplace_post_turn(m, ops);
             return (WorldEvent)d->last_world_event;
         }
@@ -812,10 +817,15 @@ WorldEvent game_turn_step(GameModel *m, uint8_t pressed_input, const GameTurnOps
                 WorldEvent p_ev = ops->begin_pickup(m);
                 if (p_ev != WORLD_EVENT_NONE) {
                     m->ui.frame_ticks++;
-                    /* Exact Bank 0 $371A -> Bank 1 $50DF -> $5B57: Gold pickup immediately
-                     * checks quest completion & spawns Exit Door ($11) before POPUP_GOLD.
+                    /* Exact Bank 0 $371A -> Bank 1 $50DF/$5068 -> $0B28/$5D30: both Gold pickup
+                     * (POPUP_GOLD) and Orb pickup in Quest 3 (POPUP_ITEM after $50A2 recounts $C16C)
+                     * immediately trigger quest completion & spawn Exit Door ($11) before popup dismiss.
                      */
-                    if (p_ev == WORLD_EVENT_GOLD_PICKED_UP && ops->check_quest_complete != NULL) {
+                    if ((p_ev == WORLD_EVENT_GOLD_PICKED_UP ||
+                         (p_ev == WORLD_EVENT_ITEM_PICKED_UP &&
+                          m->quest.quest_type == QUEST_ORB &&
+                          m->combat.pending_pickup_id == ITEM_ORB)) &&
+                        ops->check_quest_complete != NULL) {
                         (void)ops->check_quest_complete(m, ops->rom);
                     }
                     return p_ev;

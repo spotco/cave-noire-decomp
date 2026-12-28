@@ -407,12 +407,27 @@ Jump_000_0150_MainLoop:
     call Call_000_0269_LoadIoRegisters                            ; $0175: $cd $69 $02
     call Call_000_0dde_ClearWramPages                            ; $0178: $cd $de $0d
     call Call_000_0274_InitPalettes                            ; $017b: $cd $74 $02
+IF DEF(DETERMINISTIC_RNG)
+    ld hl, $c011                                  ; $017e: test-only fixed LCG seed (WRAM already zeroed at $0157)
+    ld [hl], LOW(DETERMINISTIC_SEED)
+    inc hl
+    ld [hl], HIGH(DETERMINISTIC_SEED)
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+ELSE
     xor a                                         ; $017e: $af
     ld [$c01a], a                                 ; $017f: $ea $1a $c0
     ld [$c01c], a                                 ; $0182: $ea $1c $c0
     ld [$c01b], a                                 ; $0185: $ea $1b $c0
     ld [$c001], a                                 ; $0188: $ea $01 $c0
     ld [$c002], a                                 ; $018b: $ea $02 $c0
+ENDC
     ld hl, $0000                                  ; $018e: $21 $00 $00
     call Call_000_0e42                            ; $0191: $cd $42 $0e
     ld hl, $0790                                  ; $0194: $21 $90 $07
@@ -1439,7 +1454,13 @@ jr_000_05d2:
 Call_000_05de_GameStateUpdate:
     ld hl, $c00b                                  ; $05de: $21 $0b $c0
     inc [hl]                                      ; $05e1: $34
+IF DEF(DETERMINISTIC_RNG)
+    nop                                           ; $05e2: test-only: suppress per-frame idle RNG tick
+    nop
+    nop
+ELSE
     call Call_000_0455                            ; $05e2: $cd $55 $04
+ENDC
     call Call_000_0317_TestAndClearByte                            ; $05e5: $cd $17 $03
     ld a, [$c008]                                 ; $05e8: $fa $08 $c0
     cp $03                                        ; $05eb: $fe $03
@@ -4314,7 +4335,13 @@ Call_000_16db_WriteByteAndIncrement:
     or a                                          ; $16db: $b7
     jr z, jr_000_16e4                             ; $16dc: $28 $06
 
+IF DEF(DETERMINISTIC_RNG)
+    nop                                           ; $16de: suppress cosmetic Quest Clear trophy-size RNG
+    nop                                           ;        (preserves uninterrupted Clear -> Guild -> 2nd Quest parity)
+    nop
+ELSE
     call Call_000_0456_CalculateRecordAddress                            ; $16de: $cd $56 $04
+ENDC
     call Call_000_03b7_ClampToBcd99IfAtLeast99                            ; $16e1: $cd $b7 $03
 
 jr_000_16e4:

@@ -16,6 +16,7 @@
 #include <stdbool.h>
 #include "game_model.h"
 #include "dungeon_engine.h"
+#include "det_rng.h"
 
 #define CN_ROM_BANK_2 2u
 #define CN_ROM_BANK_3 3u
@@ -50,12 +51,18 @@ static inline uint16_t cn_rom_u16(const DungeonRomSource *rom, uint8_t bank, uin
 
 /* Exact port of Call_000_0456_CalculateRecordAddress ($0456-$04A9).
  * Computes state = (state * 23 + 0x0929) % 0x11D7 with exact 17-bit carry.
+ * Under `-DCN_DETERMINISTIC_RNG=1`, routes through Bank 0 `cn_det_rng_next()`
+ * so every RNG call site, bound, pre/post state, and result is recorded.
  */
-static inline uint8_t cn_rng_next(uint16_t *rng_state, uint8_t bound) {
+static inline uint8_t cn_rng_next_site(uint16_t *rng_state, uint8_t bound, uint8_t site_id) {
+#ifdef CN_DETERMINISTIC_RNG
+    return cn_det_rng_next(rng_state, bound, site_id);
+#else
     uint16_t orig = *rng_state;
     uint32_t hl3  = ((uint32_t)orig << 3) & 0xFFFFu;
     uint32_t c    = 0u;
     uint32_t hl;
+    (void)site_id;
 
     hl = hl3 + hl3;
     if (hl > 0xFFFFu) {
@@ -86,6 +93,11 @@ static inline uint8_t cn_rng_next(uint16_t *rng_state, uint8_t bound) {
         }
         return (uint8_t)((val & 0xFFu) % (uint32_t)bound);
     }
+#endif
+}
+
+static inline uint8_t cn_rng_next(uint16_t *rng_state, uint8_t bound) {
+    return cn_rng_next_site(rng_state, bound, CN_RNG_SITE_UNKNOWN);
 }
 
 /* Exact Bank 1 $7931 footprint code by monster class_id (0..27):

@@ -56,7 +56,7 @@ static uint8_t roll_from_tree_pool(GameModel *m) {
         load_default_tree_pool(m->dungeon.item_pool);
         sum = 4u;
     }
-    roll = cn_rng_next(&m->rng_state, (uint8_t)sum);
+    roll = cn_rng_next_site(&m->rng_state, (uint8_t)sum, CN_RNG_SITE_WEIGHTED_ITEM);
     for (i = 0u; i < DUNGEON_ITEM_POOL_SIZE; i++) {
         uint8_t w = m->dungeon.item_pool[i];
         if (w == 0u) {
@@ -170,7 +170,12 @@ void game_model_init(GameModel *m) {
     uint8_t i;
     m->scene = SCENE_TITLE;
     m->current_floor = 1u;
+#ifdef CN_DETERMINISTIC_RNG
+    m->rng_state = (uint16_t)CN_DETERMINISTIC_SEED;
+    cn_det_rng_reset(m->rng_state);
+#else
     m->rng_state = 0x1991u;
+#endif
 
     m->profile.avatar = AVATAR_PENTARO;
     for (i = 0; i < MODEL_NAME_LEN; i++) {

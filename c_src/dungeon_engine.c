@@ -16,6 +16,7 @@
 
 #include <string.h>
 #include "dungeon_engine.h"
+#include "det_rng.h"
 
 #define ROM_BANK_2 2u
 #define ROM_BANK_3 3u
@@ -70,12 +71,18 @@ static uint8_t bcd_to_bin(uint8_t bcd) {
 /* Exact port of Call_000_0456_CalculateRecordAddress ($0456-$04A9).
  * Computes next 16-bit LCG state via exact 17-bit carry arithmetic matching
  * the original SM83 assembly: state = (state * 23 + 0x0929) % 0x11D7.
+ * Under `-DCN_DETERMINISTIC_RNG=1`, routes through Bank 0 `cn_det_rng_next()`
+ * so every RNG call site, bound, pre/post state, and result is recorded.
  */
-uint8_t dungeon_rng_next(uint16_t *rng_state, uint8_t bound) {
+static uint8_t dungeon_rng_next_site(uint16_t *rng_state, uint8_t bound, uint8_t site_id) {
+#ifdef CN_DETERMINISTIC_RNG
+    return cn_det_rng_next(rng_state, bound, site_id);
+#else
     uint16_t orig = *rng_state;
     uint32_t hl3  = ((uint32_t)orig << 3) & 0xFFFFu;
     uint32_t c    = 0u;
     uint32_t hl;
+    (void)site_id;
 
     hl = hl3 + hl3;
     if (hl > 0xFFFFu) {
@@ -106,6 +113,11 @@ uint8_t dungeon_rng_next(uint16_t *rng_state, uint8_t bound) {
         }
         return (uint8_t)((val & 0xFFu) % (uint32_t)bound);
     }
+#endif
+}
+
+uint8_t dungeon_rng_next(uint16_t *rng_state, uint8_t bound) {
+    return dungeon_rng_next_site(rng_state, bound, CN_RNG_SITE_UNKNOWN);
 }
 
 void dungeon_state_clear(DungeonState *d) {
@@ -289,7 +301,7 @@ static uint8_t pick_overlap_coord(
     }
     {
         uint8_t span = (uint8_t)(hi - lo);
-        uint8_t r = (uint8_t)(dungeon_rng_next(rng_state, 0u) & 0x1Fu);
+        uint8_t r = (uint8_t)(dungeon_rng_next_site(rng_state, 0u, CN_RNG_SITE_CORRIDOR_POS) & 0x1Fu);
         /* Match ASM sub-loop: (-((r % span) - span)) + lo = (span - (r % span)) + lo */
         uint8_t mod = (uint8_t)(r % span);
         return (uint8_t)(lo + (span - mod));
@@ -313,11 +325,11 @@ static void pick_room_template(
 
     /* Bit 7: randomize H-flip (bit 1); Bit 6: randomize V-flip (bit 0) */
     if (cfg & 0x80u) {
-        uint8_t r = (uint8_t)(dungeon_rng_next(rng_state, 0u) & 0x02u);
+        uint8_t r = (uint8_t)(dungeon_rng_next_site(rng_state, 0u, CN_RNG_SITE_ROOM_HFLIP) & 0x02u);
         flip = (uint8_t)((flip & ~0x02u) | r);
     }
     if (cfg & 0x40u) {
-        uint8_t r = (uint8_t)(dungeon_rng_next(rng_state, 0u) & 0x01u);
+        uint8_t r = (uint8_t)(dungeon_rng_next_site(rng_state, 0u, CN_RNG_SITE_ROOM_VFLIP) & 0x01u);
         flip = (uint8_t)((flip & ~0x01u) | r);
     }
     *out_flip_flags = (uint8_t)(flip & 0x03u);
@@ -326,7 +338,7 @@ static void pick_room_template(
         uint16_t theme_tbl = rom_u16(rom, ROM_BANK_3, (uint16_t)(0x492Du + (uint16_t)theme_id * 2u));
         uint16_t list_ptr  = rom_u16(rom, ROM_BANK_3, (uint16_t)(theme_tbl + (uint16_t)mask * 2u));
         uint8_t  count     = rom_u8(rom, ROM_BANK_3, list_ptr);
-        uint8_t  pick      = dungeon_rng_next(rng_state, count);
+        uint8_t  pick      = dungeon_rng_next_site(rng_state, count, CN_RNG_SITE_ROOM_TEMPLATE);
         uint8_t  tpl       = rom_u8(rom, ROM_BANK_3, (uint16_t)(list_ptr + 1u + pick));
         if (floor >= max_floor) {
             tpl = 0x07u; /* Final floor uses the open cross template ($07) */
@@ -607,7 +619,7 @@ static uint8_t roll_weighted_item(
             continue;
         }
         {
-            uint8_t r = dungeon_rng_next(rng_state, (uint8_t)sum);
+            uint8_t r = dungeon_rng_next_site(rng_state, (uint8_t)sum, CN_RNG_SITE_WEIGHTED_ITEM);
             for (i = 0; i < DUNGEON_ITEM_POOL_SIZE; i++) {
                 if (r < d->item_pool[i]) {
                     d->item_pool[i]--;
@@ -734,7 +746,7 @@ bool dungeon_generate_floor(GameModel *m, const DungeonRomSource *rom) {
     }
 
     /* Floor symmetry transform (Call_000_1178: rng(0) & 7). */
-    d->floor_transform = (uint8_t)(dungeon_rng_next(&m->rng_state, 0u) & 7u);
+    d->floor_transform = (uint8_t)(dungeon_rng_next_site(&m->rng_state, 0u, CN_RNG_SITE_FLOOR_TRANSFORM) & 7u);
 
     {
         uint16_t sp_q  = rom_u16(rom, ROM_BANK_2, (uint16_t)(0x7276u + (uint16_t)quest_type * 2u));
@@ -758,7 +770,7 @@ bool dungeon_generate_floor(GameModel *m, const DungeonRomSource *rom) {
     if (layout_count == 0u) {
         return fail_floor_generation(d, saved_pool, saved_quest_complete, saved_quest_progress, saved_turn_count);
     }
-    layout_idx   = dungeon_rng_next(&m->rng_state, layout_count);
+    layout_idx   = dungeon_rng_next_site(&m->rng_state, layout_count, CN_RNG_SITE_FLOOR_LAYOUT);
     layout_tbl   = rom_u16(rom, ROM_BANK_3, (uint16_t)(0x4000u + (uint16_t)d->layout_tier * 2u));
     layout_ptr   = rom_u16(rom, ROM_BANK_3, (uint16_t)(layout_tbl + (uint16_t)layout_idx * 2u));
 
@@ -787,7 +799,7 @@ bool dungeon_generate_floor(GameModel *m, const DungeonRomSource *rom) {
         m->combat.room_spawn_bucket[i] = d->spawn_tier;
     }
     if (d->room_count >= 5u) {
-        uint8_t special_idx = dungeon_rng_next(&m->rng_state, d->room_count);
+        uint8_t special_idx = dungeon_rng_next_site(&m->rng_state, d->room_count, CN_RNG_SITE_TIER5_ROOM);
         if (special_idx < DUNGEON_MAX_ROOMS) {
             m->combat.room_spawn_bucket[special_idx] = 5u;
         }
@@ -919,7 +931,7 @@ bool dungeon_generate_floor(GameModel *m, const DungeonRomSource *rom) {
     }
     memset(bonus_slots, 0xFF, sizeof(bonus_slots));
     if (eligible_item_rooms > 0u) {
-        uint8_t pick = dungeon_rng_next(&m->rng_state, eligible_item_rooms);
+        uint8_t pick = dungeon_rng_next_site(&m->rng_state, eligible_item_rooms, CN_RNG_SITE_BONUS_ROOM);
         uint16_t b_q = rom_u16(rom, ROM_BANK_2, (uint16_t)(0x6DA6u + (uint16_t)quest_type * 2u));
         uint16_t b_l = rom_u16(rom, ROM_BANK_2, (uint16_t)(b_q + (uint16_t)(quest_level - 1u) * 2u));
         uint8_t nib  = read_floor_nibble(rom, b_l, floor);

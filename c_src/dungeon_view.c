@@ -28,6 +28,7 @@
  */
 static uint8_t g_monster_vram_base[28];
 static uint8_t g_dungeon_anim_tick;
+static uint8_t g_monster_anim_tick;
 
 /* Active dungeon overlay screen mode (DUNGEON_OV_*) and inventory snapshot
  * so Item Menu slot icons refresh immediately when an item is dropped.
@@ -665,9 +666,11 @@ static void draw_hud_two_digits_bg(uint16_t vram_addr, uint8_t val) {
     dst[1] = (uint8_t)(0x9Eu + ones);
 }
 
-/* Port of Call_000_2ae6_DrawHud (bottom 2 rows $9A00-$9A3F). */
+/* Port of Call_000_2ae6_DrawHud + Call_000_2c45 + Call_000_2bc2 (bottom 2 rows $9A00-$9A3F). */
 static void draw_dungeon_hud(const GameModel *m) {
     uint8_t *hud = (uint8_t *)0x9A00u;
+    uint8_t active_item = ITEM_NONE;
+    uint8_t face_off = 0u;
     uint8_t i;
 
     for (i = 0; i < 64u; i++) {
@@ -675,24 +678,70 @@ static void draw_dungeon_hud(const GameModel *m) {
     }
     write_bank2_data_blocks(0x4027u);
 
+    /* Load active buff icon ($C14B -> $8A80) and active/aimed/orb item icon ($C514 -> $8AC0) */
+    if (m->combat.active_buff != 0u) {
+        gfx_load_item_icon_to_vram(m->combat.active_buff, 0x8A80u);
+    }
+    if (m->combat.substate == SUBSTATE_POPUP && m->combat.popup_kind == POPUP_ORB_SCAN) {
+        active_item = ITEM_ORB;
+    } else if (m->combat.substate == SUBSTATE_AIM_CURSOR || m->combat.substate == SUBSTATE_ADJ_ITEM) {
+        active_item = m->combat.pending_item_id;
+    }
+    if (active_item != ITEM_NONE) {
+        gfx_load_item_icon_to_vram(active_item, 0x8AC0u);
+    }
+
     /* HP / MaxHP and Quest progress / target digits (tile base $9E) */
     draw_hud_two_digits_bg(0x9A02u, m->stats.hp);
     draw_hud_two_digits_bg(0x9A05u, m->stats.max_hp);
     draw_hud_two_digits_bg(0x9A25u, m->dungeon.quest_progress);
     draw_hud_two_digits_bg(0x9A28u, m->quest.quest_target);
 
-    /* Avatar face icon in center of HUD ($8E..$91, or $92..$95 if exit open) */
+    /* Poison ($C131 -> $96..$99 + turns at $9A2C) or active item ($C514 -> $AC..$AF) */
+    if (m->combat.poison_turns > 0u) {
+        face_off = 0x08u;
+        *(uint8_t *)0x9A2Cu = (uint8_t)(0x9Eu + m->combat.poison_turns);
+    } else {
+        *(uint8_t *)0x9A2Cu = 0x00u;
+    }
+    if (active_item != ITEM_NONE) {
+        face_off = 0x1Eu;
+        *(uint8_t *)0x9A2Cu = 0x00u;
+    }
+
+    /* Avatar/status/item icon in center of HUD ($8E..$91 normal, $96..$99 poison, $AC..$AF active item).
+     * Provenance: Call_000_2bc2 ($2BFA): $92..$95 is only shown during transient monster-turn ($C108 bit 0),
+     * NEVER permanently on quest_complete ($C103).
+     */
     {
-        uint8_t base = m->dungeon.quest_complete ? 0x92u : 0x8Eu;
+        uint8_t base = (uint8_t)(0x8Eu + face_off);
         *(uint8_t *)0x9A0Au = base;
         *(uint8_t *)0x9A2Au = (uint8_t)(base + 1u);
         *(uint8_t *)0x9A0Bu = (uint8_t)(base + 2u);
         *(uint8_t *)0x9A2Bu = (uint8_t)(base + 3u);
     }
 
-    /* Active buff turns indicator on right of HUD when buffed ($C14C) */
+    /* Active buff icon ($A8..$AB at $9A0D/$9A2D/$9A0E/$9A2E) + vertical turn count ($9A0F/$9A2F) */
+    if (m->combat.active_buff != 0u) {
+        *(uint8_t *)0x9A0Du = 0xA8u;
+        *(uint8_t *)0x9A2Du = 0xA9u;
+        *(uint8_t *)0x9A0Eu = 0xAAu;
+        *(uint8_t *)0x9A2Eu = 0xABu;
+    } else {
+        *(uint8_t *)0x9A0Du = 0x00u;
+        *(uint8_t *)0x9A2Du = 0x00u;
+        *(uint8_t *)0x9A0Eu = 0x00u;
+        *(uint8_t *)0x9A2Eu = 0x00u;
+    }
     if (m->combat.buff_turns > 0u) {
-        draw_hud_two_digits_bg(0x9A0Eu, m->combat.buff_turns);
+        uint8_t bt = m->combat.buff_turns;
+        uint8_t tens = (uint8_t)(bt / 10u);
+        uint8_t ones = (uint8_t)(bt % 10u);
+        *(uint8_t *)0x9A0Fu = (tens > 0u) ? (uint8_t)(0x9Eu + tens) : 0x00u;
+        *(uint8_t *)0x9A2Fu = (uint8_t)(0x9Eu + ones);
+    } else {
+        *(uint8_t *)0x9A0Fu = 0x00u;
+        *(uint8_t *)0x9A2Fu = 0x00u;
     }
 }
 
@@ -790,6 +839,9 @@ void dungeon_view_update_sprites(const GameModel *m) {
     uint8_t i;
 
     g_dungeon_anim_tick++;
+    if (m->combat.substate == SUBSTATE_EXPLORE) {
+        g_monster_anim_tick++;
+    }
 
     /* Player 8x16 sprite pair (Provenance: Call_000_32b9; blinks when cloaked $0A). */
     if (m->combat.active_buff == BUFF_CLOAK && (g_dungeon_anim_tick & 4u) != 0u) {
@@ -808,8 +860,23 @@ void dungeon_view_update_sprites(const GameModel *m) {
     }
     set_oam(3u, 0x90u, 0x98u, (uint8_t)(0x10u + (fl_ones << 1)), 0x10u);
 
-    /* Overhead proximity / poison warning icon ('?'=$42, '!!'=$5A, trap=$56). */
-    if ((d->warning_flags != WORLD_WARN_NONE) && py >= 16u) {
+    /* Overhead Orb Scan result ($330D: $C268==7/8/9 -> $70/$74/$78) or proximity warning icon
+     * Provenance: Call_000_332d ($334C): both use OBP1 (attr = 0x10).
+     */
+    if (m->combat.substate == SUBSTATE_POPUP && m->combat.popup_kind == POPUP_ORB_SCAN && py >= 16u) {
+        uint8_t otile = 0u;
+        if (m->combat.last_orb_scan_result == 7u)      otile = 0x70u;
+        else if (m->combat.last_orb_scan_result == 8u) otile = 0x74u;
+        else if (m->combat.last_orb_scan_result == 9u) otile = 0x78u;
+        if (otile != 0u) {
+            uint8_t wy = (uint8_t)(py - 16u);
+            set_oam(4u, wy, px, otile, 0x10u);
+            set_oam(5u, wy, (uint8_t)(px + 8u), (uint8_t)(otile + 2u), 0x10u);
+        } else {
+            move_sprite(4u, 0u, 0u);
+            move_sprite(5u, 0u, 0u);
+        }
+    } else if ((d->warning_flags != WORLD_WARN_NONE) && py >= 16u) {
         uint8_t wy = (uint8_t)(py - 16u);
         uint8_t wtile = 0x42u;
         if (d->warning_flags & WORLD_WARN_CRACK_AHEAD) {
@@ -819,8 +886,8 @@ void dungeon_view_update_sprites(const GameModel *m) {
         } else if (d->warning_flags & WORLD_WARN_TRAP_FLOOR) {
             wtile = 0x56u;
         }
-        set_oam(4u, wy, px, wtile, 0x00u);
-        set_oam(5u, wy, (uint8_t)(px + 8u), (uint8_t)(wtile + 2u), 0x00u);
+        set_oam(4u, wy, px, wtile, 0x10u);
+        set_oam(5u, wy, (uint8_t)(px + 8u), (uint8_t)(wtile + 2u), 0x10u);
     } else {
         move_sprite(4u, 0u, 0u);
         move_sprite(5u, 0u, 0u);
@@ -892,7 +959,7 @@ void dungeon_view_update_sprites(const GameModel *m) {
                 continue;
             }
             anim_idx = (uint8_t)(ms->anim_state & 0x7Fu);
-            if (m->combat.substate == SUBSTATE_EXPLORE && (g_dungeon_anim_tick & 0x10u) != 0u) {
+            if ((g_monster_anim_tick & 0x10u) != 0u) {
                 anim_idx = (uint8_t)(anim_idx ^ ms->anim_mask);
             }
             read_monster_metasprite_rec(anim_idx, part_count, rec);
@@ -1036,6 +1103,7 @@ static void step_room_tile_animations(void) {
 
 void dungeon_view_enter(const GameModel *m) {
     g_dungeon_ov_mode = DUNGEON_OV_NONE;
+    g_monster_anim_tick = 0u;
     core_lcd_off();
     core_clear_vram();
     core_clear_oam();
@@ -1059,6 +1127,9 @@ void dungeon_view_sync(GameModel *m) {
 
     if (want_ov != DUNGEON_OV_NONE) {
         g_dungeon_anim_tick++;
+    if (m->combat.substate == SUBSTATE_EXPLORE) {
+        g_monster_anim_tick++;
+    }
         if (want_ov != g_dungeon_ov_mode) {
             g_dungeon_ov_mode = want_ov;
             memcpy(g_dungeon_ov_inv, m->inventory, MODEL_INVENTORY_SIZE);

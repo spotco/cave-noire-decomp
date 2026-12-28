@@ -169,6 +169,8 @@ def _asm_turn_phase(session: th.RomSession) -> tuple[str, int]:
         return "TITLE", c125
     if c008 == 4:
         return "GUILD", c125
+    if c008 == 9:
+        return "CLEARED", c125
     if hp == 0:
         return "GAME_OVER", c125
     if c125 == 1:
@@ -243,7 +245,7 @@ def extract_asm_normalized(
     prog_addr = {1: 0xC16A, 2: 0xC128, 3: 0xC16C, 4: 0xC16F}.get(qtype)
     tgt_addr = {1: 0xC16B, 2: 0xC16E, 3: 0xC16D, 4: 0xC170}.get(qtype)
     hp = d.hp
-    run_outcome = 1 if hp == 0 else 0
+    run_outcome = 2 if phase == "CLEARED" else (1 if hp == 0 else 0)
     rm = d.rooms[d.active_room - 1] if 1 <= d.active_room <= len(d.rooms) else None
     mons = tuple(
         {
@@ -344,7 +346,7 @@ def extract_gb_c_normalized(
     tkind_map = {0: "NONE", 1: "MONSTER", 2: "CHEST"}
     if sub in (1, 3, 4):
         tk = tkind_map.get(session.read_u8(layout.addr("combat.target_kind")), "OTHER")
-        tsl = 0 if tk == "CHEST" else session.read_u8(layout.addr("combat.target_slot"))
+        tsl = 0 if tk in ("CHEST", "NONE") else session.read_u8(layout.addr("combat.target_slot"))
         target = {
             "kind": tk,
             "slot": tsl,
@@ -447,6 +449,7 @@ def compare_snapshots(
     left: NormalizedSnapshot,
     right: NormalizedSnapshot,
     compare_inventory_with_asm: bool = False,
+    compare_rng_with_asm: bool = False,
 ) -> dict[str, dict[str, Any]]:
     """Return dict of differing comparable fields between `left` and `right`."""
     li, ri = left.impl, right.impl
@@ -484,7 +487,10 @@ def compare_snapshots(
         [(m["slot"], m["ai_state"]) for m in left.monsters],
         [(m["slot"], m["ai_state"]) for m in right.monsters],
     )
-    chk("rng_state", left.rng_state, right.rng_state)
+    rng_allow = _pair_allowed("rng_state", li, ri) or (
+        compare_rng_with_asm and ("ASM" in (li, ri))
+    )
+    chk("rng_state", left.rng_state, right.rng_state, force_allow=rng_allow)
     return diffs
 
 
@@ -674,6 +680,7 @@ def compare_snapshot_sequences(
     ls: list[NormalizedSnapshot],
     rs: list[NormalizedSnapshot],
     compare_inventory_with_asm: bool = False,
+    compare_rng_with_asm: bool = False,
 ) -> PairDivergence | None:
     """Compare two snapshot sequences boundary-by-boundary.
     Fails explicitly (never silently truncates) if snapshot counts differ.
@@ -683,6 +690,7 @@ def compare_snapshot_sequences(
             ls[step_i],
             rs[step_i],
             compare_inventory_with_asm=compare_inventory_with_asm,
+            compare_rng_with_asm=compare_rng_with_asm,
         )
         if diffs:
             return PairDivergence(
