@@ -1207,9 +1207,16 @@ static void test_step3_4_5d_monsters_and_combat(const DungeonRomSource *rom) {
     check_eq("cls16_fx1_illuminates_room", m.dungeon.rooms[0].dark_rows[0], 0u);
     check_true("cls16_pat3_drops_at_2_2", (m.dungeon.rooms[0].tiles[2][2] & DUNGEON_OVERLAY_FLAG) != 0u);
     check_true("cls16_pat3_drops_at_3_3", (m.dungeon.rooms[0].tiles[3][3] & DUNGEON_OVERLAY_FLAG) != 0u);
-    monster_init_slot(&m, 1u, 8u, 1u, 5u, 6u, rom, false); /* cls 8: fx=2 (re-darken outside 3x3 around player) */
+    monster_init_slot(&m, 1u, 8u, 1u, 5u, 6u, rom, false); /* cls 8: fx=2 (darkens all 80 tiles including player row, even on lit floors!) */
     check_true("kill_cls8_redarkens", combat_damage_monster_slot(&m, 1u, 99u, true, rom));
-    check_true("cls8_fx2_redarkens_row0", m.dungeon.rooms[0].dark_rows[0] == 0x03FFu);
+    check_eq("cls8_fx2_redarkens_row0", m.dungeon.rooms[0].dark_rows[0], 0x03FFu);
+    check_eq("cls8_fx2_redarkens_player_row", m.dungeon.rooms[0].dark_rows[3], 0x03FFu);
+    /* Verify fx=2 ALSO darkens a lit floor (is_dark_floor == 0) matching Bank 1 $5ADC */
+    m.dungeon.is_dark_floor = 0u;
+    for (uint8_t r = 0u; r < DUNGEON_ROOM_ROWS; r++) m.dungeon.rooms[0].dark_rows[r] = 0u;
+    monster_init_slot(&m, 1u, 8u, 1u, 5u, 6u, rom, false);
+    check_true("kill_cls8_on_lit_floor", combat_damage_monster_slot(&m, 1u, 99u, true, rom));
+    check_eq("cls8_fx2_darkens_lit_floor", m.dungeon.rooms[0].dark_rows[0], 0x03FFu);
 }
 
 /* -------------------------------------------------------------------------
@@ -1351,6 +1358,34 @@ static void test_step3_4_5e_items_and_world(const DungeonRomSource *rom) {
     check_eq("e_fairy_rm2_mon_kept", m.combat.monsters[1].class_id, 6u);
     check_eq("e_fairy_poison_cured", m.combat.poison_turns, 0u);
     check_eq("e_fairy_prog_1", m.dungeon.quest_progress, 1u);
+
+    /* 9g. Step 3.4.5G: Drop-on-full-overlay table (slots 1..63 all occupied) rejects cleanly
+     *     without corrupting inventory or floor tile (ASM has 128 slots vs C's 64).
+     */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.inventory[0] = ITEM_HEAL;
+    for (uint8_t s = 1u; s < DUNGEON_MAX_OVERLAYS; s++) {
+        m.dungeon.overlay_item[s] = ITEM_GOLD_A;
+    }
+    m.dungeon.overlay_count = DUNGEON_MAX_OVERLAYS - 1u;
+    check_eq("g_drop_full_overlay_rejects", item_drop_slot(&m, 0u), WORLD_EVENT_NONE);
+    check_eq("g_drop_full_overlay_keeps_item", m.inventory[0], ITEM_HEAL);
+    check_eq("g_drop_full_overlay_tile_intact", m.dungeon.rooms[0].tiles[3][4], TILE_FLOOR);
+
+    /* 9h. Step 3.4.5G: Gold-B ($11) pickup immediately marks quest_complete & spawns Exit Door
+     *     while entering POPUP_GOLD (matching ASM Bank 0 $371A -> Bank 1 $50DF -> $5B57).
+     */
+    setup_arena(&m, QUEST_GOLD, 1u);
+    m.quest.quest_target = 1u;
+    m.dungeon.exit_room = 1u;
+    m.dungeon.rooms[0].template_id = 0u;
+    m.dungeon.overlay_item[10] = ITEM_GOLD_B;
+    m.dungeon.overlay_under_tile[10] = TILE_FLOOR;
+    m.dungeon.rooms[0].tiles[3][4] = (uint8_t)(DUNGEON_OVERLAY_FLAG | 10u);
+    check_eq("g_gold_b_begin_ev", game_turn_step(&m, INPUT_A, &ops), WORLD_EVENT_GOLD_PICKED_UP);
+    check_eq("g_gold_b_popup_gold", m.combat.substate, SUBSTATE_POPUP);
+    check_eq("g_gold_b_popup_kind", m.combat.popup_kind, POPUP_PICKUP_GOLD);
+    check_eq("g_gold_b_immediate_complete", m.dungeon.quest_complete, 1u);
 }
 
 int main(int argc, char **argv) {

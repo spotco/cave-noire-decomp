@@ -150,6 +150,9 @@ def enter_c_dungeon(
     if quest_level != 1:
         session.write_u8(layout.addr("quest.quest_level"), quest_level)
     session.write_u8(layout.addr("current_floor"), floor)
+    # Zero the 32-byte depleting item pool so floor gen deterministically reloads the
+    # exact quest_type/quest_level table from Bank 2 $6D4E (matching NATIVE_C and ASM).
+    session.write_bytes(layout.addr("dungeon.item_pool"), bytes(32))
     th.seed_c_rng(session, layout, seed, reason="pre-window floor generation seed")
     session.tap("a", 6, 2)
     # Strictly wait for dungeon_generate_floor() + dungeon_view_enter() (LCD off -> on)
@@ -193,6 +196,9 @@ def enter_asm_dungeon(
         session.write_u8(0xC102, quest_level)
     bcd_floor = ((floor // 10) << 4) | (floor % 10)
     session.write_u8(0xC104, bcd_floor)
+    # Zero WRAM $C190-$C1AF item pool so Call_001_75a8 deterministically reloads the
+    # exact quest_type/quest_level table from Bank 2 $6D4E (matching GB_C and NATIVE_C).
+    session.write_bytes(0xC190, bytes(32))
     th.seed_asm_rng(session, seed, reason="pre-window floor generation seed")
     session.tick(55)
     if session.read_u8(0xC421) == 0:

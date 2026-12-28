@@ -369,9 +369,17 @@ int main(int argc, char **argv) {
             memset(m.combat.monsters, 0, sizeof(m.combat.monsters));
             memset(m.combat.room_monster_budget, 0, sizeof(m.combat.room_monster_budget));
         } else if (strcmp(cmd, "set_monster") == 0) {
-            unsigned sl = 0u, cls = 0u, rid = 1u, rr = 1u, cc = 1u;
-            if (sscanf(line, "%*s %u %u %u %u %u", &sl, &cls, &rid, &rr, &cc) == 5 && sl < DUNGEON_MAX_MONSTERS) {
+            unsigned sl = 0u, cls = 0u, rid = 1u, rr = 1u, cc = 1u, drop = 0u, hp_ov = 0u;
+            int got = sscanf(line, "%*s %u %u %u %u %u %x %u", &sl, &cls, &rid, &rr, &cc, &drop, &hp_ov);
+            if (got >= 5 && sl < DUNGEON_MAX_MONSTERS) {
                 monster_init_slot(&m, (uint8_t)sl, (uint8_t)cls, (uint8_t)rid, (uint8_t)rr, (uint8_t)cc, &rom, false);
+                if (got >= 6 && drop != 0u) {
+                    m.combat.monsters[sl].drop_item = (uint8_t)drop;
+                }
+                if (got >= 7 && hp_ov != 0u) {
+                    m.combat.monsters[sl].hp          = (uint8_t)hp_ov;
+                    m.combat.monsters[sl].extra_state = (uint8_t)hp_ov;
+                }
             }
         } else if (strcmp(cmd, "set_tile") == 0) {
             unsigned rid = 1u, rr = 0u, cc = 0u, tid = 9u;

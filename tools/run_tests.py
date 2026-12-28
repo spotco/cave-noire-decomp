@@ -279,6 +279,13 @@ def main() -> int:
                 sub([sys.executable, str(TOOLS_DIR / "verify_c_step3_4_5f.py")], REPO_ROOT),
             )
         )
+        results.append(
+            run_suite(
+                "step3_4_5g_stress_edges",
+                "3-WAY EDGES+4Q",
+                sub([sys.executable, str(TOOLS_DIR / "verify_c_step3_4_5g.py")], REPO_ROOT),
+            )
+        )
 
     print("\n" + "=" * 92)
     print(f"{'SUITE':24s} {'TIER':18s} {'STATUS':10s} {'TIME':8s}  NOTE")

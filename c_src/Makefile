@@ -28,6 +28,7 @@ NATIVE_MENU     := $(BUILD)/test_menu_logic$(EXE)
 NATIVE_DUNGEON  := $(BUILD)/test_dungeon_engine$(EXE)
 NATIVE_WORLD    := $(BUILD)/test_player_world$(EXE)
 NATIVE_COMBAT   := $(BUILD)/test_combat_items_sram$(EXE)
+NATIVE_FUZZ     := $(BUILD)/test_fuzz_invariants$(EXE)
 NATIVE_TRACE    := $(BUILD)/native_trace_runner$(EXE)
 
 # MBC5 + RAM + BATTERY (0x1B), 16 ROM banks (256 KB), 1 RAM bank (8 KB)
@@ -105,14 +106,18 @@ $(NATIVE_WORLD): tests/test_player_world.c player_world.c dungeon_engine.c menu_
 $(NATIVE_COMBAT): tests/test_combat_items_sram.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c $(PORTABLE_HDRS) | $(BUILD)
 	PATH="$(dir $(HOST_CC)):$$PATH" "$(HOST_CC)" $(HOST_CFLAGS) -o $@ tests/test_combat_items_sram.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c
 
+$(NATIVE_FUZZ): tests/test_fuzz_invariants.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c $(PORTABLE_HDRS) | $(BUILD)
+	PATH="$(dir $(HOST_CC)):$$PATH" "$(HOST_CC)" $(HOST_CFLAGS) -o $@ tests/test_fuzz_invariants.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c
+
 $(NATIVE_TRACE): tests/native_trace_runner.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c $(PORTABLE_HDRS) | $(BUILD)
 	PATH="$(dir $(HOST_CC)):$$PATH" "$(HOST_CC)" $(HOST_CFLAGS) -o $@ tests/native_trace_runner.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c
 
-test-native: $(NATIVE_MENU) $(NATIVE_DUNGEON) $(NATIVE_WORLD) $(NATIVE_COMBAT) $(NATIVE_TRACE)
+test-native: $(NATIVE_MENU) $(NATIVE_DUNGEON) $(NATIVE_WORLD) $(NATIVE_COMBAT) $(NATIVE_FUZZ) $(NATIVE_TRACE)
 	PATH="$(dir $(HOST_CC)):$$PATH" ./$(NATIVE_MENU) ../src/game.gb
 	PATH="$(dir $(HOST_CC)):$$PATH" ./$(NATIVE_DUNGEON) ../src/game.gb
 	PATH="$(dir $(HOST_CC)):$$PATH" ./$(NATIVE_WORLD) ../src/game.gb
 	PATH="$(dir $(HOST_CC)):$$PATH" ./$(NATIVE_COMBAT) ../src/game.gb
+	PATH="$(dir $(HOST_CC)):$$PATH" ./$(NATIVE_FUZZ) ../src/game.gb
 
 test-sanitizers:
 	$(PYTHON) ../tools/run_sanitizers.py

@@ -563,8 +563,11 @@ def _run_native_trace(
     if scenario.initial_clear_monsters:
         lines.append("clear_monsters")
     if scenario.initial_monsters is not None:
-        for sl, cls, rid, rr, cc in scenario.initial_monsters:
-            lines.append(f"set_monster {sl} {cls} {rid} {rr} {cc}")
+        for entry in scenario.initial_monsters:
+            sl, cls, rid, rr, cc = entry[:5]
+            drop = entry[5] if len(entry) >= 6 else 0
+            hp_ov = entry[6] if len(entry) >= 7 else 0
+            lines.append(f"set_monster {sl} {cls} {rid} {rr} {cc} {drop:02X} {hp_ov}")
     if scenario.initial_tiles is not None:
         for rid, rr, cc, tid in scenario.initial_tiles:
             lines.append(f"set_tile {rid} {rr} {cc} {tid:02X}")
@@ -757,18 +760,18 @@ def replay_divergence_bundle(
 _ASM_ROM_BYTES_CACHE: bytes | None = None
 
 
-def _asm_monster_stats(cls: int) -> tuple[int, int, int, int, int, int, int]:
-    """Read Bank 2 $5EA2 6-byte monster stat record + $5F2C flags:
-    returns (anim_state, anim_mask, hp_bin, atk_bin, ctbl, def_bin, flags).
+def _asm_monster_stats(cls: int) -> tuple[int, int, int, int, int, int, int, int]:
+    """Read Bank 2 $5EA2 6-byte monster stat record + Jump_001_7899 initial flags/ai_state:
+    returns (anim_state, anim_mask, hp_bin, atk_bin, ctbl, def_bin, flags, ai_state).
     """
     global _ASM_ROM_BYTES_CACHE
     if _ASM_ROM_BYTES_CACHE is None:
         _ASM_ROM_BYTES_CACHE = th.ASM_ROM_PATH.read_bytes()
     off = 2 * 0x4000 + (0x5EA2 - 0x4000) + cls * 6
     rec = _ASM_ROM_BYTES_CACHE[off : off + 6]
-    flg_off = 2 * 0x4000 + (0x5F2C - 0x4000) + cls
-    flg = _ASM_ROM_BYTES_CACHE[flg_off] if cls < 28 else 0
-    return rec[0], rec[1], th.bcd_to_int(rec[2]), th.bcd_to_int(rec[3]), rec[4], th.bcd_to_int(rec[5]), flg
+    ai_st = 1 if cls in (7, 11, 14, 18) else 0
+    flg = 0x20 if cls == 23 else (0x01 if cls == 24 else 0)
+    return rec[0], rec[1], th.bcd_to_int(rec[2]), th.bcd_to_int(rec[3]), rec[4], th.bcd_to_int(rec[5]), flg, ai_st
 
 
 def _apply_asm_fixtures(asm_sess: th.RomSession, scenario: TraceScenario) -> None:
@@ -782,17 +785,32 @@ def _apply_asm_fixtures(asm_sess: th.RomSession, scenario: TraceScenario) -> Non
                     if asm_sess.read_u8(occ_base + rr * 32 + cc) >= 2:
                         asm_sess.write_u8(occ_base + rr * 32 + cc, 0)
     if scenario.initial_monsters is not None:
-        for sl, cls, rid, rr, cc in scenario.initial_monsters:
-            ast, amsk, hp_b, atk_b, ctbl, def_b, flg = _asm_monster_stats(cls)
+        for entry in scenario.initial_monsters:
+            sl, cls, rid, rr, cc = entry[:5]
+            drop = entry[5] if len(entry) >= 6 else 0
+            hp_ov = entry[6] if len(entry) >= 7 else 0
+            ast, amsk, hp_b, atk_b, ctbl, def_b, flg, ai_st = _asm_monster_stats(cls)
+            if hp_ov > 0:
+                hp_b = hp_ov
+            extra_b = _int_to_bcd(hp_b) if cls == 25 else 0
             base = 0xC5C0 + sl * 16
             asm_sess.write_bytes(base, bytes([
                 cls, rid, rr, cc,
                 ast, amsk,
                 _int_to_bcd(hp_b), _int_to_bcd(atk_b), ctbl, _int_to_bcd(def_b),
-                0, 0, 0, flg, _int_to_bcd(hp_b), 0,
+                drop, 0, 0, flg, extra_b, ai_st,
             ]))
             occ_base = asm_sess.read_u16_le(0x2059 + 2 * rid)
-            asm_sess.write_u8(occ_base + rr * 32 + cc, sl + 2)
+            cells = [(rr, cc)]
+            if cls in (9, 18, 26):
+                cells.append((rr, cc + 1))
+            elif cls in (11, 13):
+                cells.append((rr + 1, cc))
+            elif cls in (12, 14, 15, 16, 17, 27):
+                cells.extend([(rr, cc + 1), (rr + 1, cc), (rr + 1, cc + 1)])
+            for cr, cc2 in cells:
+                if cr < 8 and cc2 < 10:
+                    asm_sess.write_u8(occ_base + cr * 32 + cc2, sl + 2)
     if scenario.initial_tiles is not None:
         for rid, rr, cc, tid in scenario.initial_tiles:
             tbase = asm_sess.read_u16_le(0x2047 + 2 * rid)
@@ -894,14 +912,20 @@ def _apply_gb_c_fixtures(c_sess: th.RomSession, layout: th.GameModelLayout, scen
             c_sess.write_u8(layout.monster_field_addr(i, "class_id"), 0)
         c_sess.write_bytes(layout.addr("combat.room_monster_budget"), bytes(9))
     if scenario.initial_monsters is not None:
-        for sl, cls, rid, rr, cc in scenario.initial_monsters:
-            ast, amsk, hp_b, atk_b, ctbl, def_b, flg = _asm_monster_stats(cls)
+        for entry in scenario.initial_monsters:
+            sl, cls, rid, rr, cc = entry[:5]
+            drop = entry[5] if len(entry) >= 6 else 0
+            hp_ov = entry[6] if len(entry) >= 7 else 0
+            ast, amsk, hp_b, atk_b, ctbl, def_b, flg, ai_st = _asm_monster_stats(cls)
+            if hp_ov > 0:
+                hp_b = hp_ov
+            extra_b = hp_b if cls == 25 else 0
             base = layout.monster_field_addr(sl, "class_id")
             c_sess.write_bytes(base, bytes([
                 cls, rid, rr, cc,
                 ast, amsk,
                 hp_b, atk_b, ctbl, def_b,
-                0, flg, hp_b, 0,
+                drop, flg, extra_b, ai_st,
             ]))
     if scenario.initial_tiles is not None:
         for rid, rr, cc, tid in scenario.initial_tiles:

@@ -519,23 +519,13 @@ bool combat_damage_monster_slot(
                 rm->dark_rows[rr] = 0u;
             }
             d->view_dirty |= VIEW_DIRTY_ROOM;
-        } else if (fx == 2u && d->is_dark_floor) {
+        } else if (fx == 2u) {
+            /* Exact Bank 1 $5ADC-$5B05 ($C258=1, $C125=$13): darkens ALL 80 tiles
+             * of the room even on lit floors, with NO 3x3 lit patch around the player!
+             */
             uint8_t rr;
             for (rr = 0u; rr < DUNGEON_ROOM_ROWS; rr++) {
                 rm->dark_rows[rr] = 0x03FFu;
-            }
-            if (rid == d->active_room) {
-                int16_t dr, dc;
-                for (dr = -1; dr <= 1; dr++) {
-                    for (dc = -1; dc <= 1; dc++) {
-                        int16_t nr = (int16_t)d->player_row + dr;
-                        int16_t nc = (int16_t)d->player_col + dc;
-                        if (nr >= 0 && nr < (int16_t)DUNGEON_ROOM_ROWS &&
-                            nc >= 0 && nc < (int16_t)DUNGEON_ROOM_COLS) {
-                            rm->dark_rows[(uint8_t)nr] &= (uint16_t)(~(1u << (uint8_t)nc));
-                        }
-                    }
-                }
             }
             d->view_dirty |= VIEW_DIRTY_ROOM;
         }

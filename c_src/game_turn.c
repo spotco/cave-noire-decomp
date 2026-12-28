@@ -749,6 +749,12 @@ WorldEvent game_turn_step(GameModel *m, uint8_t pressed_input, const GameTurnOps
                 WorldEvent p_ev = ops->begin_pickup(m);
                 if (p_ev != WORLD_EVENT_NONE) {
                     m->ui.frame_ticks++;
+                    /* Exact Bank 0 $371A -> Bank 1 $50DF -> $5B57: Gold pickup immediately
+                     * checks quest completion & spawns Exit Door ($11) before POPUP_GOLD.
+                     */
+                    if (p_ev == WORLD_EVENT_GOLD_PICKED_UP && ops->check_quest_complete != NULL) {
+                        (void)ops->check_quest_complete(m, ops->rom);
+                    }
                     return p_ev;
                 }
             } else if (ops->pickup_at_player != NULL) {

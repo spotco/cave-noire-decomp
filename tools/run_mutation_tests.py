@@ -127,6 +127,20 @@ CURATED_MUTATIONS: tuple[MutationSpec, ...] = (
         replacement="        if (next > MODEL_MAX_LEVEL) {\n            next = MODEL_MAX_LEVEL;\n        }",
         description="Reintroduces pre-3.4.5F bug where clearing Level 10 fails to write Master Clear (0x0B).",
     ),
+    MutationSpec(
+        name="fx2_death_skips_lit_floor_darkening",
+        rel_path="combat_monsters.c",
+        target="        } else if (fx == 2u) {\n            /* Exact Bank 1 $5ADC-$5B05 ($C258=1, $C125=$13): darkens ALL 80 tiles",
+        replacement="        } else if (fx == 2u && d->is_dark_floor) {\n            /* Exact Bank 1 $5ADC-$5B05 ($C258=1, $C125=$13): darkens ALL 80 tiles",
+        description="Reintroduces pre-3.4.5G bug where fx=2 monster death (cls 8/15) skips darkening lit floors.",
+    ),
+    MutationSpec(
+        name="gold_pickup_skips_immediate_quest_complete",
+        rel_path="game_turn.c",
+        target="                    if (p_ev == WORLD_EVENT_GOLD_PICKED_UP && ops->check_quest_complete != NULL) {\n                        (void)ops->check_quest_complete(m, ops->rom);\n                    }",
+        replacement="                    if (p_ev == WORLD_EVENT_GOLD_PICKED_UP && ops->check_quest_complete == NULL) {\n                        (void)ops->check_quest_complete(m, ops->rom);\n                    }",
+        description="Reintroduces pre-3.4.5G bug where Gold pickup ($10/$11) fails to trigger quest_complete & Exit Door before POPUP_GOLD.",
+    ),
 )
 
 

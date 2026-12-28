@@ -53,6 +53,18 @@ TARGETS = [
         ],
     ),
     (
+        "test_fuzz_invariants",
+        [
+            "tests/test_fuzz_invariants.c",
+            "combat_monsters.c",
+            "items_sram.c",
+            "game_turn.c",
+            "player_world.c",
+            "dungeon_engine.c",
+            "menu_logic.c",
+        ],
+    ),
+    (
         "native_trace_runner",
         [
             "tests/native_trace_runner.c",
@@ -142,7 +154,7 @@ def _run_native_host(cc: str) -> int:
                 return 1
             print(f"  PASS [SAN-RUN  ] {name} (ASan+UBSan): {p.stdout.strip()}")
 
-    print("[native_c_sanitizers] passed=5 (ASan+UBSan), failed=0")
+    print(f"[native_c_sanitizers] passed={len(TARGETS)} (ASan+UBSan), failed=0")
     return 0
 
 
@@ -179,7 +191,7 @@ def _run_via_wsl() -> int:
         else:
             lines.append(f'RES=$("$TMP_SAN/{name}" "{wsl_rom}")')
             lines.append(f'echo "  PASS [SAN-RUN  ] {name} (ASan+UBSan): $RES"')
-    lines.append('echo "[native_c_sanitizers] passed=5 (ASan+UBSan), failed=0"')
+    lines.append(f'echo "[native_c_sanitizers] passed={len(TARGETS)} (ASan+UBSan), failed=0"')
 
     script = "\n".join(lines) + "\n"
     proc = subprocess.run(
