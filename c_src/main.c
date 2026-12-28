@@ -1,24 +1,32 @@
 /*
- * Cave Noire — Step 3.4 C Port Entrypoint (GBDK-2020)
+ * Cave Noire — GBDK-2020 Cartridge Entrypoint (c_src/main.c)
  *
- * Thin hardware main loop bridging GBDK joypad/VBlank/SRAM into the platform-
- * independent GameModel / menu_logic / dungeon_engine / combat_monsters /
- * items_sram / player_world / game_turn modules and isolated view renderers.
+ * Thin hardware main loop driving the portable core contract (`cn_core.h` /
+ * `cn_data.h` via Bank 0 trampolines in `dungeon_view.c`) and isolated GBDK
+ * view renderers (`menu_view.c`, `dungeon_view.c`).
+ *
+ * Persistence timing, turn orchestration, and scene lifecycle live entirely
+ * inside the portable core contract — `main.c` only translates GBDK joypad
+ * edges and renders VRAM/OAM from the current state.
  */
 
 #include <gb/gb.h>
 #include <stdint.h>
 #include "core.h"
 #include "game_model.h"
-#include "menu_logic.h"
+#include "cn_core.h"
 #include "menu_view.h"
-#include "dungeon_engine.h"
-#include "player_world.h"
 #include "dungeon_view.h"
-#include "sram_io.h"
 
-/* Global game state (exported symbol `_g_game` for deterministic oracle checks). */
+/* Global game state (exported symbol `_g_game` for deterministic oracle checks
+ * via `_g_model_layout` v6). Bound into `g_cn_game` without duplicating WRAM.
+ */
 GameModel g_game;
+
+static CnGameData    g_cn_data;
+static CnGame        g_cn_game;
+static CnEvent       g_step_events[8];
+static CnEventBuffer g_event_buf;
 
 static uint8_t map_gbdk_joypad(uint8_t gb_bits) {
     uint8_t out = INPUT_NONE;
@@ -35,100 +43,65 @@ static uint8_t map_gbdk_joypad(uint8_t gb_bits) {
 
 void main(void) {
     uint8_t last_bg_scene;
+    CnStatus init_st;
 
-    SWITCH_ROM(CODE_BANK_FLOW);
-    game_model_init(&g_game);
-    SWITCH_ROM(1u);
-    (void)sram_io_load_or_init(&g_game);
+    gb_core_event_buffer_init(&g_event_buf, g_step_events, 8u);
+    init_st = gb_core_init(&g_cn_game, &g_cn_data, &g_game, &g_event_buf);
+
+    /* H4 fix: never silently freeze on failed core init; if ROM data failed
+     * validation (not merely SRAM I/O), signal visibly via inverted BGP and halt.
+     */
+    if (init_st != CN_OK && init_st != CN_ERR_IO && g_cn_game.initialized == 0u) {
+        core_set_palettes(0x1Bu, 0x1Bu, 0x1Bu);
+        while (1) {
+            wait_vbl_done();
+        }
+    }
+
     menu_view_enter_scene(&g_game);
     last_bg_scene = g_game.scene;
 
     while (1) {
         uint8_t input;
-        bool changed;
+        CnStepResult res;
 
         wait_vbl_done();
         core_poll_joypad();
         input = map_gbdk_joypad(g_joy_pressed);
 
-        if (g_game.scene == SCENE_DUNGEON) {
-            WorldEvent ev = dungeon_view_step_world(&g_game, input);
-            if (ev == WORLD_EVENT_QUEST_CLEARED) {
-                /* Exact Bank 0 $0D75-$0D78: increment clear counter ($A026) & save unlock ($A002-$A005, $A008). */
-                sram_io_record_clear(g_game.quest.quest_type, g_game.quest.quest_level);
-                sram_io_save_quest_unlock(&g_game);
-            }
-            if (g_game.scene != SCENE_DUNGEON) {
+        gb_core_event_buffer_clear(&g_event_buf);
+        (void)gb_core_step(&g_cn_game, input, &g_event_buf, &res);
+
+        if (res.prev_scene == SCENE_DUNGEON) {
+            if (res.scene != SCENE_DUNGEON) {
                 menu_view_enter_scene(&g_game);
-                last_bg_scene = g_game.scene;
+                last_bg_scene = res.scene;
             } else {
                 dungeon_view_sync(&g_game);
             }
             continue;
         }
 
-        {
-            uint8_t prev_scene = g_game.scene;
-            SWITCH_ROM(CODE_BANK_FLOW);
-            changed = menu_step(&g_game, input);
-            SWITCH_ROM(1u);
-
-            /* Exact Bank 0 $077E: Config Option 3 (Erase All) wipes SRAM before Avatar Select. */
-            if (prev_scene == SCENE_CONFIG_MENU && g_game.scene == SCENE_CONFIG_AVATAR &&
-                g_game.ui.config_option == CONFIG_OPT_ERASE) {
-                sram_io_erase_all(&g_game);
-            }
-            /* Exact Bank 0 $07B4 ($0F20): save avatar & name only when finishing Name Entry. */
-            if (prev_scene == SCENE_CONFIG_NAME && g_game.scene == SCENE_GUILD) {
-                sram_io_save_profile(&g_game);
-            }
-            /* Exact Bank 0 $07F1 ($5F58 -> $0F68): reload quest progress & cursor on Quest Select. */
-            if (prev_scene == SCENE_GUILD && g_game.scene == SCENE_QUEST_SELECT) {
-                (void)sram_io_reload_quest_progress(&g_game);
-            }
-            /* Exact Bank 1 $60F1 ($0FA5): persist $A007/$A008 immediately on Level Select confirm. */
-            if (prev_scene == SCENE_LEVEL_SELECT && g_game.scene == SCENE_QUEST_CONFIRM) {
-                sram_io_save_last_quest(&g_game);
-            }
-            /* Exact Bank 0 $0881 ($0FCF): record attempt counter on Quest Confirm OK. */
-            if (prev_scene == SCENE_QUEST_CONFIRM && g_game.scene == SCENE_CHARACTER_SHEET) {
-                sram_io_record_attempt(g_game.quest.quest_type, g_game.quest.quest_level);
-            }
-        }
-
-        if (g_game.scene == SCENE_DUNGEON_READY) {
-            if (dungeon_view_try_enter_floor(&g_game)) {
-                dungeon_view_enter(&g_game);
-                g_game.dungeon.view_dirty = VIEW_DIRTY_NONE;
-            } else {
-                menu_view_enter_scene(&g_game);
-            }
-            last_bg_scene = g_game.scene;
+        if (res.scene == SCENE_DUNGEON) {
+            dungeon_view_enter(&g_game);
+            gb_core_clear_view_dirty(&g_cn_game, VIEW_DIRTY_ALL);
+            last_bg_scene = res.scene;
             continue;
         }
 
-        if (changed) {
+        if (res.scene_changed != 0u) {
             /* Avoid redundant VRAM reload between paired sub-scenes on same BG */
             bool same_bg =
-                ((last_bg_scene == SCENE_QUEST_SELECT && g_game.scene == SCENE_LEVEL_SELECT) ||
-                 (last_bg_scene == SCENE_LEVEL_SELECT && g_game.scene == SCENE_QUEST_SELECT) ||
-                 (last_bg_scene == SCENE_CONFIG_AVATAR && g_game.scene == SCENE_CONFIG_NAME) ||
-                 (last_bg_scene == SCENE_CONFIG_NAME && g_game.scene == SCENE_CONFIG_AVATAR));
+                ((last_bg_scene == SCENE_QUEST_SELECT && res.scene == SCENE_LEVEL_SELECT) ||
+                 (last_bg_scene == SCENE_LEVEL_SELECT && res.scene == SCENE_QUEST_SELECT) ||
+                 (last_bg_scene == SCENE_CONFIG_AVATAR && res.scene == SCENE_CONFIG_NAME) ||
+                 (last_bg_scene == SCENE_CONFIG_NAME && res.scene == SCENE_CONFIG_AVATAR));
             if (!same_bg) {
-                if (g_game.scene == SCENE_DUNGEON) {
-                    dungeon_view_enter(&g_game);
-                    g_game.dungeon.view_dirty = VIEW_DIRTY_NONE;
-                } else {
-                    menu_view_enter_scene(&g_game);
-                }
+                menu_view_enter_scene(&g_game);
             }
-            last_bg_scene = g_game.scene;
+            last_bg_scene = res.scene;
         }
 
-        if (g_game.scene == SCENE_DUNGEON) {
-            dungeon_view_update_sprites(&g_game);
-        } else {
-            menu_view_update_sprites(&g_game);
-        }
+        menu_view_update_sprites(&g_game);
     }
 }

@@ -14,6 +14,8 @@
 #include <stdint.h>
 #include "core.h"
 #include "gfx_loader.h"
+#include "menu_logic.h"
+#include "sram_io.h"
 #include "dungeon_view.h"
 #include "gen/assets_en.h"
 
@@ -311,22 +313,109 @@ bool dungeon_view_generate_floor(GameModel *m) {
     return tramp_gen_floor(m, &GB_ROM_SOURCE);
 }
 
-bool dungeon_view_try_enter_floor(GameModel *m) {
+/* -------------------------------------------------------------------------
+ * Bank-0 Portable Core Contract Adapter (`CnBackendOps` + Bank 13 Trampolines)
+ * ------------------------------------------------------------------------- */
+
+static void tramp_model_init(GameModel *m) {
+    uint8_t saved = CURRENT_BANK;
+    SWITCH_ROM(CODE_BANK_FLOW);
+    game_model_init(m);
+    SWITCH_ROM(saved);
+}
+
+static bool tramp_menu_step(GameModel *m, uint8_t pressed) {
+    uint8_t saved = CURRENT_BANK;
+    bool changed;
+    SWITCH_ROM(CODE_BANK_FLOW);
+    changed = menu_step(m, pressed);
+    SWITCH_ROM(saved);
+    return changed;
+}
+
+static bool tramp_turn_enter_floor(GameModel *m, const DungeonRomSource *rom) {
     uint8_t saved = CURRENT_BANK;
     bool ok;
+    (void)rom;
     SWITCH_ROM(CODE_BANK_FLOW);
     ok = game_turn_enter_floor(m, &GB_TURN_OPS);
     SWITCH_ROM(saved);
     return ok;
 }
 
-WorldEvent dungeon_view_step_world(GameModel *m, uint8_t pressed_input) {
+static WorldEvent tramp_turn_step(GameModel *m, uint8_t pressed, const DungeonRomSource *rom) {
     uint8_t saved = CURRENT_BANK;
     WorldEvent ev;
+    (void)rom;
     SWITCH_ROM(CODE_BANK_FLOW);
-    ev = game_turn_step(m, pressed_input, &GB_TURN_OPS);
+    ev = game_turn_step(m, pressed, &GB_TURN_OPS);
     SWITCH_ROM(saved);
     return ev;
+}
+
+static const CnBackendOps GB_CORE_BACKEND = {
+    tramp_model_init,
+    tramp_menu_step,
+    tramp_turn_enter_floor,
+    tramp_turn_step,
+    sram_tramp_is_valid,
+    sram_tramp_init_blank,
+    sram_tramp_serialize,
+    sram_tramp_write_profile,
+    sram_tramp_write_last_quest,
+    sram_tramp_write_quest_unlock,
+    sram_tramp_deserialize,
+    sram_tramp_load_quest_progress,
+    sram_tramp_read_attempts,
+    sram_tramp_inc_attempts,
+    sram_tramp_read_clears,
+    sram_tramp_inc_clears
+};
+
+CnStatus gb_core_init(CnGame *g, CnGameData *data, GameModel *model_storage, CnEventBuffer *events) {
+    uint8_t saved = CURRENT_BANK;
+    CnSaveStore save;
+    CnStatus st;
+
+    sram_io_gb_save_store_init(&save);
+    SWITCH_ROM(CODE_BANK_DATA);
+    st = cn_data_init_rom_source(data, &GB_ROM_SOURCE);
+    if (st == CN_OK) {
+        SWITCH_ROM(CODE_BANK_CONTRACT);
+        st = cn_game_init(g, model_storage, data, &GB_CORE_BACKEND, &save, 0u, events);
+    }
+    SWITCH_ROM(saved);
+    return st;
+}
+
+CnStatus gb_core_step(CnGame *g, uint8_t pressed_input, CnEventBuffer *events, CnStepResult *out_res) {
+    uint8_t saved = CURRENT_BANK;
+    CnStatus st;
+    SWITCH_ROM(CODE_BANK_CONTRACT);
+    st = cn_game_step(g, pressed_input, events, out_res);
+    SWITCH_ROM(saved);
+    return st;
+}
+
+void gb_core_event_buffer_init(CnEventBuffer *buf, CnEvent *storage, uint8_t capacity) {
+    uint8_t saved = CURRENT_BANK;
+    SWITCH_ROM(CODE_BANK_CONTRACT);
+    cn_event_buffer_init(buf, storage, capacity);
+    SWITCH_ROM(saved);
+}
+
+void gb_core_event_buffer_clear(CnEventBuffer *buf) {
+    uint8_t saved = CURRENT_BANK;
+    SWITCH_ROM(CODE_BANK_CONTRACT);
+    cn_event_buffer_clear(buf);
+    SWITCH_ROM(saved);
+}
+
+void gb_core_clear_view_dirty(CnGame *g, uint8_t dirty_mask) {
+    uint8_t saved = CURRENT_BANK;
+    SWITCH_ROM(CODE_BANK_CONTRACT);
+    cn_game_clear_view_dirty(g, dirty_mask);
+    SWITCH_ROM(saved);
 }
 
 /* -------------------------------------------------------------------------

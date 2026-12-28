@@ -20,22 +20,20 @@
 #include "player_world.h"
 #include "dungeon_common.h"
 
-/* Optional Bank 0 trampolines active during world_step_ex() so Bank 11 never
- * directly calls Bank 8 functions on SM83 hardware.
+/* Bank-safe helpers: when caller provides explicit Bank 0 trampolines (GBDK),
+ * dispatch through them; on native builds (NULL), call Bank 8 functions directly.
+ * Zero mutable globals — 100% reentrant across independent game instances.
  */
-static WorldGenFloorFn   g_gen_floor_hook   = NULL;
-static WorldStateClearFn g_state_clear_hook = NULL;
-
-static bool call_gen_floor(GameModel *m, const DungeonRomSource *rom) {
-    if (g_gen_floor_hook != NULL) {
-        return g_gen_floor_hook(m, rom);
+static bool call_gen_floor(GameModel *m, const DungeonRomSource *rom, WorldGenFloorFn fn) {
+    if (fn != NULL) {
+        return fn(m, rom);
     }
     return dungeon_generate_floor(m, rom);
 }
 
-static void call_state_clear(DungeonState *d) {
-    if (g_state_clear_hook != NULL) {
-        g_state_clear_hook(d);
+static void call_state_clear(DungeonState *d, WorldStateClearFn fn) {
+    if (fn != NULL) {
+        fn(d);
         return;
     }
     dungeon_state_clear(d);
@@ -297,16 +295,21 @@ bool world_carve_secret_passage(DungeonState *d, uint8_t room_id, uint8_t dir) {
     return true;
 }
 
-static bool descend_next_floor_safe(GameModel *m, const DungeonRomSource *rom) {
+static bool descend_next_floor_safe(
+    GameModel *m,
+    const DungeonRomSource *rom,
+    WorldGenFloorFn gen_floor_fn,
+    WorldStateClearFn state_clear_fn
+) {
     uint8_t prev_floor = m->current_floor;
     m->current_floor = (uint8_t)(prev_floor + 1u);
-    if (call_gen_floor(m, rom)) {
+    if (call_gen_floor(m, rom, gen_floor_fn)) {
         world_on_floor_entered(m);
         return true;
     }
     /* Safe rollback on generator failure (never leave an invalid dungeon state). */
     m->current_floor = prev_floor;
-    call_state_clear(&m->dungeon);
+    call_state_clear(&m->dungeon, state_clear_fn);
     m->dungeon.last_world_event = WORLD_EVENT_FLOOR_GEN_FAILED;
     m->ui.guild_cursor = GUILD_OPTION_QUEST;
     m->scene = SCENE_GUILD;
@@ -364,7 +367,9 @@ static WorldEvent apply_landing_terrain(
     GameModel *m,
     bool room_changed,
     bool jumped_crack,
-    const DungeonRomSource *rom
+    const DungeonRomSource *rom,
+    WorldGenFloorFn gen_floor_fn,
+    WorldStateClearFn state_clear_fn
 ) {
     DungeonState *d = &m->dungeon;
     DungeonRoom *rm = &d->rooms[d->active_room - 1u];
@@ -398,7 +403,7 @@ static WorldEvent apply_landing_terrain(
         }
 
         if (m->current_floor < d->max_floor && rom != NULL && rom->read_u8 != NULL) {
-            if (!descend_next_floor_safe(m, rom)) {
+            if (!descend_next_floor_safe(m, rom, gen_floor_fn, state_clear_fn)) {
                 return WORLD_EVENT_FLOOR_GEN_FAILED;
             }
         }
@@ -436,11 +441,13 @@ static bool cell_has_monster(const GameModel *m, uint8_t room_id, uint8_t row, u
     return false;
 }
 
-WorldEvent world_try_move(
+static WorldEvent world_try_move_internal(
     GameModel *m,
     uint8_t facing,
     bool jump_crack,
-    const DungeonRomSource *rom
+    const DungeonRomSource *rom,
+    WorldGenFloorFn gen_floor_fn,
+    WorldStateClearFn state_clear_fn
 ) {
     DungeonState *d;
     uint8_t t_room, t_row, t_col;
@@ -505,7 +512,7 @@ WorldEvent world_try_move(
                 if (room_changed || d->is_dark_floor) {
                     d->view_dirty |= VIEW_DIRTY_ROOM;
                 }
-                return apply_landing_terrain(m, room_changed, true, rom);
+                return apply_landing_terrain(m, room_changed, true, rom, gen_floor_fn, state_clear_fn);
             }
         }
         d->last_world_event = WORLD_EVENT_BLOCKED;
@@ -534,7 +541,16 @@ WorldEvent world_try_move(
     }
     (void)collapse_crumbled_in_active_room(d);
 
-    return apply_landing_terrain(m, room_changed, false, rom);
+    return apply_landing_terrain(m, room_changed, false, rom, gen_floor_fn, state_clear_fn);
+}
+
+WorldEvent world_try_move(
+    GameModel *m,
+    uint8_t facing,
+    bool jump_crack,
+    const DungeonRomSource *rom
+) {
+    return world_try_move_internal(m, facing, jump_crack, rom, NULL, NULL);
 }
 
 static bool find_warp_tile_in_room(const DungeonRoom *rm, uint8_t *out_r, uint8_t *out_c) {
@@ -551,7 +567,12 @@ static bool find_warp_tile_in_room(const DungeonRoom *rm, uint8_t *out_r, uint8_
     return false;
 }
 
-WorldEvent world_try_interact_a(GameModel *m, const DungeonRomSource *rom) {
+static WorldEvent world_try_interact_a_internal(
+    GameModel *m,
+    const DungeonRomSource *rom,
+    WorldGenFloorFn gen_floor_fn,
+    WorldStateClearFn state_clear_fn
+) {
     DungeonState *d;
     DungeonRoom *rm;
     uint8_t raw, tclass;
@@ -573,7 +594,7 @@ WorldEvent world_try_interact_a(GameModel *m, const DungeonRomSource *rom) {
     if (tclass == 0x07u) {
         if (m->current_floor < d->max_floor && rom != NULL && rom->read_u8 != NULL) {
             d->turn_count++;
-            if (!descend_next_floor_safe(m, rom)) {
+            if (!descend_next_floor_safe(m, rom, gen_floor_fn, state_clear_fn)) {
                 return WORLD_EVENT_FLOOR_GEN_FAILED;
             }
             d->last_world_event = WORLD_EVENT_STAIRS_DESCENDED;
@@ -636,6 +657,10 @@ WorldEvent world_try_interact_a(GameModel *m, const DungeonRomSource *rom) {
     return WORLD_EVENT_NONE;
 }
 
+WorldEvent world_try_interact_a(GameModel *m, const DungeonRomSource *rom) {
+    return world_try_interact_a_internal(m, rom, NULL, NULL);
+}
+
 static bool extract_direction(uint8_t pressed, uint8_t *out_facing) {
     /* Lowest-bit priority matching Bank 0 $3392 (RIGHT, LEFT, UP, DOWN). */
     if (pressed & INPUT_RIGHT) { *out_facing = FACING_RIGHT; return true; }
@@ -645,7 +670,13 @@ static bool extract_direction(uint8_t pressed, uint8_t *out_facing) {
     return false;
 }
 
-WorldEvent world_step(GameModel *m, uint8_t pressed_input, const DungeonRomSource *rom) {
+WorldEvent world_step_ex(
+    GameModel *m,
+    uint8_t pressed_input,
+    const DungeonRomSource *rom,
+    WorldGenFloorFn gen_floor_fn,
+    WorldStateClearFn state_clear_fn
+) {
     DungeonState *d;
     uint8_t facing = 0u;
 
@@ -658,7 +689,7 @@ WorldEvent world_step(GameModel *m, uint8_t pressed_input, const DungeonRomSourc
     /* Post-run terminal states (Game Over / Quest Cleared) return to Guild on A/Start. */
     if (d->run_outcome != RUN_ACTIVE) {
         if (pressed_input & (INPUT_A | INPUT_START)) {
-            call_state_clear(d);
+            call_state_clear(d, state_clear_fn);
             d->last_world_event = WORLD_EVENT_RETURNED_TO_GUILD;
             m->ui.guild_cursor = GUILD_OPTION_QUEST;
             m->scene = SCENE_GUILD;
@@ -677,7 +708,7 @@ WorldEvent world_step(GameModel *m, uint8_t pressed_input, const DungeonRomSourc
 
     /* Explicit return-to-Guild shortcut (Start) while Step 3.4 pause menu is out of scope. */
     if (pressed_input & INPUT_START) {
-        call_state_clear(d);
+        call_state_clear(d, state_clear_fn);
         d->last_world_event = WORLD_EVENT_RETURNED_TO_GUILD;
         m->ui.guild_cursor = GUILD_OPTION_QUEST;
         m->scene = SCENE_GUILD;
@@ -690,33 +721,21 @@ WorldEvent world_step(GameModel *m, uint8_t pressed_input, const DungeonRomSourc
     if (extract_direction(pressed_input, &facing)) {
         d->crack_tap_dir   = WORLD_FACING_NONE;
         d->crack_tap_timer = 0u;
-        return world_try_move(m, facing, false, rom);
+        return world_try_move_internal(m, facing, false, rom, gen_floor_fn, state_clear_fn);
     }
 
     /* A-button current-tile interaction (stairs, warp, exit door). */
     if (pressed_input & INPUT_A) {
         d->crack_tap_dir   = WORLD_FACING_NONE;
         d->crack_tap_timer = 0u;
-        return world_try_interact_a(m, rom);
+        return world_try_interact_a_internal(m, rom, gen_floor_fn, state_clear_fn);
     }
 
     return WORLD_EVENT_NONE;
 }
 
-WorldEvent world_step_ex(
-    GameModel *m,
-    uint8_t pressed_input,
-    const DungeonRomSource *rom,
-    WorldGenFloorFn gen_floor_fn,
-    WorldStateClearFn state_clear_fn
-) {
-    WorldEvent ev;
-    g_gen_floor_hook   = gen_floor_fn;
-    g_state_clear_hook = state_clear_fn;
-    ev = world_step(m, pressed_input, rom);
-    g_gen_floor_hook   = NULL;
-    g_state_clear_hook = NULL;
-    return ev;
+WorldEvent world_step(GameModel *m, uint8_t pressed_input, const DungeonRomSource *rom) {
+    return world_step_ex(m, pressed_input, rom, NULL, NULL);
 }
 
 WorldEvent world_apply_landing_terrain_ex(
@@ -726,17 +745,11 @@ WorldEvent world_apply_landing_terrain_ex(
     WorldGenFloorFn gen_floor_fn,
     WorldStateClearFn state_clear_fn
 ) {
-    WorldEvent ev;
     if (m == NULL || m->scene != SCENE_DUNGEON || m->dungeon.run_outcome != RUN_ACTIVE ||
         !is_valid_room_id(&m->dungeon, m->dungeon.active_room)) {
         return WORLD_EVENT_NONE;
     }
-    g_gen_floor_hook   = gen_floor_fn;
-    g_state_clear_hook = state_clear_fn;
-    ev = apply_landing_terrain(m, room_changed, false, rom);
-    g_gen_floor_hook   = NULL;
-    g_state_clear_hook = NULL;
-    return ev;
+    return apply_landing_terrain(m, room_changed, false, rom, gen_floor_fn, state_clear_fn);
 }
 
 WorldEvent world_collapse_crumbled_ex(
@@ -745,7 +758,6 @@ WorldEvent world_collapse_crumbled_ex(
     WorldGenFloorFn gen_floor_fn,
     WorldStateClearFn state_clear_fn
 ) {
-    WorldEvent ev = WORLD_EVENT_NONE;
     if (m == NULL || m->scene != SCENE_DUNGEON || m->dungeon.run_outcome != RUN_ACTIVE ||
         !is_valid_room_id(&m->dungeon, m->dungeon.active_room)) {
         return WORLD_EVENT_NONE;
@@ -758,12 +770,7 @@ WorldEvent world_collapse_crumbled_ex(
         const DungeonRoom *rm = &m->dungeon.rooms[m->dungeon.active_room - 1u];
         uint8_t raw = rm->tiles[m->dungeon.player_row][m->dungeon.player_col];
         if (cn_tile_class(raw, &m->dungeon) == 0x05u) {
-            g_gen_floor_hook   = gen_floor_fn;
-            g_state_clear_hook = state_clear_fn;
-            ev = apply_landing_terrain(m, false, false, rom);
-            g_gen_floor_hook   = NULL;
-            g_state_clear_hook = NULL;
-            return ev;
+            return apply_landing_terrain(m, false, false, rom, gen_floor_fn, state_clear_fn);
         }
     }
     world_update_warnings(&m->dungeon);

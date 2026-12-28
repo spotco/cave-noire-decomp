@@ -14,6 +14,7 @@
 #include "combat_monsters.h"
 #include "items_sram.h"
 #include "game_turn.h"
+#include "cn_core.h"
 
 /* Dedicated ROM banks for pure C99 portable modules (compiled via -Wf-boN in
  * Makefile; zero GBDK pragmas or hardware dependencies inside those modules):
@@ -22,25 +23,30 @@
  *   Bank 10 : items_sram.o
  *   Bank 11 : player_world.o
  *   Bank 12 : menu_logic.o + game_turn.o
+ *   Bank 13 : cn_core.o
+ *   Bank 14 : cn_data.o
  */
-#define CODE_BANK_DUNGEON 8u
-#define CODE_BANK_COMBAT  9u
-#define CODE_BANK_ITEMS   10u
-#define CODE_BANK_WORLD   11u
-#define CODE_BANK_FLOW    12u
+#define CODE_BANK_DUNGEON  8u
+#define CODE_BANK_COMBAT   9u
+#define CODE_BANK_ITEMS    10u
+#define CODE_BANK_WORLD    11u
+#define CODE_BANK_FLOW     12u
+#define CODE_BANK_CONTRACT 13u
+#define CODE_BANK_DATA     14u
+
+/* Bank-0 wrappers into Bank 13/14 (`cn_core.o` + `cn_data.o`) for GBDK `main.c`.
+ * Uses output pointers (`CnStepResult *`) to avoid struct-by-value bank returns.
+ */
+CnStatus gb_core_init(CnGame *g, CnGameData *data, GameModel *model_storage, CnEventBuffer *events);
+CnStatus gb_core_step(CnGame *g, uint8_t pressed_input, CnEventBuffer *events, CnStepResult *out_res);
+void     gb_core_event_buffer_init(CnEventBuffer *buf, CnEvent *storage, uint8_t capacity);
+void     gb_core_event_buffer_clear(CnEventBuffer *buf);
+void     gb_core_clear_view_dirty(CnGame *g, uint8_t dirty_mask);
 
 /* Generate a floor by switching into CODE_BANK_DUNGEON, calling the portable
  * C99 dungeon_generate_floor(), and restoring CURRENT_BANK cleanly.
  */
 bool dungeon_view_generate_floor(GameModel *m);
-
-/* Safe scene transition wrapper calling game_turn_enter_floor() across Banks
- * 8/9/10/11. Enters SCENE_DUNGEON only on success; falls back to SCENE_GUILD.
- */
-bool dungeon_view_try_enter_floor(GameModel *m);
-
-/* Bank-switching turn orchestrator calling game_turn_step() across Banks 8-11. */
-WorldEvent dungeon_view_step_world(GameModel *m, uint8_t pressed_input);
 
 /* Return the GBDK banked-ROM reader feeding asset_bank2_data / asset_bank3_data
  * into the platform-independent dungeon/combat/item engines.

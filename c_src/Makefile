@@ -28,6 +28,8 @@ NATIVE_MENU     := $(BUILD)/test_menu_logic$(EXE)
 NATIVE_DUNGEON  := $(BUILD)/test_dungeon_engine$(EXE)
 NATIVE_WORLD    := $(BUILD)/test_player_world$(EXE)
 NATIVE_COMBAT   := $(BUILD)/test_combat_items_sram$(EXE)
+NATIVE_CONTRACT := $(BUILD)/test_portable_contract$(EXE)
+NATIVE_EXAMPLE  := $(BUILD)/headless_consumer$(EXE)
 NATIVE_FUZZ     := $(BUILD)/test_fuzz_invariants$(EXE)
 NATIVE_TRACE    := $(BUILD)/native_trace_runner$(EXE)
 
@@ -42,12 +44,13 @@ GEN_HDR    := $(GEN)/assets_en.h
 
 CORE_SRCS  := main.c core.c gfx_loader.c menu_logic.c menu_view.c \
               dungeon_engine.c combat_monsters.c items_sram.c player_world.c \
-              game_turn.c sram_io.c dungeon_view.c model_layout.c
+              game_turn.c cn_data.c cn_core.c sram_io.c dungeon_view.c model_layout.c
 CORE_OBJS  := $(patsubst %.c,$(BUILD)/%.o,$(CORE_SRCS))
 GEN_OBJS   := $(patsubst $(GEN)/%.c,$(BUILD)/%.o,$(GEN_SRCS))
 
 PORTABLE_HDRS := game_model.h dungeon_common.h dungeon_engine.h combat_monsters.h \
-                 items_sram.h player_world.h game_turn.h menu_logic.h
+                 items_sram.h player_world.h game_turn.h menu_logic.h \
+                 cn_data.h cn_core.h
 
 .PHONY: all assets test-native test-sanitizers test-coverage clean
 
@@ -67,6 +70,8 @@ $(BUILD):
 #   Bank 10 : items_sram.o
 #   Bank 11 : player_world.o
 #   Bank 12 : menu_logic.o + game_turn.o
+#   Bank 13 : cn_core.o
+#   Bank 14 : cn_data.o
 $(BUILD)/dungeon_engine.o: dungeon_engine.c $(PORTABLE_HDRS) | $(BUILD)
 	$(LCC) -Wf-bo8 -c -o $@ $<
 
@@ -84,6 +89,12 @@ $(BUILD)/menu_logic.o: menu_logic.c $(PORTABLE_HDRS) | $(BUILD)
 
 $(BUILD)/game_turn.o: game_turn.c $(PORTABLE_HDRS) | $(BUILD)
 	$(LCC) -Wf-bo12 -c -o $@ $<
+
+$(BUILD)/cn_core.o: cn_core.c $(PORTABLE_HDRS) | $(BUILD)
+	$(LCC) -Wf-bo13 -c -o $@ $<
+
+$(BUILD)/cn_data.o: cn_data.c $(PORTABLE_HDRS) | $(BUILD)
+	$(LCC) -Wf-bo14 -c -o $@ $<
 
 $(BUILD)/%.o: %.c $(GEN_HDR) core.h gfx_loader.h menu_view.h dungeon_view.h sram_io.h wram.h $(PORTABLE_HDRS) | $(BUILD)
 	$(LCC) -c -o $@ $<
@@ -106,17 +117,25 @@ $(NATIVE_WORLD): tests/test_player_world.c player_world.c dungeon_engine.c menu_
 $(NATIVE_COMBAT): tests/test_combat_items_sram.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c $(PORTABLE_HDRS) | $(BUILD)
 	PATH="$(dir $(HOST_CC)):$$PATH" "$(HOST_CC)" $(HOST_CFLAGS) -o $@ tests/test_combat_items_sram.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c
 
+$(NATIVE_CONTRACT): tests/test_portable_contract.c cn_data.c cn_core.c cn_native_backend.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c $(PORTABLE_HDRS) | $(BUILD)
+	PATH="$(dir $(HOST_CC)):$$PATH" "$(HOST_CC)" $(HOST_CFLAGS) -o $@ tests/test_portable_contract.c cn_data.c cn_core.c cn_native_backend.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c
+
+$(NATIVE_EXAMPLE): examples/headless_consumer.c cn_data.c cn_core.c cn_native_backend.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c $(PORTABLE_HDRS) | $(BUILD)
+	PATH="$(dir $(HOST_CC)):$$PATH" "$(HOST_CC)" $(HOST_CFLAGS) -o $@ examples/headless_consumer.c cn_data.c cn_core.c cn_native_backend.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c
+
 $(NATIVE_FUZZ): tests/test_fuzz_invariants.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c $(PORTABLE_HDRS) | $(BUILD)
 	PATH="$(dir $(HOST_CC)):$$PATH" "$(HOST_CC)" $(HOST_CFLAGS) -o $@ tests/test_fuzz_invariants.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c
 
 $(NATIVE_TRACE): tests/native_trace_runner.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c $(PORTABLE_HDRS) | $(BUILD)
 	PATH="$(dir $(HOST_CC)):$$PATH" "$(HOST_CC)" $(HOST_CFLAGS) -o $@ tests/native_trace_runner.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c
 
-test-native: $(NATIVE_MENU) $(NATIVE_DUNGEON) $(NATIVE_WORLD) $(NATIVE_COMBAT) $(NATIVE_FUZZ) $(NATIVE_TRACE)
+test-native: $(NATIVE_MENU) $(NATIVE_DUNGEON) $(NATIVE_WORLD) $(NATIVE_COMBAT) $(NATIVE_CONTRACT) $(NATIVE_EXAMPLE) $(NATIVE_FUZZ) $(NATIVE_TRACE)
 	PATH="$(dir $(HOST_CC)):$$PATH" ./$(NATIVE_MENU) ../src/game.gb
 	PATH="$(dir $(HOST_CC)):$$PATH" ./$(NATIVE_DUNGEON) ../src/game.gb
 	PATH="$(dir $(HOST_CC)):$$PATH" ./$(NATIVE_WORLD) ../src/game.gb
 	PATH="$(dir $(HOST_CC)):$$PATH" ./$(NATIVE_COMBAT) ../src/game.gb
+	PATH="$(dir $(HOST_CC)):$$PATH" ./$(NATIVE_CONTRACT) ../src/game.gb
+	PATH="$(dir $(HOST_CC)):$$PATH" ./$(NATIVE_EXAMPLE) ../src/game.gb
 	PATH="$(dir $(HOST_CC)):$$PATH" ./$(NATIVE_FUZZ) ../src/game.gb
 
 test-sanitizers:

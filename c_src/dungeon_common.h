@@ -177,6 +177,43 @@ static inline uint8_t cn_shield_bonus_for(uint8_t item_id) {
     return 0u;
 }
 
+/* Exact per-level quest targets from Bank 2 $6E10-$6E37 (decimal values).
+ * Single source of truth shared by menu_logic.c, cn_data.c, and cn_core.c.
+ */
+static inline uint8_t cn_quest_target_for(uint8_t quest_type, uint8_t level) {
+    static const uint8_t TBL[MODEL_QUEST_COUNT][MODEL_MAX_LEVEL] = {
+        /* QUEST_MONSTER (1) */ {  3u,  4u,  5u,  7u, 10u, 12u, 15u, 18u, 20u, 25u },
+        /* QUEST_GOLD    (2) */ {  2u,  4u,  6u,  9u, 15u, 25u, 38u, 55u, 79u, 99u },
+        /* QUEST_ORB     (3) */ {  1u,  2u,  3u,  4u,  5u,  6u,  6u,  6u,  7u,  8u },
+        /* QUEST_FAIRY   (4) */ {  1u,  2u,  3u,  4u,  5u,  6u,  7u,  8u,  9u,  9u }
+    };
+    if (quest_type < QUEST_MONSTER || quest_type > QUEST_FAIRY) {
+        return 0u;
+    }
+    if (level < 1u) {
+        level = 1u;
+    } else if (level > MODEL_MAX_LEVEL) {
+        level = MODEL_MAX_LEVEL;
+    }
+    return TBL[quest_type - 1u][level - 1u];
+}
+
+/* Exact BaseStatsByLevel from Bank 0 $31CC. Single source of truth (out-param
+ * avoids SDCC SM83 inline struct-by-value codegen crash).
+ */
+static inline void cn_base_stats_for_level(uint8_t level, PlayerStats *out) {
+    if (out == NULL) return;
+    if (level >= 10u) {
+        out->hp = 13u; out->max_hp = 13u; out->attack = 5u; out->defense = 6u; out->lucky = 7u;
+    } else if (level >= 7u) {
+        out->hp = 12u; out->max_hp = 12u; out->attack = 4u; out->defense = 4u; out->lucky = 6u;
+    } else if (level >= 4u) {
+        out->hp = 11u; out->max_hp = 11u; out->attack = 4u; out->defense = 4u; out->lucky = 5u;
+    } else {
+        out->hp = 10u; out->max_hp = 10u; out->attack = 4u; out->defense = 4u; out->lucky = 4u;
+    }
+}
+
 /* Effective player ATK / DEF (provenance: Bank 1 $5CF3 / $5D0E). */
 static inline uint8_t cn_effective_attack(const GameModel *m) {
     return cn_clamp_99(

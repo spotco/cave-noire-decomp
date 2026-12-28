@@ -21,14 +21,6 @@
 #include "menu_logic.h"
 #include "dungeon_common.h"
 
-/* Exact per-level quest targets from Bank 2 $6E10-$6E37 (decimal values). */
-static const uint8_t QUEST_TARGETS[MODEL_QUEST_COUNT][MODEL_MAX_LEVEL] = {
-    /* QUEST_MONSTER (1) */ {  3u,  4u,  5u,  7u, 10u, 12u, 15u, 18u, 20u, 25u },
-    /* QUEST_GOLD    (2) */ {  2u,  4u,  6u,  9u, 15u, 25u, 38u, 55u, 79u, 99u },
-    /* QUEST_ORB     (3) */ {  1u,  2u,  3u,  4u,  5u,  6u,  6u,  6u,  7u,  8u },
-    /* QUEST_FAIRY   (4) */ {  1u,  2u,  3u,  4u,  5u,  6u,  7u,  8u,  9u,  9u }
-};
-
 /* Default player names in Cave Noire's custom charmap (Bank 1 $6477-$6486):
  *   0x00..0x19 = 'A'..'Z', 0x1A..0x33 = 'a'..'z', 0x34='.', 0x35='!', 0x3A=' '
  */
@@ -90,34 +82,12 @@ static uint8_t roll_from_tree_pool(GameModel *m) {
 #define NAME_GRID_END_CODE 0xFFu
 
 uint8_t quest_target_for(uint8_t quest_type, uint8_t level) {
-    if (quest_type < QUEST_MONSTER || quest_type > QUEST_FAIRY) {
-        return 0u;
-    }
-    if (level < 1u) {
-        level = 1u;
-    } else if (level > MODEL_MAX_LEVEL) {
-        level = MODEL_MAX_LEVEL;
-    }
-    return QUEST_TARGETS[quest_type - 1u][level - 1u];
+    return cn_quest_target_for(quest_type, level);
 }
 
-/* Exact BaseStatsByLevel from Bank 0 $31CC:
- *   Levels 1-3: HP 10, ATK 4, DEF 4, LCK 4
- *   Levels 4-6: HP 11, ATK 4, DEF 4, LCK 5
- *   Levels 7-9: HP 12, ATK 4, DEF 4, LCK 6
- *   Level 10 M: HP 13, ATK 5, DEF 6, LCK 7
- */
 PlayerStats base_stats_for_level(uint8_t level) {
     PlayerStats s;
-    if (level >= 10u) {
-        s.hp = 13u; s.max_hp = 13u; s.attack = 5u; s.defense = 6u; s.lucky = 7u;
-    } else if (level >= 7u) {
-        s.hp = 12u; s.max_hp = 12u; s.attack = 4u; s.defense = 4u; s.lucky = 6u;
-    } else if (level >= 4u) {
-        s.hp = 11u; s.max_hp = 11u; s.attack = 4u; s.defense = 4u; s.lucky = 5u;
-    } else {
-        s.hp = 10u; s.max_hp = 10u; s.attack = 4u; s.defense = 4u; s.lucky = 4u;
-    }
+    cn_base_stats_for_level(level, &s);
     return s;
 }
 

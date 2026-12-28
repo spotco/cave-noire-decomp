@@ -37,10 +37,13 @@ PORTABLE_CORE_FILES = (
     "combat_monsters.c",
     "items_sram.c",
     "game_turn.c",
+    "cn_data.c",
+    "cn_core.c",
+    "cn_native_backend.c",
     "dungeon_common.h",
 )
 
-# Shared core object compilation so .gcda counters accumulate across all 4 native suites
+# Shared core object compilation so .gcda counters accumulate across all native suites
 CORE_UNITS = (
     "menu_logic.c",
     "dungeon_engine.c",
@@ -48,6 +51,9 @@ CORE_UNITS = (
     "combat_monsters.c",
     "items_sram.c",
     "game_turn.c",
+    "cn_data.c",
+    "cn_core.c",
+    "cn_native_backend.c",
 )
 
 TEST_SUITES = (
@@ -58,6 +64,21 @@ TEST_SUITES = (
         "test_combat_items_sram",
         "tests/test_combat_items_sram.c",
         (
+            "combat_monsters.o",
+            "items_sram.o",
+            "game_turn.o",
+            "player_world.o",
+            "dungeon_engine.o",
+            "menu_logic.o",
+        ),
+    ),
+    (
+        "test_portable_contract",
+        "tests/test_portable_contract.c",
+        (
+            "cn_data.o",
+            "cn_core.o",
+            "cn_native_backend.o",
             "combat_monsters.o",
             "items_sram.o",
             "game_turn.o",
@@ -106,6 +127,7 @@ BEHAVIOR_DIFF_MATRIX: tuple[tuple[str, str, str], ...] = (
     ("Native randomized invariant fuzzing (120,000 reproducible actions under ASan+UBSan)", "NATIVE ASan+UBSan FUZZ (det hash verified)", "test_fuzz_invariants, native_c_sanitizers"),
     ("Bidirectional ASM <-> C SRAM interop, Master Clear (0x0B), cursor & counters", "EQUIV (ASM vs GB_C, 512/512 nibbles) + UNIT", "step3_4_5f_persistence (F1, F4-F6)"),
     ("Config Submenu ($67B0 Exit/Rename/Erase), Avatar & Name Entry ($6300)", "EQUIV (ASM vs GB_C) + UNIT", "step3_4_5f_persistence (F2-F3), test_menu_logic"),
+    ("Portable Core Contract (`cn_core.h`/`cn_data.h`): views, events, overflow, save, isolation", "UNIT+SAN (native) + GB_C consumer (all 18 suites)", "test_portable_contract, headless_consumer"),
 )
 
 

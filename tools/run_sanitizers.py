@@ -53,6 +53,36 @@ TARGETS = [
         ],
     ),
     (
+        "test_portable_contract",
+        [
+            "tests/test_portable_contract.c",
+            "cn_data.c",
+            "cn_core.c",
+            "cn_native_backend.c",
+            "combat_monsters.c",
+            "items_sram.c",
+            "game_turn.c",
+            "player_world.c",
+            "dungeon_engine.c",
+            "menu_logic.c",
+        ],
+    ),
+    (
+        "headless_consumer",
+        [
+            "examples/headless_consumer.c",
+            "cn_data.c",
+            "cn_core.c",
+            "cn_native_backend.c",
+            "combat_monsters.c",
+            "items_sram.c",
+            "game_turn.c",
+            "player_world.c",
+            "dungeon_engine.c",
+            "menu_logic.c",
+        ],
+    ),
+    (
         "test_fuzz_invariants",
         [
             "tests/test_fuzz_invariants.c",
