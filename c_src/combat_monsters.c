@@ -29,9 +29,11 @@ static const uint8_t FLOOR_REPLACE_PAIRS[8][2] = {
 static const int8_t AI_DR[4] = {  0, -1,  0,  1 };
 static const int8_t AI_DC[4] = {  1,  0, -1,  0 };
 
-/* Diagonal deltas matching Bank 1 $7B6F-$7B8A. */
+/* Diagonal deltas matching Bank 1 $7B53 / $7A8D ($7B6F-$7BC2):
+ *   0 = DL (+1, -1), 1 = DR (+1, +1), 2 = UR (-1, +1), 3 = UL (-1, -1)
+ */
 static const int8_t DIAG_DR[4] = {  1,  1, -1, -1 };
-static const int8_t DIAG_DC[4] = {  1, -1, -1,  1 };
+static const int8_t DIAG_DC[4] = { -1,  1,  1, -1 };
 
 /* Player facing deltas (Bank 0 $368E: 0=R, 1=L, 2=U, 3=D). */
 static const int8_t PFACE_DR[4] = {  0,  0, -1,  1 };
@@ -156,7 +158,7 @@ void monster_init_slot(
         m->combat.monster_spawn_counter++;
     }
     if ((m->combat.monster_spawn_counter & 7u) == 0u || cn_monster_footprint(class_id) == 4u) {
-        uint8_t drop = (class_id < 26u)
+        uint8_t drop = (class_id < 28u)
             ? cn_rom_u8(rom, CN_ROM_BANK_2, (uint16_t)(0x5F48u + class_id))
             : 0u;
         ms->drop_item = drop;
@@ -477,7 +479,7 @@ bool combat_damage_monster_slot(
 
     /* 1. Spawn drop item using Bank 2 $5F62 drop pattern (Call_001_4f77). */
     if (drop != 0u) {
-        uint8_t pat = (cls < 26u && rom != NULL && rom->read_u8 != NULL)
+        uint8_t pat = (cls < 28u && rom != NULL && rom->read_u8 != NULL)
             ? cn_rom_u8(rom, CN_ROM_BANK_2, (uint16_t)(0x5F62u + cls))
             : 0u;
         if (pat == 0u) {
@@ -507,7 +509,7 @@ bool combat_damage_monster_slot(
     memset(ms, 0, sizeof(*ms));
 
     /* 3. Death visual/light effect from Bank 2 $5F96 (Call_001_5a91). */
-    if (allow_death_effect && cls < 26u && is_valid_room(d, rid) &&
+    if (allow_death_effect && cls < 28u && is_valid_room(d, rid) &&
         rom != NULL && rom->read_u8 != NULL) {
         uint8_t fx = cn_rom_u8(rom, CN_ROM_BANK_2, (uint16_t)(0x5F96u + cls));
         DungeonRoom *rm = &d->rooms[rid - 1u];
@@ -621,24 +623,52 @@ static bool monster_can_step(
 ) {
     const MonsterSlot *ms = &m->combat.monsters[slot];
     uint8_t fp = cn_monster_footprint(ms->class_id);
-    int16_t nr = (int16_t)ms->row + (int16_t)dr;
-    int16_t nc = (int16_t)ms->col + (int16_t)dc;
+    int16_t r = (int16_t)ms->row;
+    int16_t c = (int16_t)ms->col;
 
-    if (!monster_cell_passable(m, slot, ms->room_id, nr, nc, ignore_hazards, lava_only)) {
-        return false;
+    /* Exact leading-edge cell checks matching Bank 1 $45B0-$47FF (only newly
+     * entered cells are tested for bounds, terrain, and occupancy).
+     */
+    if (fp == 1u) {
+        return monster_cell_passable(m, slot, ms->room_id, (int16_t)(r + dr), (int16_t)(c + dc), ignore_hazards, lava_only);
     }
     if (fp == 2u) {
-        return monster_cell_passable(m, slot, ms->room_id, nr, (int16_t)(nc + 1), ignore_hazards, lava_only);
+        /* 1x2 horizontal [r, c..c+1] ($4613-$468E) */
+        if (dr == 0 && dc > 0) {
+            return monster_cell_passable(m, slot, ms->room_id, r, (int16_t)(c + 2), ignore_hazards, lava_only);
+        }
+        if (dr == 0 && dc < 0) {
+            return monster_cell_passable(m, slot, ms->room_id, r, (int16_t)(c - 1), ignore_hazards, lava_only);
+        }
+        return monster_cell_passable(m, slot, ms->room_id, (int16_t)(r + dr), (int16_t)(c + dc), ignore_hazards, lava_only) &&
+               monster_cell_passable(m, slot, ms->room_id, (int16_t)(r + dr), (int16_t)(c + dc + 1), ignore_hazards, lava_only);
     }
     if (fp == 3u) {
-        return monster_cell_passable(m, slot, ms->room_id, (int16_t)(nr + 1), nc, ignore_hazards, lava_only);
+        /* 2x1 vertical [r..r+1, c] ($46A9-$4724) */
+        if (dc == 0 && dr < 0) {
+            return monster_cell_passable(m, slot, ms->room_id, (int16_t)(r - 1), c, ignore_hazards, lava_only);
+        }
+        if (dc == 0 && dr > 0) {
+            return monster_cell_passable(m, slot, ms->room_id, (int16_t)(r + 2), c, ignore_hazards, lava_only);
+        }
+        return monster_cell_passable(m, slot, ms->room_id, (int16_t)(r + dr), (int16_t)(c + dc), ignore_hazards, lava_only) &&
+               monster_cell_passable(m, slot, ms->room_id, (int16_t)(r + dr + 1), (int16_t)(c + dc), ignore_hazards, lava_only);
     }
-    if (fp == 4u) {
-        return monster_cell_passable(m, slot, ms->room_id, nr, (int16_t)(nc + 1), ignore_hazards, lava_only) &&
-               monster_cell_passable(m, slot, ms->room_id, (int16_t)(nr + 1), nc, ignore_hazards, lava_only) &&
-               monster_cell_passable(m, slot, ms->room_id, (int16_t)(nr + 1), (int16_t)(nc + 1), ignore_hazards, lava_only);
+    /* fp == 4u: 2x2 [r..r+1, c..c+1] ($473F-$47E2) */
+    if (dr == 0 && dc > 0) {
+        return monster_cell_passable(m, slot, ms->room_id, r, (int16_t)(c + 2), ignore_hazards, lava_only) &&
+               monster_cell_passable(m, slot, ms->room_id, (int16_t)(r + 1), (int16_t)(c + 2), ignore_hazards, lava_only);
     }
-    return true;
+    if (dr == 0 && dc < 0) {
+        return monster_cell_passable(m, slot, ms->room_id, r, (int16_t)(c - 1), ignore_hazards, lava_only) &&
+               monster_cell_passable(m, slot, ms->room_id, (int16_t)(r + 1), (int16_t)(c - 1), ignore_hazards, lava_only);
+    }
+    if (dc == 0 && dr < 0) {
+        return monster_cell_passable(m, slot, ms->room_id, (int16_t)(r - 1), c, ignore_hazards, lava_only) &&
+               monster_cell_passable(m, slot, ms->room_id, (int16_t)(r - 1), (int16_t)(c + 1), ignore_hazards, lava_only);
+    }
+    return monster_cell_passable(m, slot, ms->room_id, (int16_t)(r + 2), c, ignore_hazards, lava_only) &&
+           monster_cell_passable(m, slot, ms->room_id, (int16_t)(r + 2), (int16_t)(c + 1), ignore_hazards, lava_only);
 }
 
 static bool monster_try_step(
@@ -721,14 +751,20 @@ static void ai_wall_follow(GameModel *m, uint8_t slot) {
         return;
     }
 
-    /* Hugging wall: try turning right ((dir - 1) & 3) first */
+    /* Hugging wall: try turning right ((dir - 1) & 3) first ($7C49-$7C8F) */
     {
         uint8_t right_dir = (uint8_t)((dir + 3u) & 3u);
         if (monster_can_step(m, slot, AI_DR[right_dir], AI_DC[right_dir], false, false)) {
             if ((st & 0x20u) != 0u) {
+                /* Exact $7C81-$7C84: clear bits 7 & 5, re-enter $7C23 free-roam check */
                 ms->ai_state = (uint8_t)(st & 3u);
                 dir = ms->ai_state;
-                (void)monster_try_step(m, slot, AI_DR[dir], AI_DC[dir], false, false);
+                if (!monster_try_step(m, slot, AI_DR[dir], AI_DC[dir], false, false)) {
+                    st = (uint8_t)(((dir + 1u) & 0x43u) | 0x80u);
+                    ms->ai_state = st;
+                    dir = (uint8_t)(st & 3u);
+                    (void)monster_try_step(m, slot, AI_DR[dir], AI_DC[dir], false, false);
+                }
             } else {
                 ms->ai_state = (uint8_t)(((st | 0x24u) - 1u) & 0xE3u);
                 dir = (uint8_t)(ms->ai_state & 3u);
@@ -747,7 +783,7 @@ static void ai_wall_follow(GameModel *m, uint8_t slot) {
 }
 
 /* Straight-line patroller reversing on obstacle ($7DDD / $7DA0 / $7EA0 / $7EF7 / $7F47). */
-static void ai_patrol_reverse(GameModel *m, uint8_t slot, bool toggle_anim) {
+static void ai_patrol_reverse(GameModel *m, uint8_t slot, bool toggle_anim, bool ignore_hazards_on_reverse) {
     MonsterSlot *ms = &m->combat.monsters[slot];
     uint8_t dir = (uint8_t)(ms->ai_state & 3u);
 
@@ -759,10 +795,10 @@ static void ai_patrol_reverse(GameModel *m, uint8_t slot, bool toggle_anim) {
     }
     ms->ai_state = (uint8_t)((dir + 2u) & 3u);
     dir = ms->ai_state;
-    (void)monster_try_step(m, slot, AI_DR[dir], AI_DC[dir], false, false);
+    (void)monster_try_step(m, slot, AI_DR[dir], AI_DC[dir], ignore_hazards_on_reverse, false);
 }
 
-/* Chaser toward cell ahead of player (Bank 1 $7BCC: classes 2, 20, 23). */
+/* Chaser toward cell BEHIND player (exact Bank 1 $7BCC-$7C1B: classes 2, 20, 23). */
 static void ai_chase_player(GameModel *m, uint8_t slot) {
     MonsterSlot *ms = &m->combat.monsters[slot];
     int16_t tr, tc;
@@ -772,9 +808,10 @@ static void ai_chase_player(GameModel *m, uint8_t slot) {
         ai_wall_follow(m, slot);
         return;
     }
+    /* Call_001_7c00_GetAdjacentPosition: targets (player - facing_delta)! */
     f  = (uint8_t)(m->dungeon.player_facing & 3u);
-    tr = (int16_t)m->dungeon.player_row + (int16_t)PFACE_DR[f];
-    tc = (int16_t)m->dungeon.player_col + (int16_t)PFACE_DC[f];
+    tr = (int16_t)m->dungeon.player_row - (int16_t)PFACE_DR[f];
+    tc = (int16_t)m->dungeon.player_col - (int16_t)PFACE_DC[f];
 
     if (tc != (int16_t)ms->col) {
         int8_t dc = (tc > (int16_t)ms->col) ? 1 : -1;
@@ -788,15 +825,16 @@ static void ai_chase_player(GameModel *m, uint8_t slot) {
     }
 }
 
-/* Line-of-sight charger (Bank 1 $7C9A: class 5). */
+/* Line-of-sight charger (exact Bank 1 $7C9A-$7CF7 + $7A9B: class 5). */
 static void ai_charger(GameModel *m, uint8_t slot) {
     MonsterSlot *ms = &m->combat.monsters[slot];
     if (ms->room_id != m->dungeon.active_room) {
-        static const uint8_t WANDER_DIR[8] = { 0u, 3u, 2u, 1u, 1u, 2u, 3u, 0u };
+        /* Exact Jump_001_7a9b: R, U, L, D, D, L, U, R with ignore_hazards=true */
+        static const uint8_t WANDER_DIR[8] = { 0u, 1u, 2u, 3u, 3u, 2u, 1u, 0u };
         uint8_t d;
         ms->ai_state++;
         d = WANDER_DIR[ms->ai_state & 7u];
-        (void)monster_try_step(m, slot, AI_DR[d], AI_DC[d], false, false);
+        (void)monster_try_step(m, slot, AI_DR[d], AI_DC[d], true, false);
         return;
     }
     if (m->combat.active_buff == BUFF_CLOAK) {
@@ -883,13 +921,17 @@ static void ai_step_monster(GameModel *m, uint8_t slot) {
         case 7u:
         case 9u:
         case 11u:
-        case 14u:
         case 18u:
-            ai_patrol_reverse(m, slot, false);
+            ai_patrol_reverse(m, slot, false, false);
+            break;
+
+        case 14u:
+            /* 2x2 vertical patrol ($7EF7): avoids hazards forward, ignores on reverse ($7AE3) */
+            ai_patrol_reverse(m, slot, false, true);
             break;
 
         case 24u:
-            ai_patrol_reverse(m, slot, true);
+            ai_patrol_reverse(m, slot, true, false);
             break;
 
         case 8u:
@@ -897,25 +939,51 @@ static void ai_step_monster(GameModel *m, uint8_t slot) {
             break;
 
         case 10u: {
-            /* Diagonal mover (Bank 1 $7E26) */
+            /* Diagonal billiard-ball mover (exact Bank 1 $7E26-$7E96) */
+            static const uint8_t CARD1[4] = { 2u, 3u, 0u, 1u }; /* $7E73: L, D, R, U */
+            static const uint8_t CARD2[4] = { 3u, 0u, 1u, 2u }; /* $7E85: D, R, U, L */
             uint8_t d = (uint8_t)(ms->ai_state & 3u);
-            if (!monster_try_step(m, slot, DIAG_DR[d], DIAG_DC[d], true, false)) {
-                ms->ai_state = (uint8_t)((ms->ai_state + 1u) & 3u);
-                d = ms->ai_state;
-                (void)monster_try_step(m, slot, DIAG_DR[d], DIAG_DC[d], true, false);
+            if (monster_try_step(m, slot, DIAG_DR[d], DIAG_DC[d], true, false)) {
+                break;
             }
+            /* Call_001_7e3e: reflect off blocked cardinal edge(s) or 180 on corner */
+            if (!monster_can_step(m, slot, AI_DR[CARD1[d]], AI_DC[CARD1[d]], true, false)) {
+                ms->ai_state++;
+                d = (uint8_t)(ms->ai_state & 3u);
+                if (!monster_can_step(m, slot, DIAG_DR[d], DIAG_DC[d], true, false)) {
+                    ms->ai_state++;
+                }
+            } else if (!monster_can_step(m, slot, AI_DR[CARD2[d]], AI_DC[CARD2[d]], true, false)) {
+                ms->ai_state--;
+                d = (uint8_t)(ms->ai_state & 3u);
+                if (!monster_can_step(m, slot, DIAG_DR[d], DIAG_DC[d], true, false)) {
+                    ms->ai_state--;
+                }
+            } else {
+                ms->ai_state = (uint8_t)(ms->ai_state + 2u);
+            }
+            d = (uint8_t)(ms->ai_state & 3u);
+            (void)monster_try_step(m, slot, DIAG_DR[d], DIAG_DC[d], true, false);
             break;
         }
 
         case 12u:
         case 15u:
-        case 16u:
-        case 27u: {
-            /* 2x2 rotational step ($7F14 / $7FE4) */
+        case 16u: {
+            /* 2x2 rotational step avoiding hazards ($7F14) */
             uint8_t d;
             ms->ai_state++;
             d = (uint8_t)(ms->ai_state & 3u);
             (void)monster_try_step(m, slot, AI_DR[d], AI_DC[d], false, false);
+            break;
+        }
+
+        case 27u: {
+            /* 2x2 rotational step ignoring hazards ($7FE4 -> $7AE3) */
+            uint8_t d;
+            ms->ai_state++;
+            d = (uint8_t)(ms->ai_state & 3u);
+            (void)monster_try_step(m, slot, AI_DR[d], AI_DC[d], true, false);
             break;
         }
 
@@ -929,7 +997,7 @@ static void ai_step_monster(GameModel *m, uint8_t slot) {
         }
 
         case 17u: {
-            /* 2x2 horizontal oscillator ($7F29) */
+            /* 2x2 horizontal oscillator avoiding hazards ($7F29) */
             static const int8_t DC17[4] = { 1, 1, -1, -1 };
             ms->ai_state++;
             (void)monster_try_step(m, slot, 0, DC17[ms->ai_state & 3u], false, false);
@@ -953,28 +1021,24 @@ static void ai_step_monster(GameModel *m, uint8_t slot) {
         }
 
         case 22u: {
-            /* 1x1 horizontal oscillator ($7F97) */
+            /* 1x1 horizontal oscillator ignoring hazards ($7F97 -> $7FA5) */
             static const int8_t DC22[4] = { 1, 1, -1, -1 };
             ms->ai_state++;
-            (void)monster_try_step(m, slot, 0, DC22[ms->ai_state & 3u], false, false);
+            (void)monster_try_step(m, slot, 0, DC22[ms->ai_state & 3u], true, false);
             break;
         }
 
         case 25u:
-            /* Mimic ($7FBA): wakes on taking damage */
-            if (ms->anim_state == 6u && ms->hp != ms->extra_state) {
-                ms->anim_state = (uint8_t)(ms->anim_state - 2u);
-                ms->anim_mask++;
-            }
+            /* Mimic ($7FBA): waking is handled before attack check in monsters_run_turn() */
             break;
 
         case 26u: {
-            /* 1x2 8-step figure ($7FD7) */
+            /* 1x2 8-step figure ignoring hazards ($7FD7 -> $7AB1) */
             static const uint8_t D26[8] = { 3u, 0u, 1u, 2u, 3u, 2u, 1u, 0u };
             uint8_t d;
             ms->ai_state++;
             d = D26[ms->ai_state & 7u];
-            (void)monster_try_step(m, slot, AI_DR[d], AI_DC[d], false, false);
+            (void)monster_try_step(m, slot, AI_DR[d], AI_DC[d], true, false);
             break;
         }
 
@@ -998,6 +1062,17 @@ bool monsters_run_turn(GameModel *m, const DungeonRomSource *rom) {
         }
         if (m->dungeon.run_outcome != RUN_ACTIVE) {
             break;
+        }
+
+        /* Exact Mimic ($7FBA-$7FD6): wake (anim_state 6->4, anim_mask 0->1) BEFORE
+         * checking adjacent attack so anim_mask updates even when retaliating immediately!
+         */
+        if (ms->class_id == 25u && ms->anim_state == 6u) {
+            if (ms->hp == ms->extra_state) {
+                continue;
+            }
+            ms->anim_state = (uint8_t)(ms->anim_state - 2u);
+            ms->anim_mask++;
         }
 
         /* Active-room monster checks adjacent attack before moving (Call_001_7966). */
@@ -1054,7 +1129,7 @@ uint8_t monsters_change_in_active_room(GameModel *m, const DungeonRomSource *rom
         old_sz  = cn_monster_size_tier(old_cls);
 
         /* Bank 2 $5F7C selector: 0 -> replace_class_a ($C264), nonzero -> replace_class_b ($C265) */
-        sel = (old_cls < 26u && rom != NULL && rom->read_u8 != NULL)
+        sel = (old_cls < 28u && rom != NULL && rom->read_u8 != NULL)
             ? cn_rom_u8(rom, CN_ROM_BANK_2, (uint16_t)(0x5F7Cu + old_cls))
             : 0u;
         new_cls = (sel == 0u) ? m->combat.replace_class_a : m->combat.replace_class_b;

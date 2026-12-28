@@ -853,6 +853,280 @@ static void test_step3_4_5c_turn_semantics(const DungeonRomSource *rom) {
     check_eq("next_turn_clears_room_entry_mercy", m.combat.room_entry_mercy, 0u);
 }
 
+/* -------------------------------------------------------------------------
+ * 8. Step 3.4.5D Exhaustive Monster Classes (2..27), Footprints, AI Families,
+ *    Combat Damage Boundaries (Tables 0..6, Modes 0..3) & Multi-Turn Combat
+ * ------------------------------------------------------------------------- */
+static void test_step3_4_5d_monsters_and_combat(const DungeonRomSource *rom) {
+    GameModel m;
+    GameTurnOps ops = make_native_ops(rom);
+    uint8_t cls;
+
+    /* 8a. Verify Bank 1 $7931 footprints, $7915 size tiers, and $7899 class init for ALL 26 classes (2..27) */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    for (cls = 2u; cls < 28u; cls++) {
+        uint8_t rom_fp = cn_rom_u8(rom, 1u, (uint16_t)(0x7931u + cls));
+        uint8_t rom_sz = cn_rom_u8(rom, 1u, (uint16_t)(0x7915u + cls));
+        check_eq("fp_matches_rom_7931", cn_monster_footprint(cls), rom_fp);
+        check_eq("sz_matches_rom_7915", cn_monster_size_tier(cls), rom_sz);
+
+        m.combat.monster_spawn_counter = 7u; /* Next spawn hits &7==0 -> guaranteed drop lookup */
+        monster_init_slot(&m, 0u, cls, 1u, 2u, 2u, rom, true);
+        if (cls == 7u || cls == 11u || cls == 14u || cls == 18u) {
+            check_eq("init_ai_state_1", m.combat.monsters[0].ai_state, 1u);
+        } else {
+            check_eq("init_ai_state_0", m.combat.monsters[0].ai_state, 0u);
+        }
+        if (cls == 23u) check_eq("init_cls23_passive", m.combat.monsters[0].flags, 0x20u);
+        if (cls == 24u) check_eq("init_cls24_dir_only", m.combat.monsters[0].flags, 0x01u);
+        if (cls == 25u) check_eq("init_cls25_extra_hp", m.combat.monsters[0].extra_state, m.combat.monsters[0].hp);
+    }
+
+    /* 8b. Chasers (2, 20, 23): target cell BEHIND player (player - facing_delta) ($7C00).
+     * Place chaser at (2,4) while player is at (4,4) facing RIGHT:
+     *   behind=(4,3) -> chaser MUST step LEFT to (2,3) (ahead=(4,5) would step RIGHT to (2,5)!).
+     */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.dungeon.player_row = 4u;
+    m.dungeon.player_col = 4u;
+    m.dungeon.player_facing = FACING_RIGHT; /* Behind player is (4,3)! */
+    monster_init_slot(&m, 0u, 2u, 1u, 2u, 4u, rom, false); /* Starts at (2,4) -> steps LEFT to (2,3) */
+    monsters_run_turn(&m, rom);
+    check_eq("chaser_cls2_moves_left_toward_behind_col", m.combat.monsters[0].col, 3u);
+    /* Player at (4,4) facing UP -> behind=(5,4); chaser at (4,2) steps RIGHT, chaser at (3,6) steps LEFT,
+     * and chaser at (4,6) facing UP vs DOWN verifies row sign too!
+     */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.dungeon.player_row = 4u;
+    m.dungeon.player_col = 4u;
+    m.dungeon.player_facing = FACING_UP; /* Behind player is (5,4)! */
+    monster_init_slot(&m, 0u, 20u, 1u, 2u, 4u, rom, false); /* Above player at (2,4) -> moves DOWN to (3,4) */
+    monster_init_slot(&m, 1u, 23u, 1u, 4u, 2u, rom, false); /* Left of player at (4,2) -> moves RIGHT to (4,3) */
+    monsters_run_turn(&m, rom);
+    check_eq("chaser_cls20_moves_down", m.combat.monsters[0].row, 3u);
+    check_eq("chaser_cls23_moves_right", m.combat.monsters[1].col, 3u);
+    /* Under Cloak, chasers fall back to wall_follow instead of chasing */
+    m.combat.active_buff = BUFF_CLOAK;
+    m.combat.buff_turns  = 5u;
+    m.combat.monsters[0].ai_state = 0u; /* wall-follow starts RIGHT */
+    monsters_run_turn(&m, rom);
+    check_eq("chaser_cloaked_wall_follows_right", m.combat.monsters[0].col, 5u);
+
+    /* 8c. Wall-follower (3): wall-hug + right-turn + $7C81 re-entry with blocked fallback */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.dungeon.player_row = 6u;
+    m.dungeon.player_col = 1u;
+    monster_init_slot(&m, 0u, 3u, 1u, 1u, 8u, rom, false); /* Top-right corner, dir=0 (RIGHT blocked, UP blocked -> turns) */
+    monsters_run_turn(&m, rom);
+    check_true("wall_follow_sets_hug_bit", (m.combat.monsters[0].ai_state & 0x80u) != 0u);
+    /* Force bit7|bit5 right-turn-open + straight-blocked ($7C81 re-entry) */
+    m.combat.monsters[0].row = 1u;
+    m.combat.monsters[0].col = 8u;
+    m.combat.monsters[0].ai_state = 0xA0u; /* dir=0 (RIGHT blocked), right_dir=3 (DOWN open), bit5=1 */
+    monsters_run_turn(&m, rom);
+    /* $7C81 clears to dir=0, RIGHT blocked -> sets bit7, dir=1 (UP blocked), stays with ai_state=0x81 */
+    check_eq("wall_follow_bit5_reentry_state", m.combat.monsters[0].ai_state, 0x81u);
+
+    /* 8d. Stationary (4, 21): never move across 3 turns, attack when adjacent */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.dungeon.player_row = 6u;
+    m.dungeon.player_col = 1u;
+    monster_init_slot(&m, 0u, 4u,  1u, 2u, 2u, rom, false);
+    monster_init_slot(&m, 1u, 21u, 1u, 2u, 4u, rom, false);
+    for (uint8_t t = 0u; t < 3u; t++) monsters_run_turn(&m, rom);
+    check_eq("cls4_stationary_r", m.combat.monsters[0].row, 2u);
+    check_eq("cls4_stationary_c", m.combat.monsters[0].col, 2u);
+    check_eq("cls21_stationary_r", m.combat.monsters[1].row, 2u);
+    check_eq("cls21_stationary_c", m.combat.monsters[1].col, 4u);
+
+    /* 8e. Charger (5): in-room LOS lock & charge OVER hazards ($7CE6), off-room 8-step wander ($7A9B) */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.dungeon.player_row = 3u;
+    m.dungeon.player_col = 7u;
+    m.dungeon.rooms[0].tiles[3][3] = TILE_HOLE; /* Hazard in charge path — charger ignores! */
+    monster_init_slot(&m, 0u, 5u, 1u, 3u, 2u, rom, false);
+    monsters_run_turn(&m, rom); /* Locks onto player's row -> 0x80 (RIGHT) */
+    check_eq("charger_locks_right", m.combat.monsters[0].ai_state, 0x80u);
+    check_eq("charger_holds_on_lock_turn", m.combat.monsters[0].col, 2u);
+    monsters_run_turn(&m, rom); /* Charges RIGHT over TILE_HOLE at (3,3)! */
+    check_eq("charger_steps_over_hole", m.combat.monsters[0].col, 3u);
+    /* Off-room wander follows exact $7A9B {R, U, L, D, D, L, U, R} */
+    m.dungeon.room_count = 2u;
+    m.dungeon.rooms[1] = m.dungeon.rooms[0];
+    m.dungeon.rooms[1].active = 2u;
+    monster_init_slot(&m, 1u, 5u, 2u, 3u, 4u, rom, false); /* Room 2, ai_state=0 -> inc -> idx 1 = UP! */
+    monsters_run_turn(&m, rom);
+    check_eq("charger_offroom_step1_up", m.combat.monsters[1].row, 2u);
+    monsters_run_turn(&m, rom); /* idx 2 = LEFT -> (2,3) */
+    check_eq("charger_offroom_step2_left", m.combat.monsters[1].col, 3u);
+
+    /* 8f. Skittish (8): stationary when dist >= 3, flees UP->LEFT->DOWN->RIGHT when dist < 3 */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.dungeon.player_row = 4u;
+    m.dungeon.player_col = 4u;
+    monster_init_slot(&m, 0u, 8u, 1u, 1u, 4u, rom, false); /* dist=3 -> holds */
+    monsters_run_turn(&m, rom);
+    check_eq("skittish_dist3_holds", m.combat.monsters[0].row, 1u);
+    m.combat.monsters[0].row = 3u;
+    m.combat.monsters[0].col = 5u; /* dist=2 -> UP to (2,5) gives dist=3! */
+    monsters_run_turn(&m, rom);
+    check_eq("skittish_dist2_flees_up", m.combat.monsters[0].row, 2u);
+
+    /* 8g. Diagonal billiard mover (10): DL/DR/UR/UL + wall bounce + corner bounce ($7E26-$7E96) */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.dungeon.player_row = 1u;
+    m.dungeon.player_col = 8u;
+    monster_init_slot(&m, 0u, 10u, 1u, 5u, 2u, rom, false); /* ai_state=0 -> DL (+1,-1) to (6,1) */
+    monsters_run_turn(&m, rom);
+    check_eq("diag_step1_dl_r", m.combat.monsters[0].row, 6u);
+    check_eq("diag_step1_dl_c", m.combat.monsters[0].col, 1u);
+    /* At bottom-left corner (6,1), LEFT blocked AND DOWN blocked -> CARD1 (LEFT) blocked -> inc -> DR blocked -> inc -> UR (-1,+1) to (5,2)! */
+    monsters_run_turn(&m, rom);
+    check_eq("diag_corner_bounces_ur_r", m.combat.monsters[0].row, 5u);
+    check_eq("diag_corner_bounces_ur_c", m.combat.monsters[0].col, 2u);
+
+    /* 8h. Class 24 directional-only attacker ($7DD4 + $4870 + $7E07) */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.dungeon.player_row = 3u;
+    m.dungeon.player_col = 3u; /* LEFT of class 24 at (3,4) while class 24 faces RIGHT (ai_state=0)! */
+    monster_init_slot(&m, 0u, 24u, 1u, 3u, 4u, rom, false);
+    check_true("cls24_ignores_player_behind", !monsters_run_turn(&m, rom));
+    check_eq("cls24_moved_right_to_5", m.combat.monsters[0].col, 5u);
+    /* Put player in FRONT (RIGHT) at (3,6) -> class 24 attacks! */
+    m.dungeon.player_col = 6u;
+    m.rng_state = 0x0001u;
+    check_true("cls24_attacks_player_ahead", monsters_run_turn(&m, rom));
+    /* Put wall at (3,6) -> class 24 reverses & toggles anim_state ^= 1 */
+    m.dungeon.player_row = 6u; m.dungeon.player_col = 1u;
+    m.dungeon.rooms[0].tiles[3][6] = 0x01u;
+    {
+        uint8_t prev_anim = m.combat.monsters[0].anim_state;
+        monsters_run_turn(&m, rom);
+        check_eq("cls24_reverse_toggles_anim", m.combat.monsters[0].anim_state, (uint8_t)(prev_anim ^ 1u));
+        check_eq("cls24_reverses_left_to_4", m.combat.monsters[0].col, 4u);
+    }
+
+    /* 8i. Multi-tile footprints (1x2: 9,18,26; 2x1: 11,13; 2x2: 12,14,15,16,17,27), lava-only (13),
+     *     hazard-avoid (12/15/16/17) vs hazard-ignore (14-reverse/22/26/27), Minotaur (19), Mimic wake (25)
+     */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.dungeon.player_row = 6u;
+    m.dungeon.player_col = 8u;
+    /* Class 13 (2x1 lava-dweller): moves ONLY onto lava! */
+    m.dungeon.rooms[0].tiles[2][2] = TILE_LAVA_A;
+    m.dungeon.rooms[0].tiles[3][2] = TILE_LAVA_A;
+    m.dungeon.rooms[0].tiles[4][2] = TILE_LAVA_A;
+    monster_init_slot(&m, 0u, 13u, 1u, 2u, 2u, rom, false); /* ai_state=0 -> dec -> 3 (DOWN): (4,2) is lava -> moves to (3,2)! */
+    monsters_run_turn(&m, rom);
+    check_eq("cls13_lava_dweller_steps_down_to_r3", m.combat.monsters[0].row, 3u);
+    monsters_run_turn(&m, rom); /* dec -> 2 (LEFT): (3,1),(4,1) are floor -> blocked! */
+    check_eq("cls13_blocked_by_non_lava", m.combat.monsters[0].col, 2u);
+
+    /* Class 12 (2x2 avoids hole) vs Class 27 (2x2 ignores hole) */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.dungeon.player_row = 6u; m.dungeon.player_col = 8u;
+    m.dungeon.rooms[0].tiles[2][2] = TILE_HOLE;
+    m.dungeon.rooms[0].tiles[2][5] = TILE_HOLE;
+    monster_init_slot(&m, 0u, 12u, 1u, 3u, 2u, rom, false); /* ai_state 0->1 (UP) hits hole at (2,2) -> blocked */
+    monster_init_slot(&m, 1u, 27u, 1u, 3u, 5u, rom, false); /* ai_state 0->1 (UP) ignores hole at (2,5) -> moves to (2,5)! */
+    monsters_run_turn(&m, rom);
+    check_eq("cls12_avoids_hole_stays_r3", m.combat.monsters[0].row, 3u);
+    check_eq("cls27_ignores_hole_moves_r2", m.combat.monsters[1].row, 2u);
+
+    /* Class 22 (1x1 oscillator ignores hole) & Class 26 (1x2 8-step figure ignores hole) & Class 19 Minotaur */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.dungeon.player_row = 6u; m.dungeon.player_col = 8u;
+    m.dungeon.rooms[0].tiles[2][3] = TILE_HOLE;
+    m.dungeon.rooms[0].tiles[4][4] = TILE_HOLE;
+    monster_init_slot(&m, 0u, 22u, 1u, 2u, 2u, rom, false); /* idx 1 -> RIGHT (+1) onto hole (2,3) */
+    monster_init_slot(&m, 1u, 26u, 1u, 4u, 2u, rom, false); /* idx 1 -> RIGHT (+1) leading cell (4,4) is hole -> moves to (4,3) */
+    monster_init_slot(&m, 2u, 19u, 1u, 4u, 6u, rom, false); /* idx 1 -> UP (-1) to (3,6) */
+    monsters_run_turn(&m, rom);
+    check_eq("cls22_ignores_hole_to_c3", m.combat.monsters[0].col, 3u);
+    check_eq("cls26_ignores_hole_to_c3", m.combat.monsters[1].col, 3u);
+    check_eq("cls19_minotaur_moves_up_to_r3", m.combat.monsters[2].row, 3u);
+
+    /* Mimic (25) wakes (anim_state 6->4, anim_mask 0->1) EVEN WHEN retaliating immediately! */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.dungeon.player_row = 4u; m.dungeon.player_col = 4u;
+    monster_init_slot(&m, 0u, 25u, 1u, 3u, 4u, rom, false);
+    combat_damage_monster_slot(&m, 0u, 1u, false, rom);
+    m.rng_state = 0x0001u;
+    check_true("mimic_retaliates_on_wake", monsters_run_turn(&m, rom));
+    check_eq("mimic_anim_state_4_after_retaliate", m.combat.monsters[0].anim_state, 4u);
+    check_eq("mimic_anim_mask_1_after_retaliate", m.combat.monsters[0].anim_mask, 1u);
+    /* Now stepping away & back adjacent auto-targets the woken Mimic! */
+    m.dungeon.player_row = 5u;
+    check_eq("woken_mimic_now_auto_targeted", game_turn_step(&m, INPUT_UP, &ops), WORLD_EVENT_TARGET_SELECTED);
+    check_eq("woken_mimic_substate_target", m.combat.substate, SUBSTATE_TARGET_ADJ);
+
+    /* 8j. Combat damage boundaries: 2*atk == def (base=0), 2*atk < def (base=1), mode 2 fixed dmg,
+     *     tables 0..6, Change on classes 26 & 27, multi-tile drops ($5F62), death light effects ($5F96)
+     */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    /* 2*atk == def -> base=0 -> 0 damage across ALL 16 table-0 rolls (all mode 1)! */
+    m.stats.attack = 4u;
+    monster_init_slot(&m, 0u, 6u, 1u, 3u, 5u, rom, false);
+    m.combat.monsters[0].defense = 8u; /* 2*4 == 8 */
+    {
+        uint16_t s;
+        bool all_zero = true;
+        for (s = 0u; s < 64u; s++) {
+            m.rng_state = s;
+            if (combat_calculate_damage(&m, true, 0u, rom) != 0u) all_zero = false;
+        }
+        check_true("2atk_eq_def_always_0", all_zero);
+    }
+    /* 2*atk < def -> base=1 -> damage is 1 ONLY on scale==31 (rolls 0,1 in table 0), 0 otherwise! */
+    m.combat.monsters[0].defense = 9u; /* 2*4 < 9 */
+    {
+        uint16_t s;
+        bool saw_0 = false, saw_1 = false, saw_gt1 = false;
+        for (s = 0u; s < 64u; s++) {
+            m.rng_state = s;
+            uint8_t d = combat_calculate_damage(&m, true, 0u, rom);
+            if (d == 0u) saw_0 = true;
+            else if (d == 1u) saw_1 = true;
+            else saw_gt1 = true;
+        }
+        check_true("2atk_lt_def_only_0_or_1", saw_0 && saw_1 && !saw_gt1);
+    }
+    /* Mode 2 fixed damage: table 6 (class 2) deals fixed 2 even when player DEF is high (e.g. 50)! */
+    m.stats.defense = 50u;
+    monster_init_slot(&m, 0u, 2u, 1u, 3u, 5u, rom, false); /* combat_table = 6 (has 2:2 entries!) */
+    {
+        uint16_t s;
+        bool saw_2 = false;
+        for (s = 0u; s < 64u; s++) {
+            m.rng_state = s;
+            if (combat_calculate_damage(&m, false, 0u, rom) == 2u) saw_2 = true;
+        }
+        check_true("table6_mode2_fixed_2_ignores_def50", saw_2);
+    }
+    /* Change ($13) on classes 26 & 27 reads $5F7C[26..27]==1 -> replace_class_b! */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.combat.replace_class_a = 3u;
+    m.combat.replace_class_b = 22u;
+    monster_init_slot(&m, 0u, 26u, 1u, 2u, 2u, rom, false);
+    monster_init_slot(&m, 1u, 27u, 1u, 4u, 4u, rom, false);
+    check_eq("change_cls26_27_count_2", monsters_change_in_active_room(&m, rom), 2u);
+    check_eq("change_cls26_to_rep_b", m.combat.monsters[0].class_id, 22u);
+    check_eq("change_cls27_to_rep_b", m.combat.monsters[1].class_id, 22u);
+
+    /* Death drop pattern 3 (class 12, 2x2) drops across all 4 cells; fx=1 (cls 16) lights dark room; fx=2 (cls 8) re-darkens */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.dungeon.is_dark_floor = 1u;
+    for (uint8_t r = 0u; r < DUNGEON_ROOM_ROWS; r++) m.dungeon.rooms[0].dark_rows[r] = 0x03FFu;
+    monster_init_slot(&m, 0u, 16u, 1u, 2u, 2u, rom, false); /* cls 16: pat=3, drop=0x11, fx=1 (illuminate) */
+    check_true("kill_cls16_drops_and_lights", combat_damage_monster_slot(&m, 0u, 99u, true, rom));
+    check_eq("cls16_fx1_illuminates_room", m.dungeon.rooms[0].dark_rows[0], 0u);
+    check_true("cls16_pat3_drops_at_2_2", (m.dungeon.rooms[0].tiles[2][2] & DUNGEON_OVERLAY_FLAG) != 0u);
+    check_true("cls16_pat3_drops_at_3_3", (m.dungeon.rooms[0].tiles[3][3] & DUNGEON_OVERLAY_FLAG) != 0u);
+    monster_init_slot(&m, 1u, 8u, 1u, 5u, 6u, rom, false); /* cls 8: fx=2 (re-darken outside 3x3 around player) */
+    check_true("kill_cls8_redarkens", combat_damage_monster_slot(&m, 1u, 99u, true, rom));
+    check_true("cls8_fx2_redarkens_row0", m.dungeon.rooms[0].dark_rows[0] == 0x03FFu);
+}
+
 int main(int argc, char **argv) {
     const char *rom_path = (argc > 1) ? argv[1] : "../src/game.gb";
     HostRom hr;
@@ -872,6 +1146,7 @@ int main(int argc, char **argv) {
     test_sram_persistence();
     test_full_turn_loop_and_level_unlock(&rom);
     test_step3_4_5c_turn_semantics(&rom);
+    test_step3_4_5d_monsters_and_combat(&rom);
 
     free(hr.data);
     printf("[native_c_combat_items_sram] passed=%d, failed=%d (sizeof(GameModel)=%uB)\n",

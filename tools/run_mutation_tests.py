@@ -78,6 +78,20 @@ CURATED_MUTATIONS: tuple[MutationSpec, ...] = (
         replacement="buf[0x000] = 0x02u;\n    buf[0x001] = (uint8_t)(m->profile.avatar & 0x01u);",
         description="Corrupts Konami SRAM initialization magic byte at $A000 in sram_serialize().",
     ),
+    MutationSpec(
+        name="chaser_wrong_target_sign",
+        rel_path="combat_monsters.c",
+        target="tr = (int16_t)m->dungeon.player_row - (int16_t)PFACE_DR[f];\n    tc = (int16_t)m->dungeon.player_col - (int16_t)PFACE_DC[f];",
+        replacement="tr = (int16_t)m->dungeon.player_row + (int16_t)PFACE_DR[f];\n    tc = (int16_t)m->dungeon.player_col + (int16_t)PFACE_DC[f];",
+        description="Reintroduces pre-3.4.5D bug where chasers (2, 20, 23) target ahead of player instead of behind ($7C00).",
+    ),
+    MutationSpec(
+        name="diagonal_wrong_vectors",
+        rel_path="combat_monsters.c",
+        target="static const int8_t DIAG_DC[4] = { -1,  1,  1, -1 };",
+        replacement="static const int8_t DIAG_DC[4] = {  1, -1, -1,  1 };",
+        description="Reintroduces pre-3.4.5D bug with swapped diagonal vectors for class 10 ($7B53).",
+    ),
 )
 
 
@@ -192,7 +206,14 @@ def main() -> int:
                 "    check_true(\"woken_mimic_retaliates\", m.stats.hp <= 10u);"
             )
             rec.require_fixture(tsrc.count(hardened_block) == 1, "locate_hardened_mimic_block", "hardened Mimic block not found")
-            tpath.write_text(tsrc.replace(hardened_block, old_weak_block, 1), encoding="utf-8", newline="\n")
+            # Restrict disposable historical-control copy to pre-3.4.5B tests (exclude 3.4.5C/D additions)
+            tsrc_weak = tsrc.replace(hardened_block, old_weak_block, 1)
+            tsrc_weak = tsrc_weak.replace(
+                "    test_step3_4_5c_turn_semantics(&rom);\n    test_step3_4_5d_monsters_and_combat(&rom);",
+                "    /* pre-3.4.5B historical control: 3.4.5C/D tests omitted */\n    (void)test_step3_4_5c_turn_semantics;\n    (void)test_step3_4_5d_monsters_and_combat;",
+                1,
+            )
+            tpath.write_text(tsrc_weak, encoding="utf-8", newline="\n")
 
             compiled, rc, out = _compile_and_run(cdir, cc, env, "test_weak_control")
             rec.exact("disposable weak-control build compiles cleanly", compiled, True)

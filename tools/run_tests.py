@@ -189,6 +189,7 @@ def main() -> int:
         ("step3_2_dungeon", "EQUIV+REPRO+INV"),
         ("step3_3_player_world", "EQUIV+REPRO+EXACT"),
         ("step3_4_combat_items", "EQUIV+REPRO+EXACT"),
+        ("step3_4_5d_monsters", "3-WAY 26-CLS+COMBAT"),
     ]
     if args.fast:
         for sname, stier in pyboy_suites:
@@ -254,6 +255,13 @@ def main() -> int:
                 "step3_4_combat_items",
                 "EQUIV+REPRO+EXACT",
                 sub([sys.executable, str(TOOLS_DIR / "verify_c_step3_4.py"), "--seed", str(args.seed)], REPO_ROOT),
+            )
+        )
+        results.append(
+            run_suite(
+                "step3_4_5d_monsters",
+                "3-WAY 26-CLS+COMBAT",
+                sub([sys.executable, str(TOOLS_DIR / "verify_c_step3_4_5d.py")], REPO_ROOT),
             )
         )
 

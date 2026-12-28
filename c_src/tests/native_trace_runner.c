@@ -17,6 +17,7 @@
  *   set_inv <i0> <i1> <i2> <i3> <i4> <i5> <i6> <i7>
  *   set_hp <hp>
  *   set_poison <turns>
+ *   set_stats <hp> <max_hp> <atk> <def> <lck> <quest_target>
  *   seed_rng <seed_hex> [reason...]
  *   step <action>       (up|down|left|right|a|b|start|select|b+right|...)
  *   snapshot [label]
@@ -329,6 +330,16 @@ int main(int argc, char **argv) {
             unsigned pt = 0u;
             if (sscanf(line, "%*s %u", &pt) == 1) {
                 m.combat.poison_turns = (uint8_t)pt;
+            }
+        } else if (strcmp(cmd, "set_stats") == 0) {
+            unsigned hp = 10u, mhp = 10u, atk = 4u, dfn = 4u, lck = 4u, qt = 3u;
+            if (sscanf(line, "%*s %u %u %u %u %u %u", &hp, &mhp, &atk, &dfn, &lck, &qt) == 6) {
+                m.stats.hp           = (uint8_t)hp;
+                m.stats.max_hp       = (uint8_t)mhp;
+                m.stats.attack       = (uint8_t)atk;
+                m.stats.defense      = (uint8_t)dfn;
+                m.stats.lucky        = (uint8_t)lck;
+                m.quest.quest_target = (uint8_t)qt;
             }
         } else if (strcmp(cmd, "seed_rng") == 0) {
             unsigned seed = 0u;

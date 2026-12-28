@@ -447,11 +447,25 @@ class TraceScenario:
     initial_inventory: tuple[int, ...] | None = None
     initial_hp: int | None = None
     initial_poison: int | None = None
+    initial_stats: dict[str, int] | None = None
     step_rng_seeds: dict[int, dict[str, tuple[int, str]]] | None = None
     compare_inventory_with_asm: bool = False
     asm_acceptable_states: tuple[int, ...] = (1, 6, 7)
     c_acceptable_substates: tuple[int, ...] = (0, 1, 2, 3, 4)
     repro_cmd: str = ""
+
+
+def _int_to_bcd(val: int) -> int:
+    val = max(0, min(99, int(val)))
+    return ((val // 10) << 4) | (val % 10)
+
+
+def _equip_bonuses_from_inv(inv: tuple[int, ...]) -> tuple[int, int]:
+    sw_map = {0x18: 1, 0x19: 2, 0x1A: 3, 0x1B: 5}
+    sh_map = {0x1C: 1, 0x1D: 2, 0x1E: 3, 0x1F: 5}
+    best_sw = max((sw_map.get(x, 0) for x in inv), default=0)
+    best_sh = max((sh_map.get(x, 0) for x in inv), default=0)
+    return best_sw, best_sh
 
 
 @dataclass
@@ -481,7 +495,10 @@ class DiffTraceResult:
     bundle_dir: Path | None = None
 
 
-def _run_native_trace(scenario: TraceScenario) -> tuple[list[NormalizedSnapshot], str, list[dict[str, Any]]]:
+def _run_native_trace(
+    scenario: TraceScenario,
+    override_stats_tuple: tuple[int, int, int, int, int, int] | None = None,
+) -> tuple[list[NormalizedSnapshot], str, list[dict[str, Any]]]:
     if not NATIVE_RUNNER_EXE.exists():
         raise FileNotFoundError(
             f"Native trace runner not built: {NATIVE_RUNNER_EXE} (run `cd c_src && make test-native`)"
@@ -490,10 +507,15 @@ def _run_native_trace(scenario: TraceScenario) -> tuple[list[NormalizedSnapshot]
         scenario.initial_inventory is not None
         or scenario.initial_hp is not None
         or scenario.initial_poison is not None
+        or scenario.initial_stats is not None
+        or override_stats_tuple is not None
     )
     lines = [
         f"init_floor {scenario.quest_type} {scenario.quest_level} {scenario.floor} 0x{scenario.seed:04X}",
     ]
+    if override_stats_tuple is not None:
+        hp, mhp, atk, dfn, lck, qt = override_stats_tuple
+        lines.append(f"set_stats {hp} {mhp} {atk} {dfn} {lck} {qt}")
     if scenario.initial_inventory is not None:
         inv_hex = " ".join(f"{b:02X}" for b in scenario.initial_inventory[:8])
         lines.append(f"set_inv {inv_hex}")
@@ -702,10 +724,35 @@ def run_differential_trace(
             )
             th.wait_asm_ready(asm_sess, acceptable_states=(1,), max_frames=120, label=f"{scenario.name}_asm_init")
             if scenario.initial_inventory is not None:
-                asm_sess.write_bytes(0xC140, bytes(scenario.initial_inventory[:8]))
+                inv8 = tuple(scenario.initial_inventory[:8])
+                asm_sess.write_bytes(0xC140, bytes(inv8))
+                sw_b, sh_b = _equip_bonuses_from_inv(inv8)
+                base_atk = th.bcd_to_int(asm_sess.read_u8(0xC121))
+                base_def = th.bcd_to_int(asm_sess.read_u8(0xC122))
+                asm_sess.write_u8(0xC12D, _int_to_bcd(sw_b))
+                asm_sess.write_u8(0xC12F, _int_to_bcd(sh_b))
+                asm_sess.write_u8(0xC129, _int_to_bcd(min(99, base_atk + sw_b)))
+                asm_sess.write_u8(0xC12A, _int_to_bcd(min(99, base_def + sh_b)))
+            if scenario.initial_stats is not None:
+                st = scenario.initial_stats
+                if "max_hp" in st:
+                    asm_sess.write_u8(0xC124, _int_to_bcd(st["max_hp"]))
+                if "hp" in st:
+                    asm_sess.write_u8(0xC120, _int_to_bcd(st["hp"]))
+                    asm_sess.write_u8(0xC12C, 1 if st["hp"] < 3 else 0)
+                if "attack" in st:
+                    asm_sess.write_u8(0xC121, _int_to_bcd(st["attack"]))
+                    sw_b = th.bcd_to_int(asm_sess.read_u8(0xC12D))
+                    asm_sess.write_u8(0xC129, _int_to_bcd(min(99, st["attack"] + sw_b)))
+                if "defense" in st:
+                    asm_sess.write_u8(0xC122, _int_to_bcd(st["defense"]))
+                    sh_b = th.bcd_to_int(asm_sess.read_u8(0xC12F))
+                    asm_sess.write_u8(0xC12A, _int_to_bcd(min(99, st["defense"] + sh_b)))
+                if "lucky" in st:
+                    asm_sess.write_u8(0xC123, _int_to_bcd(st["lucky"]))
             if scenario.initial_hp is not None:
-                bcd_hp = ((scenario.initial_hp // 10) << 4) | (scenario.initial_hp % 10)
-                asm_sess.write_u8(0xC120, bcd_hp)
+                asm_sess.write_u8(0xC120, _int_to_bcd(scenario.initial_hp))
+                asm_sess.write_u8(0xC12C, 1 if scenario.initial_hp < 3 else 0)
             if scenario.initial_poison is not None:
                 asm_sess.write_u8(0xC131, scenario.initial_poison)
 
@@ -754,7 +801,23 @@ def run_differential_trace(
                 quest_level=scenario.quest_level,
             )
             if scenario.initial_inventory is not None:
-                c_sess.write_bytes(layout.addr("inventory"), bytes(scenario.initial_inventory[:8]))
+                inv8 = tuple(scenario.initial_inventory[:8])
+                c_sess.write_bytes(layout.addr("inventory"), bytes(inv8))
+                sw_b, sh_b = _equip_bonuses_from_inv(inv8)
+                c_sess.write_u8(layout.addr("combat.sword_bonus"), sw_b)
+                c_sess.write_u8(layout.addr("combat.shield_bonus"), sh_b)
+            if scenario.initial_stats is not None:
+                st = scenario.initial_stats
+                if "max_hp" in st:
+                    c_sess.write_u8(layout.addr("stats.max_hp"), st["max_hp"])
+                if "hp" in st:
+                    c_sess.write_u8(layout.addr("stats.hp"), st["hp"])
+                if "attack" in st:
+                    c_sess.write_u8(layout.addr("stats.attack"), st["attack"])
+                if "defense" in st:
+                    c_sess.write_u8(layout.addr("stats.defense"), st["defense"])
+                if "lucky" in st:
+                    c_sess.write_u8(layout.addr("stats.lucky"), st["lucky"])
             if scenario.initial_hp is not None:
                 c_sess.write_u8(layout.addr("stats.hp"), scenario.initial_hp)
             if scenario.initial_poison is not None:
@@ -795,8 +858,31 @@ def run_differential_trace(
 
         # 3. Run NATIVE_C if requested
         if "NATIVE_C" in impls:
-            # Align NATIVE_C starting inventory with GB_C pre-window when not explicitly specified
+            # Align NATIVE_C pre-window starting inventory & base stats with GB_C/ASM when entering
+            # higher quest levels via enter_*_dungeon() (which uses menu-level-1 base stats pre-window).
             eff_scen = scenario
+            override_stats_tuple: tuple[int, int, int, int, int, int] | None = None
+            ref_snap = snapshots.get("GB_C", [None])[0] or snapshots.get("ASM", [None])[0]
+            if ref_snap is not None:
+                rp, rq = ref_snap.player, ref_snap.quest
+                override_stats_tuple = (
+                    int(rp["hp"]),
+                    int(rp["max_hp"]),
+                    int(rp["attack"]),
+                    int(rp["defense"]),
+                    int(rp["lucky"]),
+                    int(rq["quest_target"]),
+                )
+            elif scenario.initial_stats is not None:
+                st = scenario.initial_stats
+                override_stats_tuple = (
+                    int(st.get("hp", 10)),
+                    int(st.get("max_hp", 10)),
+                    int(st.get("attack", 4)),
+                    int(st.get("defense", 4)),
+                    int(st.get("lucky", 4)),
+                    3,
+                )
             if scenario.initial_inventory is None and "GB_C" in snapshots:
                 eff_scen = TraceScenario(
                     name=scenario.name,
@@ -808,13 +894,16 @@ def run_differential_trace(
                     initial_inventory=snapshots["GB_C"][0].inventory,
                     initial_hp=scenario.initial_hp,
                     initial_poison=scenario.initial_poison,
+                    initial_stats=scenario.initial_stats,
                     step_rng_seeds=scenario.step_rng_seeds,
                     compare_inventory_with_asm=scenario.compare_inventory_with_asm,
                     asm_acceptable_states=scenario.asm_acceptable_states,
                     c_acceptable_substates=scenario.c_acceptable_substates,
                     repro_cmd=scenario.repro_cmd,
                 )
-            nat_snaps, native_script, nat_rng_log = _run_native_trace(eff_scen)
+            nat_snaps, native_script, nat_rng_log = _run_native_trace(
+                eff_scen, override_stats_tuple=override_stats_tuple
+            )
             snapshots["NATIVE_C"] = nat_snaps
             rng_interventions["NATIVE_C"] = nat_rng_log
 
