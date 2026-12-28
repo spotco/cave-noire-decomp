@@ -27,15 +27,27 @@ static bool extract_dir(uint8_t pressed, uint8_t *out_facing) {
 }
 
 static void unlock_next_level_on_clear(GameModel *m) {
+    /* Exact Bank1_5D5C_CheckQuestProgressTable + Jump_000_0fb7_StoreClampedValue:
+     *   - If already Master Cleared (0x0B), no-op.
+     *   - next = quest_level + 1 (so clearing L10 produces 0x0B!).
+     *   - Only advance unlocked_level and selected_level ($A008 = min(next, 10))
+     *     when next > unlocked_level[qidx] (never downgrade when re-clearing a lower level).
+     */
     uint8_t q = m->quest.quest_type;
     if (q >= QUEST_MONSTER && q <= QUEST_FAIRY) {
         uint8_t qidx = (uint8_t)(q - 1u);
-        uint8_t next = (uint8_t)(m->quest.quest_level + 1u);
-        if (next > MODEL_MAX_LEVEL) {
-            next = MODEL_MAX_LEVEL;
+        uint8_t cur  = m->quest.unlocked_level[qidx];
+        uint8_t next;
+        if (cur >= MODEL_MASTER_CLEARED) {
+            return;
         }
-        if (next > m->quest.unlocked_level[qidx]) {
+        next = (uint8_t)(m->quest.quest_level + 1u);
+        if (next > MODEL_MASTER_CLEARED) {
+            next = MODEL_MASTER_CLEARED;
+        }
+        if (next > cur) {
             m->quest.unlocked_level[qidx] = next;
+            m->quest.selected_level[qidx] = (next >= MODEL_MASTER_CLEARED) ? MODEL_MAX_LEVEL : next;
         }
     }
 }

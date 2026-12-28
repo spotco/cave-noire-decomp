@@ -682,8 +682,9 @@ static void test_sram_persistence(void) {
     a.quest.unlocked_level[1] = 2u;
     a.quest.unlocked_level[2] = 10u;
     a.quest.unlocked_level[3] = 7u;
-    a.quest.quest_type  = QUEST_ORB;
-    a.quest.quest_level = 6u;
+    a.quest.quest_type        = QUEST_ORB;
+    a.quest.quest_level       = 6u;
+    a.quest.selected_level[2] = 6u;
 
     sram_serialize(&a, sram);
     /* Verify nibble-unpacked name at $010..$01F (char 3 = 0x1A -> lo=0x0A, hi=0x01) */
@@ -697,7 +698,30 @@ static void test_sram_persistence(void) {
     check_eq("sram_restored_ul0", b.quest.unlocked_level[0], 4u);
     check_eq("sram_restored_ul2", b.quest.unlocked_level[2], 10u);
     check_eq("sram_restored_sel2", b.quest.selected_level[2], 6u);
+    check_eq("sram_restored_map_orb_r", b.ui.map_row, 0u);
+    check_eq("sram_restored_map_orb_c", b.ui.map_col, 1u);
     check_eq("sram_valid_flag", b.combat.sram_valid, 1u);
+
+    /* Step 3.4.5F: Master Clear (0x0B) + MBC2 high-nibble (0xF0) interop + granular writers */
+    sram[0x000] = 0xF1u; /* MBC2 high nibble set */
+    sram[0x002] = 0xFBu; /* Monster Master Cleared (0x0B) with MBC2 upper nibble */
+    sram[0x007] = 0xF4u; /* Last quest = Fairy (4) */
+    sram[0x008] = 0xF5u; /* Last level = 5 */
+    game_model_init(&b);
+    check_true("sram_mbc2_master_deserialize", sram_deserialize(&b, sram));
+    check_eq("sram_master_clear_0b_preserved", b.quest.unlocked_level[0], MODEL_MASTER_CLEARED);
+    check_eq("sram_master_sel_clamped_10", b.quest.selected_level[0], MODEL_MAX_LEVEL);
+    check_eq("sram_restored_map_fairy_r", b.ui.map_row, 1u);
+    check_eq("sram_restored_map_fairy_c", b.ui.map_col, 1u);
+    check_eq("sram_restored_fairy_sel5", b.quest.selected_level[3], 5u);
+    sram_serialize(&b, sram);
+    check_eq("sram_master_clear_0b_reserialized", sram[0x002], MODEL_MASTER_CLEARED);
+    /* sram_write_profile touches ONLY $A001 and $A010..$A01F */
+    b.profile.avatar = AVATAR_PENTARO;
+    b.quest.unlocked_level[0] = 1u;
+    sram_write_profile(&b, sram);
+    check_eq("sram_profile_write_keeps_0b", sram[0x002], MODEL_MASTER_CLEARED);
+    check_eq("sram_profile_write_avatar0", sram[0x001], AVATAR_PENTARO);
 
     /* BCD attempt ($01E+) & clear ($026+) counters across quests/levels + clamp 99 */
     check_eq("attempts_start_0", sram_read_attempts(sram, QUEST_MONSTER, 1u), 0u);
@@ -731,11 +755,36 @@ static void test_full_turn_loop_and_level_unlock(const DungeonRomSource *rom) {
     check_eq("e2e_quest_complete", m.dungeon.quest_complete, 1u);
     check_eq("e2e_turn_1", m.dungeon.turn_count, 1u);
 
-    /* Step 3: step onto Exit Door & press A -> RUN_CLEARED + Monster L2 unlocked! */
+    /* Step 3: step onto Exit Door & press A -> RUN_CLEARED + Monster L2 unlocked & selected! */
     m.dungeon.rooms[0].tiles[3][4] = TILE_EXIT_DOOR;
     check_eq("e2e_exit_cleared", game_turn_step(&m, INPUT_A, &ops), WORLD_EVENT_QUEST_CLEARED);
     check_eq("e2e_run_cleared", m.dungeon.run_outcome, RUN_CLEARED);
     check_eq("e2e_unlocked_l2", m.quest.unlocked_level[0], 2u);
+    check_eq("e2e_selected_advances_l2", m.quest.selected_level[0], 2u);
+
+    /* Step 3.4.5F: Clearing L10 (Master) sets unlocked_level=0x0B (11) and selected_level=10! */
+    setup_arena(&m, QUEST_MONSTER, 10u);
+    m.quest.unlocked_level[0] = 10u;
+    m.quest.selected_level[0] = 10u;
+    m.quest.quest_target      = 25u;
+    m.dungeon.quest_complete  = 1u;
+    m.dungeon.quest_progress  = 25u;
+    m.dungeon.rooms[0].tiles[3][4] = TILE_EXIT_DOOR;
+    check_eq("e2e_l10_master_cleared", game_turn_step(&m, INPUT_A, &ops), WORLD_EVENT_QUEST_CLEARED);
+    check_eq("e2e_l10_unlocked_0b", m.quest.unlocked_level[0], MODEL_MASTER_CLEARED);
+    check_eq("e2e_l10_selected_10", m.quest.selected_level[0], MODEL_MAX_LEVEL);
+
+    /* Step 3.4.5F: Re-clearing L1 when unlocked=5 must NOT downgrade unlocked_level or advance selected_level */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.quest.unlocked_level[0] = 5u;
+    m.quest.selected_level[0] = 1u;
+    m.quest.quest_target      = 3u;
+    m.dungeon.quest_complete  = 1u;
+    m.dungeon.quest_progress  = 3u;
+    m.dungeon.rooms[0].tiles[3][4] = TILE_EXIT_DOOR;
+    check_eq("e2e_l1_u5_cleared", game_turn_step(&m, INPUT_A, &ops), WORLD_EVENT_QUEST_CLEARED);
+    check_eq("e2e_l1_u5_keeps_5", m.quest.unlocked_level[0], 5u);
+    check_eq("e2e_l1_u5_keeps_sel1", m.quest.selected_level[0], 1u);
 }
 
 /* -------------------------------------------------------------------------

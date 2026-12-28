@@ -99,8 +99,8 @@ BEHAVIOR_DIFF_MATRIX: tuple[tuple[str, str, str], ...] = (
     ("DEF=99 immunity, passive cls 23, Mimic sleep skip & kill", "EQUIV 3-way (ASM vs GB_C vs NATIVE_C)", "step3_4_5d_monsters (S4, S5) + UNIT"),
     ("Combat tables 0..6, mode 0/1/2/3, Mimic wake-retaliate, drops/fx", "UNIT (669 asserts); PARTIAL 3-way EQUIV", "test_combat_items_sram (S8)"),
     ("Remaining untested item branches (Boulder on lava/crack/wall, Stairs on non-$09, Key on non-cage, drop-on-full-overlay, Mimic chest)", "UNIT / PARTIAL; NO ASM DIFF", "Queued for Step 3.4.5G"),
-    ("Bidirectional ASM <-> C SRAM interop & Master Clear (0x0B)", "C REPRO + UNIT ONLY; NO ASM INTEROP DIFF", "Scheduled Step 3.4.5F"),
-    ("Config Avatar & Name Entry flow", "UNIT + C SMOKE + C SRAM; NO ASM DIFF", "Scheduled Step 3.4.5F"),
+    ("Bidirectional ASM <-> C SRAM interop, Master Clear (0x0B), cursor & counters", "EQUIV (ASM vs GB_C, 512/512 nibbles) + UNIT", "step3_4_5f_persistence (F1, F4-F6)"),
+    ("Config Submenu ($67B0 Exit/Rename/Erase), Avatar & Name Entry ($6300)", "EQUIV (ASM vs GB_C) + UNIT", "step3_4_5f_persistence (F2-F3), test_menu_logic"),
 )
 
 

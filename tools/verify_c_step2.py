@@ -33,8 +33,8 @@ DEFAULT_OUT = th.REPO_ROOT / "scratch" / "c_step2_screens"
 SCREEN_PLAN = [
     ("00_title.png",           0, "Konami Intro / Title (Bank 6)",                      [("wait", 150)]),
     ("01_guild_menu.png",      1, "Guild Menu (Bank 4 + Bank 6)",                       [("start", 6, 25)]),
-    ("02_name_entry.png",      3, "Name Entry Grid + 8x16 EN Font (Bank 2 + Bank 5)",   [("down", 6, 20), ("a", 6, 25), ("a", 6, 25)]),
-    ("03_quest_select.png",    4, "Quest / Level Select Map (Bank 6)",                  [("start", 6, 25), ("up", 6, 20), ("a", 6, 25)]),
+    ("02_name_entry.png",      3, "Name Entry Grid + 8x16 EN Font (Bank 2 + Bank 5)",   [("down", 6, 20), ("a", 6, 25), ("down", 6, 20), ("a", 6, 25), ("left", 6, 20), ("a", 6, 25), ("a", 6, 25)]),
+    ("03_quest_select.png",    4, "Quest / Level Select Map (Bank 6)",                  [("left", 6, 15), ("up", 6, 15), ("a", 6, 25), ("a", 6, 25)]),
     ("04_quest_confirm.png",   6, "Quest Confirmation Scroll (Bank 6)",                 [("a", 6, 20), ("a", 6, 25)]),
     ("05_character_sheet.png", 7, "Character Sheet (Bank 6 + EN font)",                 [("a", 6, 25)]),
     ("06_item_loadout.png",    8, "Item Loadout (Bank 6 + 4 revealed items)",           [("a", 6, 25), ("wait", 220)]),

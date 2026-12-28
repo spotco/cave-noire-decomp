@@ -49,12 +49,12 @@ FAILURE_ROOT = REPO_ROOT / "scratch" / "test_failures"
 ASM_WRAM_RNG_ADDR = 0xC011
 
 LAYOUT_MAGIC = b"CNLY"
-LAYOUT_VERSION = 5
+LAYOUT_VERSION = 6
 LAYOUT_TRAILER = 0xA5
 LAYOUT_WRAM_BUDGET_MAX = 4096
 
 LAYOUT_FIELDS = (
-    # Core & Menu fields (26: 0..25)
+    # Core & Menu fields (28: 0..27)
     "scene",
     "current_floor",
     "rng_state",
@@ -76,6 +76,8 @@ LAYOUT_FIELDS = (
     "ui.map_row",
     "ui.map_col",
     "ui.confirm_cursor",
+    "ui.config_option",
+    "ui.config_confirm",
     "ui.name_grid_row",
     "ui.name_grid_col",
     "ui.loadout_revealed",
@@ -174,6 +176,7 @@ SCENE_NAMES = {
     8: "ITEM_LOADOUT",
     9: "DUNGEON_READY",
     10: "DUNGEON",
+    11: "CONFIG_MENU",
 }
 
 _ROM_HASH_CACHE: dict[str, str] = {}

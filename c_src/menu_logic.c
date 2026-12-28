@@ -132,18 +132,27 @@ uint8_t quest_kind_from_map_pos(uint8_t row, uint8_t col) {
     return (col == 0u) ? QUEST_MONSTER : QUEST_FAIRY;
 }
 
+/* Inverse mapping matching Bank 1 $5F75 ($C02B 0..3 -> map_row/map_col). */
+void quest_map_pos_from_kind(uint8_t quest_type, uint8_t *out_row, uint8_t *out_col) {
+    uint8_t r = 1u, c = 0u; /* Default: Monster (bottom-left) */
+    if (quest_type == QUEST_GOLD) {
+        r = 0u; c = 0u;
+    } else if (quest_type == QUEST_ORB) {
+        r = 0u; c = 1u;
+    } else if (quest_type == QUEST_FAIRY) {
+        r = 1u; c = 1u;
+    }
+    if (out_row != NULL) *out_row = r;
+    if (out_col != NULL) *out_col = c;
+}
+
+/* Exact Bank 1 $6352-$6376: $C02B = row * 15 + col ($00..$3A written directly; $3B = END). */
 uint8_t menu_name_grid_char(uint8_t row, uint8_t col) {
     uint8_t idx = (uint8_t)(row * NAME_GRID_COLS + col);
-    if (row == 3u && col == 14u) {
+    if (idx >= 0x3Bu) {
         return NAME_GRID_END_CODE;
     }
-    if (idx < 52u) {
-        return idx; /* 0..25 = A..Z, 26..51 = a..z */
-    }
-    if (idx == 52u) return 0x34u; /* '.' */
-    if (idx == 53u) return 0x3Au; /* ' ' */
-    if (idx == 54u) return 0x35u; /* '!' */
-    return MODEL_NAME_CHAR_SPACE;
+    return idx;
 }
 
 void menu_ensure_default_name(PlayerProfile *profile) {
@@ -221,6 +230,8 @@ void game_model_init(GameModel *m) {
     m->ui.map_row = 1u; /* Bottom-left = Quest 1 (Monster) */
     m->ui.map_col = 0u;
     m->ui.confirm_cursor = CONFIRM_OPTION_OK;
+    m->ui.config_option = CONFIG_OPT_EXIT;
+    m->ui.config_confirm = CONFIG_CONFIRM_NONE;
     m->ui.name_grid_row = 0u;
     m->ui.name_grid_col = 0u;
     m->ui.loadout_revealed = 0u;
@@ -246,75 +257,185 @@ static void step_guild(GameModel *m, uint8_t pressed) {
         m->ui.guild_cursor = GUILD_OPTION_CONFIG;
     } else if (pressed & INPUT_A) {
         if (m->ui.guild_cursor == GUILD_OPTION_QUEST) {
+            /* Exact Bank 0 $07EE-$07F1: fill default name if blank, restore last quest cursor ($A007). */
             menu_ensure_default_name(&m->profile);
-            m->ui.map_row = 1u;
-            m->ui.map_col = 0u;
+            if (m->quest.quest_type >= QUEST_MONSTER && m->quest.quest_type <= QUEST_FAIRY) {
+                quest_map_pos_from_kind(m->quest.quest_type, &m->ui.map_row, &m->ui.map_col);
+            } else {
+                m->ui.map_row = 1u;
+                m->ui.map_col = 0u;
+            }
             m->scene = SCENE_QUEST_SELECT;
         } else {
+            /* Exact Bank 0 $074D -> Bank 1 $67B0: enter 3-option Config submenu at option 1 (Exit). */
+            m->ui.config_option = CONFIG_OPT_EXIT;
+            m->ui.config_confirm = CONFIG_CONFIRM_NONE;
+            m->scene = SCENE_CONFIG_MENU;
+        }
+    }
+}
+
+static void clear_profile_fields(PlayerProfile *profile) {
+    uint8_t i;
+    profile->avatar = AVATAR_PENTARO;
+    for (i = 0u; i < MODEL_NAME_LEN; i++) {
+        profile->name[i] = MODEL_NAME_CHAR_SPACE;
+    }
+    profile->name_len = 0u;
+}
+
+/* Exact Bank 1 $67FF-$6895 + Bank 0 $075C-$0781 Config submenu. */
+static void step_config_menu(GameModel *m, uint8_t pressed) {
+    if (m->ui.config_confirm == CONFIG_CONFIRM_NONE) {
+        if (pressed & INPUT_UP) {
+            if (m->ui.config_option > CONFIG_OPT_EXIT) {
+                m->ui.config_option--;
+            }
+        } else if (pressed & INPUT_DOWN) {
+            if (m->ui.config_option < CONFIG_OPT_ERASE) {
+                m->ui.config_option++;
+            }
+        } else if (pressed & INPUT_A) {
+            if (m->ui.config_option == CONFIG_OPT_EXIT) {
+                m->ui.guild_cursor = GUILD_OPTION_QUEST;
+                m->scene = SCENE_GUILD;
+            } else {
+                /* Options 2 (Rename) & 3 (Erase) prompt OK/NO defaulting to NO ($C02B=5). */
+                m->ui.config_confirm = CONFIG_CONFIRM_NO;
+            }
+        } else if (pressed & INPUT_B) {
+            m->ui.guild_cursor = GUILD_OPTION_QUEST;
+            m->scene = SCENE_GUILD;
+        }
+        return;
+    }
+
+    /* Confirm prompt (OK=$C02B 4 / NO=$C02B 5) */
+    if (pressed & INPUT_LEFT) {
+        m->ui.config_confirm = CONFIG_CONFIRM_OK;
+    } else if (pressed & INPUT_RIGHT) {
+        m->ui.config_confirm = CONFIG_CONFIRM_NO;
+    } else if (pressed & INPUT_B) {
+        m->ui.config_confirm = CONFIG_CONFIRM_NONE;
+        m->ui.guild_cursor = GUILD_OPTION_QUEST;
+        m->scene = SCENE_GUILD;
+    } else if (pressed & INPUT_A) {
+        if (m->ui.config_confirm == CONFIG_CONFIRM_NO) {
+            m->ui.config_confirm = CONFIG_CONFIRM_NONE;
+            m->ui.guild_cursor = GUILD_OPTION_QUEST;
+            m->scene = SCENE_GUILD;
+        } else {
+            /* Confirmed OK ($0778 Rename or $077E Erase All) -> enter Avatar Select ($6231). */
+            clear_profile_fields(&m->profile);
+            if (m->ui.config_option == CONFIG_OPT_ERASE) {
+                uint8_t i;
+                for (i = 0u; i < MODEL_QUEST_COUNT; i++) {
+                    m->quest.unlocked_level[i] = 1u;
+                    m->quest.selected_level[i] = 1u;
+                }
+                m->quest.quest_type = QUEST_MONSTER;
+                m->quest.quest_level = 1u;
+                m->quest.quest_target = 0u;
+                m->ui.map_row = 1u;
+                m->ui.map_col = 0u;
+            }
+            m->ui.config_confirm = CONFIG_CONFIRM_NONE;
             m->scene = SCENE_CONFIG_AVATAR;
         }
     }
 }
 
+/* Exact Bank 1 $6231-$629F: Left/Right picks Pentaro/Hinako, A enters Name Entry, B is no-op. */
 static void step_config_avatar(GameModel *m, uint8_t pressed) {
-    if (pressed & INPUT_LEFT) {
-        m->profile.avatar = AVATAR_PENTARO;
-    } else if (pressed & INPUT_RIGHT) {
+    if (pressed & INPUT_RIGHT) {
         m->profile.avatar = AVATAR_HINAKO;
+    } else if (pressed & INPUT_LEFT) {
+        m->profile.avatar = AVATAR_PENTARO;
     } else if (pressed & INPUT_A) {
+        uint8_t i;
+        /* Exact Bank 1 $62DC: clear $C138..$C13F to $3A and reset $C53C=0 on Name Entry start. */
+        for (i = 0u; i < MODEL_NAME_LEN; i++) {
+            m->profile.name[i] = MODEL_NAME_CHAR_SPACE;
+        }
+        m->profile.name_len = 0u;
         m->ui.name_grid_row = 0u;
         m->ui.name_grid_col = 0u;
         m->scene = SCENE_CONFIG_NAME;
-    } else if (pressed & INPUT_B) {
-        m->scene = SCENE_GUILD;
     }
 }
 
+/* Exact Bank 1 $6300-$63AE: 4x15 wrapping grid, $C53C cursor (0..7), exact B backspace, END ($3B) only. */
 static void step_config_name(GameModel *m, uint8_t pressed) {
-    if (pressed & INPUT_UP) {
-        if (m->ui.name_grid_row > 0u) m->ui.name_grid_row--;
-    } else if (pressed & INPUT_DOWN) {
-        if (m->ui.name_grid_row + 1u < NAME_GRID_ROWS) m->ui.name_grid_row++;
+    /* Exact Call_000_3392 priority: RIGHT > LEFT > UP > DOWN > A > B (START ignored). */
+    if (pressed & INPUT_RIGHT) {
+        m->ui.name_grid_col = (uint8_t)((m->ui.name_grid_col + 1u) % NAME_GRID_COLS);
     } else if (pressed & INPUT_LEFT) {
-        if (m->ui.name_grid_col > 0u) m->ui.name_grid_col--;
-    } else if (pressed & INPUT_RIGHT) {
-        if (m->ui.name_grid_col + 1u < NAME_GRID_COLS) m->ui.name_grid_col++;
-    } else if (pressed & INPUT_B) {
-        if (m->profile.name_len > 0u) {
-            m->profile.name_len--;
-            m->profile.name[m->profile.name_len] = MODEL_NAME_CHAR_SPACE;
-        } else {
-            menu_ensure_default_name(&m->profile);
-            m->scene = SCENE_GUILD;
-        }
+        m->ui.name_grid_col = (m->ui.name_grid_col == 0u)
+            ? (uint8_t)(NAME_GRID_COLS - 1u)
+            : (uint8_t)(m->ui.name_grid_col - 1u);
+    } else if (pressed & INPUT_UP) {
+        m->ui.name_grid_row = (m->ui.name_grid_row == 0u)
+            ? (uint8_t)(NAME_GRID_ROWS - 1u)
+            : (uint8_t)(m->ui.name_grid_row - 1u);
+    } else if (pressed & INPUT_DOWN) {
+        m->ui.name_grid_row = (uint8_t)((m->ui.name_grid_row + 1u) % NAME_GRID_ROWS);
     } else if (pressed & INPUT_A) {
         uint8_t ch = menu_name_grid_char(m->ui.name_grid_row, m->ui.name_grid_col);
         if (ch == NAME_GRID_END_CODE) {
-            menu_ensure_default_name(&m->profile);
+            /* Exact $63A9 + $07B4: leave blank $3A x 8 as-is for SRAM save ($0F20);
+             * default name is applied later when entering Quest Select ($07EE / $6456).
+             */
+            m->ui.guild_cursor = GUILD_OPTION_QUEST;
             m->scene = SCENE_GUILD;
-        } else if (m->profile.name_len < MODEL_NAME_LEN) {
-            m->profile.name[m->profile.name_len++] = ch;
+        } else {
+            uint8_t pos = m->profile.name_len;
+            if (pos >= MODEL_NAME_LEN) {
+                pos = (uint8_t)(MODEL_NAME_LEN - 1u);
+            }
+            m->profile.name[pos] = ch;
+            if (pos < (uint8_t)(MODEL_NAME_LEN - 1u)) {
+                m->profile.name_len = (uint8_t)(pos + 1u);
+            } else {
+                m->profile.name_len = (uint8_t)(MODEL_NAME_LEN - 1u);
+            }
         }
-    } else if (pressed & INPUT_START) {
-        menu_ensure_default_name(&m->profile);
-        m->scene = SCENE_GUILD;
+    } else if (pressed & INPUT_B) {
+        uint8_t pos = m->profile.name_len;
+        if (pos == 0u) {
+            /* Exact $6385: ret z (no-op at cursor 0; B never exits Name Entry). */
+            return;
+        }
+        if (pos >= (uint8_t)(MODEL_NAME_LEN - 1u) &&
+            m->profile.name[MODEL_NAME_LEN - 1u] != MODEL_NAME_CHAR_SPACE) {
+            /* Exact $639D: if at slot 7 and slot 7 non-space, clear slot 7 and stay at 7. */
+            m->profile.name[MODEL_NAME_LEN - 1u] = MODEL_NAME_CHAR_SPACE;
+            m->profile.name_len = (uint8_t)(MODEL_NAME_LEN - 1u);
+        } else {
+            /* Exact $638A: clear [pos], decrement pos, clear [pos]. */
+            if (pos >= MODEL_NAME_LEN) {
+                pos = (uint8_t)(MODEL_NAME_LEN - 1u);
+            }
+            m->profile.name[pos] = MODEL_NAME_CHAR_SPACE;
+            pos--;
+            m->profile.name[pos] = MODEL_NAME_CHAR_SPACE;
+            m->profile.name_len = pos;
+        }
     }
 }
 
 static void step_quest_select(GameModel *m, uint8_t pressed) {
-    if (pressed & INPUT_UP) {
+    /* Exact Bank 1 $6040-$608D: B is a no-op in Quest Select ($6053 -> $6055 ret). */
+    if (pressed & INPUT_RIGHT) {
+        m->ui.map_col = 1u;
+    } else if (pressed & INPUT_LEFT) {
+        m->ui.map_col = 0u;
+    } else if (pressed & INPUT_UP) {
         m->ui.map_row = 0u;
     } else if (pressed & INPUT_DOWN) {
         m->ui.map_row = 1u;
-    } else if (pressed & INPUT_LEFT) {
-        m->ui.map_col = 0u;
-    } else if (pressed & INPUT_RIGHT) {
-        m->ui.map_col = 1u;
     } else if (pressed & INPUT_A) {
         m->quest.quest_type = quest_kind_from_map_pos(m->ui.map_row, m->ui.map_col);
         m->scene = SCENE_LEVEL_SELECT;
-    } else if (pressed & INPUT_B) {
-        m->scene = SCENE_GUILD;
     }
 }
 
@@ -404,6 +525,7 @@ bool menu_step(GameModel *m, uint8_t pressed) {
     switch (m->scene) {
         case SCENE_TITLE:           step_title(m, pressed);           break;
         case SCENE_GUILD:           step_guild(m, pressed);           break;
+        case SCENE_CONFIG_MENU:     step_config_menu(m, pressed);     break;
         case SCENE_CONFIG_AVATAR:   step_config_avatar(m, pressed);   break;
         case SCENE_CONFIG_NAME:     step_config_name(m, pressed);     break;
         case SCENE_QUEST_SELECT:    step_quest_select(m, pressed);    break;

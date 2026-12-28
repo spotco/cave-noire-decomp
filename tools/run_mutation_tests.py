@@ -74,8 +74,8 @@ CURATED_MUTATIONS: tuple[MutationSpec, ...] = (
     MutationSpec(
         name="sram_magic_byte_corrupted",
         rel_path="items_sram.c",
-        target="buf[0x000] = 0x01u;\n    buf[0x001] = (uint8_t)(m->profile.avatar & 0x01u);",
-        replacement="buf[0x000] = 0x02u;\n    buf[0x001] = (uint8_t)(m->profile.avatar & 0x01u);",
+        target="    sram_write_quest_unlock(m, buf);\n    buf[0x000] = 0x01u;",
+        replacement="    sram_write_quest_unlock(m, buf);\n    buf[0x000] = 0x02u;",
         description="Corrupts Konami SRAM initialization magic byte at $A000 in sram_serialize().",
     ),
     MutationSpec(
@@ -112,6 +112,20 @@ CURATED_MUTATIONS: tuple[MutationSpec, ...] = (
         target="/* Signal coordinator to apply landing hazards (Hole/Lava/Crumble, Bank 1 $6902) */\n            out->code = ITEM_RES_FLIGHT_LANDED;",
         replacement="/* Signal coordinator to apply landing hazards (Hole/Lava/Crumble, Bank 1 $6902) */\n            out->code = ITEM_RES_DONE;",
         description="Reintroduces pre-3.4.5E bug where Flight ($0C) ignores Lava/Hole/Crumble hazards on landing ($5399->$6902).",
+    ),
+    MutationSpec(
+        name="sram_master_clear_0b_clamped_to_10",
+        rel_path="items_sram.c",
+        target="        if (ul > MODEL_MASTER_CLEARED) ul = MODEL_MASTER_CLEARED;\n        m->quest.unlocked_level[i] = ul;",
+        replacement="        if (ul > MODEL_MAX_LEVEL) ul = MODEL_MAX_LEVEL;\n        m->quest.unlocked_level[i] = ul;",
+        description="Reintroduces pre-3.4.5F bug clamping Master Clear (0x0B) down to 10 in sram_load_quest_progress().",
+    ),
+    MutationSpec(
+        name="clear_l10_fails_to_set_master_0b",
+        rel_path="game_turn.c",
+        target="        if (next > MODEL_MASTER_CLEARED) {\n            next = MODEL_MASTER_CLEARED;\n        }",
+        replacement="        if (next > MODEL_MAX_LEVEL) {\n            next = MODEL_MAX_LEVEL;\n        }",
+        description="Reintroduces pre-3.4.5F bug where clearing Level 10 fails to write Master Clear (0x0B).",
     ),
 )
 

@@ -38,6 +38,61 @@ void sram_io_save(const GameModel *m) {
     DISABLE_RAM;
 }
 
+void sram_io_erase_all(GameModel *m) {
+    uint8_t saved = CURRENT_BANK;
+
+    ENABLE_RAM;
+    SWITCH_ROM(CODE_BANK_ITEMS);
+    sram_init_blank(GB_SRAM_PTR);
+    if (m != NULL) {
+        m->combat.sram_valid = 1u;
+    }
+    SWITCH_ROM(saved);
+    DISABLE_RAM;
+}
+
+void sram_io_save_profile(const GameModel *m) {
+    uint8_t saved = CURRENT_BANK;
+
+    ENABLE_RAM;
+    SWITCH_ROM(CODE_BANK_ITEMS);
+    sram_write_profile(m, GB_SRAM_PTR);
+    SWITCH_ROM(saved);
+    DISABLE_RAM;
+}
+
+void sram_io_save_last_quest(const GameModel *m) {
+    uint8_t saved = CURRENT_BANK;
+
+    ENABLE_RAM;
+    SWITCH_ROM(CODE_BANK_ITEMS);
+    sram_write_last_quest(m, GB_SRAM_PTR);
+    SWITCH_ROM(saved);
+    DISABLE_RAM;
+}
+
+void sram_io_save_quest_unlock(const GameModel *m) {
+    uint8_t saved = CURRENT_BANK;
+
+    ENABLE_RAM;
+    SWITCH_ROM(CODE_BANK_ITEMS);
+    sram_write_quest_unlock(m, GB_SRAM_PTR);
+    SWITCH_ROM(saved);
+    DISABLE_RAM;
+}
+
+bool sram_io_reload_quest_progress(GameModel *m) {
+    uint8_t saved = CURRENT_BANK;
+    bool ok;
+
+    ENABLE_RAM;
+    SWITCH_ROM(CODE_BANK_ITEMS);
+    ok = sram_load_quest_progress(m, GB_SRAM_PTR);
+    SWITCH_ROM(saved);
+    DISABLE_RAM;
+    return ok;
+}
+
 void sram_io_record_attempt(uint8_t quest_type, uint8_t quest_level) {
     uint8_t saved = CURRENT_BANK;
 

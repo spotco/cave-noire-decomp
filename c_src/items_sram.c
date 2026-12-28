@@ -1089,34 +1089,14 @@ void sram_init_blank(uint8_t buf[SRAM_SAVE_SIZE]) {
     }
 }
 
-void sram_serialize(const GameModel *m, uint8_t buf[SRAM_SAVE_SIZE]) {
+void sram_write_profile(const GameModel *m, uint8_t buf[SRAM_SAVE_SIZE]) {
     uint8_t i;
     if (m == NULL || buf == NULL) return;
-
     if (!sram_is_valid(buf)) {
         sram_init_blank(buf);
     }
-
-    buf[0x000] = 0x01u;
+    /* Exact Call_000_0f20_CopyToSram: writes ONLY $A001 (avatar) and $A010..$A01F (name nibbles). */
     buf[0x001] = (uint8_t)(m->profile.avatar & 0x01u);
-
-    /* Unlocked quest levels ($A002..$A005) */
-    for (i = 0u; i < MODEL_QUEST_COUNT; i++) {
-        uint8_t ul = m->quest.unlocked_level[i];
-        if (ul < 1u) ul = 1u;
-        if (ul > MODEL_MAX_LEVEL) ul = MODEL_MAX_LEVEL;
-        buf[0x002u + i] = ul;
-    }
-
-    /* Last quest & level ($A007..$A008) */
-    if (m->quest.quest_type >= QUEST_MONSTER && m->quest.quest_type <= QUEST_FAIRY) {
-        buf[0x007] = m->quest.quest_type;
-        buf[0x008] = (m->quest.quest_level >= 1u && m->quest.quest_level <= MODEL_MAX_LEVEL)
-            ? m->quest.quest_level
-            : 1u;
-    }
-
-    /* Exact Call_000_0f20_CopyToSram: 8-char name unpacked into 16 nibbles ($A010..$A01F) */
     for (i = 0u; i < MODEL_NAME_LEN; i++) {
         uint8_t ch = m->profile.name[i];
         buf[0x010u + i * 2u]      = (uint8_t)(ch & 0x0Fu);
@@ -1124,8 +1104,101 @@ void sram_serialize(const GameModel *m, uint8_t buf[SRAM_SAVE_SIZE]) {
     }
 }
 
-bool sram_deserialize(GameModel *m, const uint8_t buf[SRAM_SAVE_SIZE]) {
+void sram_write_last_quest(const GameModel *m, uint8_t buf[SRAM_SAVE_SIZE]) {
+    uint8_t q, l;
+    if (m == NULL || buf == NULL) return;
+    if (!sram_is_valid(buf)) {
+        sram_init_blank(buf);
+    }
+    /* Exact Call_000_0fa5_CopyC101C102ToA007A008 */
+    q = m->quest.quest_type;
+    if (q >= QUEST_MONSTER && q <= QUEST_FAIRY) {
+        uint8_t qidx = (uint8_t)(q - 1u);
+        l = m->quest.selected_level[qidx];
+        if (l < 1u) l = 1u;
+        if (l > MODEL_MAX_LEVEL) l = MODEL_MAX_LEVEL;
+        buf[0x007] = q;
+        buf[0x008] = l;
+    }
+}
+
+void sram_write_quest_unlock(const GameModel *m, uint8_t buf[SRAM_SAVE_SIZE]) {
+    uint8_t i;
+    if (m == NULL || buf == NULL) return;
+    if (!sram_is_valid(buf)) {
+        sram_init_blank(buf);
+    }
+    /* Exact Jump_000_0fb7_StoreClampedValue: writes unlocked $A002..$A005 (0x01..0x0B)
+     * and $A008 (selected_level, clamped 1..10) without touching $A001/$A010 profile!
+     */
+    for (i = 0u; i < MODEL_QUEST_COUNT; i++) {
+        uint8_t ul = m->quest.unlocked_level[i];
+        if (ul < 1u) ul = 1u;
+        if (ul > MODEL_MASTER_CLEARED) ul = MODEL_MASTER_CLEARED;
+        buf[0x002u + i] = ul;
+    }
+    sram_write_last_quest(m, buf);
+}
+
+void sram_serialize(const GameModel *m, uint8_t buf[SRAM_SAVE_SIZE]) {
+    if (m == NULL || buf == NULL) return;
+
+    if (!sram_is_valid(buf)) {
+        sram_init_blank(buf);
+    }
+
+    sram_write_profile(m, buf);
+    sram_write_quest_unlock(m, buf);
+    buf[0x000] = 0x01u;
+}
+
+bool sram_load_quest_progress(GameModel *m, const uint8_t buf[SRAM_SAVE_SIZE]) {
     uint8_t i, last_q, last_l;
+    if (m == NULL || buf == NULL || !sram_is_valid(buf)) {
+        return false;
+    }
+
+    /* Exact Call_000_0f68_LoadClampedNibblesAndSetIndexed + Bank1_5F58:
+     *   - unlocked_level[0..3] preserves 1..0x0B (Master Clear!)
+     *   - selected_level[0..3] defaults to min(unlocked_level[i], 10)
+     *   - $A007 sets active quest cursor (map_row/map_col) & quest_type
+     *   - $A008 sets selected_level[$A007 - 1]
+     */
+    for (i = 0u; i < MODEL_QUEST_COUNT; i++) {
+        uint8_t ul = (uint8_t)(buf[0x002u + i] & 0x0Fu);
+        if (ul < 1u) ul = 1u;
+        if (ul > MODEL_MASTER_CLEARED) ul = MODEL_MASTER_CLEARED;
+        m->quest.unlocked_level[i] = ul;
+        m->quest.selected_level[i] = (ul >= MODEL_MASTER_CLEARED) ? MODEL_MAX_LEVEL : ul;
+    }
+
+    last_q = (uint8_t)(buf[0x007] & 0x0Fu);
+    last_l = (uint8_t)(buf[0x008] & 0x0Fu);
+    if (last_q >= QUEST_MONSTER && last_q <= QUEST_FAIRY) {
+        uint8_t qidx = (uint8_t)(last_q - 1u);
+        uint8_t max_sel = (m->quest.unlocked_level[qidx] >= MODEL_MASTER_CLEARED)
+            ? MODEL_MAX_LEVEL
+            : m->quest.unlocked_level[qidx];
+        if (last_l < 1u) last_l = 1u;
+        if (last_l > max_sel) last_l = max_sel;
+        m->quest.quest_type           = last_q;
+        m->quest.quest_level          = last_l;
+        m->quest.selected_level[qidx] = last_l;
+        if (last_q == QUEST_GOLD) {
+            m->ui.map_row = 0u; m->ui.map_col = 0u;
+        } else if (last_q == QUEST_ORB) {
+            m->ui.map_row = 0u; m->ui.map_col = 1u;
+        } else if (last_q == QUEST_FAIRY) {
+            m->ui.map_row = 1u; m->ui.map_col = 1u;
+        } else {
+            m->ui.map_row = 1u; m->ui.map_col = 0u;
+        }
+    }
+    return true;
+}
+
+bool sram_deserialize(GameModel *m, const uint8_t buf[SRAM_SAVE_SIZE]) {
+    uint8_t i;
     if (m == NULL || buf == NULL || !sram_is_valid(buf)) {
         return false;
     }
@@ -1143,26 +1216,7 @@ bool sram_deserialize(GameModel *m, const uint8_t buf[SRAM_SAVE_SIZE]) {
         }
     }
 
-    /* Exact Call_000_0f68_LoadClampedNibblesAndSetIndexed */
-    for (i = 0u; i < MODEL_QUEST_COUNT; i++) {
-        uint8_t ul = (uint8_t)(buf[0x002u + i] & 0x0Fu);
-        if (ul < 1u) ul = 1u;
-        if (ul > MODEL_MAX_LEVEL) ul = MODEL_MAX_LEVEL;
-        m->quest.unlocked_level[i] = ul;
-        m->quest.selected_level[i] = ul;
-    }
-
-    last_q = (uint8_t)(buf[0x007] & 0x0Fu);
-    last_l = (uint8_t)(buf[0x008] & 0x0Fu);
-    if (last_q >= QUEST_MONSTER && last_q <= QUEST_FAIRY) {
-        uint8_t qidx = (uint8_t)(last_q - 1u);
-        if (last_l < 1u) last_l = 1u;
-        if (last_l > m->quest.unlocked_level[qidx]) {
-            last_l = m->quest.unlocked_level[qidx];
-        }
-        m->quest.selected_level[qidx] = last_l;
-    }
-
+    (void)sram_load_quest_progress(m, buf);
     m->combat.sram_valid = 1u;
     return true;
 }

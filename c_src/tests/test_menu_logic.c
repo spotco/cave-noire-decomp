@@ -180,49 +180,107 @@ static void test_quest_map_and_level_clamping(void) {
                 "L5 stats must be HP 11/11 ATK 4 DEF 4 LCK 5");
 }
 
-/* 3. Test Config Avatar, Name Entry grid, backspace, and default name fallback */
+/* 3. Test Config Submenu ($67B0), Avatar ($6231), Name Entry ($6300) & default names ($6456) */
 static void test_config_and_default_names(void) {
     static const uint8_t exp_hinako[8] = {0x07u, 0x22u, 0x27u, 0x1Au, 0x24u, 0x28u, 0x3Au, 0x3Au};
+    static const uint8_t exp_blank[8]  = {0x3Au, 0x3Au, 0x3Au, 0x3Au, 0x3Au, 0x3Au, 0x3Au, 0x3Au};
     GameModel m;
     game_model_init(&m);
 
-    /* Title -> Guild -> Config -> Avatar Hinako -> Name Entry -> END with blank name -> "Hinako  " */
+    /* Title -> Guild -> Config Submenu ($67B0): Option 1 (Exit) returns to Guild */
     menu_step(&m, INPUT_START);
     menu_step(&m, INPUT_DOWN);
     menu_step(&m, INPUT_A);
-    check_exact("enter_config_avatar", m.scene == SCENE_CONFIG_AVATAR, "Config -> Avatar");
+    check_exact("enter_config_menu", m.scene == SCENE_CONFIG_MENU && m.ui.config_option == CONFIG_OPT_EXIT, "Config -> Submenu opt 1");
+    menu_step(&m, INPUT_A);
+    check_exact("config_opt1_exit", m.scene == SCENE_GUILD, "Config opt 1 exits to Guild");
+
+    /* Option 2 (Rename): confirm defaults to NO, NO returns to Guild; OK enters Avatar keeping progress */
+    m.quest.unlocked_level[0] = 5u;
+    menu_step(&m, INPUT_DOWN);
+    menu_step(&m, INPUT_A);
+    menu_step(&m, INPUT_DOWN); /* Option 2 = Rename */
+    check_exact("config_opt2_sel", m.ui.config_option == CONFIG_OPT_RENAME, "Down -> opt 2 Rename");
+    menu_step(&m, INPUT_A);
+    check_exact("config_confirm_defaults_no", m.ui.config_confirm == CONFIG_CONFIRM_NO, "Confirm defaults to NO");
+    menu_step(&m, INPUT_A);
+    check_exact("config_confirm_no_exits", m.scene == SCENE_GUILD, "A on NO returns to Guild");
+
+    menu_step(&m, INPUT_DOWN);
+    menu_step(&m, INPUT_A);
+    menu_step(&m, INPUT_DOWN);
+    menu_step(&m, INPUT_A);
+    menu_step(&m, INPUT_LEFT); /* OK */
+    menu_step(&m, INPUT_A);
+    check_exact("enter_config_avatar", m.scene == SCENE_CONFIG_AVATAR && m.quest.unlocked_level[0] == 5u, "Rename OK -> Avatar keeping progress");
+    menu_step(&m, INPUT_B);
+    check_exact("avatar_b_noop", m.scene == SCENE_CONFIG_AVATAR, "B is no-op in Avatar Select ($6279)");
     menu_step(&m, INPUT_RIGHT);
     check_exact("avatar_hinako", m.profile.avatar == AVATAR_HINAKO, "Right -> Hinako");
     menu_step(&m, INPUT_A);
     check_exact("enter_config_name", m.scene == SCENE_CONFIG_NAME, "A -> Name Entry");
 
-    /* Type 'A' (0,0), backspace it with B, then press START to finish blank -> default Hinako */
+    /* Grid wrap-around ($6324-$6348): Left from (0,0) -> (0,14); Up -> (3,14) = END ($3B) */
+    menu_step(&m, INPUT_LEFT);
+    check_exact("name_wrap_left", m.ui.name_grid_row == 0u && m.ui.name_grid_col == 14u, "Left wraps to col 14");
+    menu_step(&m, INPUT_RIGHT);
+    check_exact("name_wrap_right", m.ui.name_grid_row == 0u && m.ui.name_grid_col == 0u, "Right wraps to col 0");
+
+    /* Type 'A' (0,0), backspace it with B; B at pos 0 is no-op; START is no-op; END saves blank $3A x 8 */
     menu_step(&m, INPUT_A);
     check_exact("name_typed_A", m.profile.name_len == 1u && m.profile.name[0] == 0x00u, "typed 'A'");
     menu_step(&m, INPUT_B);
     check_exact("name_backspace", m.profile.name_len == 0u && m.profile.name[0] == MODEL_NAME_CHAR_SPACE, "B deletes char");
+    menu_step(&m, INPUT_B);
+    check_exact("name_b_at_0_noop", m.scene == SCENE_CONFIG_NAME && m.profile.name_len == 0u, "B at 0 stays in Name Entry");
     menu_step(&m, INPUT_START);
-    check_exact("name_default_hinako",
-                m.scene == SCENE_GUILD && memcmp(m.profile.name, exp_hinako, 8u) == 0,
-                "blank Hinako name falls back to 'Hinako  '");
+    check_exact("name_start_noop", m.scene == SCENE_CONFIG_NAME, "START is no-op in Name Entry");
 
-    /* Custom name is preserved when not blank */
+    /* Navigate via wrap to END (3,14): Left -> (0,14), Up -> (3,14), A -> Guild with blank name */
+    menu_step(&m, INPUT_LEFT);
+    menu_step(&m, INPUT_UP);
+    check_exact("name_wrap_to_end", m.ui.name_grid_row == 3u && m.ui.name_grid_col == 14u, "wrap to END (3,14)");
+    menu_step(&m, INPUT_A);
+    check_exact("name_end_keeps_blank_for_sram",
+                m.scene == SCENE_GUILD && memcmp(m.profile.name, exp_blank, 8u) == 0,
+                "END leaves blank $3A x 8 for $0F20 SRAM save");
+    /* Entering Quest Select ($07EE) fills default "Hinako  " */
+    menu_step(&m, INPUT_A);
+    check_exact("quest_select_fills_default_hinako",
+                m.scene == SCENE_QUEST_SELECT && memcmp(m.profile.name, exp_hinako, 8u) == 0,
+                "Quest Select fills default 'Hinako  '");
+
+    /* Custom name + slot-7 overwrite & exact 2-step slot-7 backspace ($639D) + Option 3 Erase All */
+    m.scene = SCENE_GUILD;
+    m.ui.guild_cursor = GUILD_OPTION_CONFIG;
+    menu_step(&m, INPUT_A);
     menu_step(&m, INPUT_DOWN);
+    menu_step(&m, INPUT_DOWN); /* Option 3 = Erase All */
     menu_step(&m, INPUT_A);
+    menu_step(&m, INPUT_LEFT); /* OK */
     menu_step(&m, INPUT_A);
-    m.profile.name_len = 0u;
-    memset(m.profile.name, MODEL_NAME_CHAR_SPACE, MODEL_NAME_LEN);
-    menu_step(&m, INPUT_A); /* 'A' at (0,0) */
+    check_exact("config_opt3_erases_progress",
+                m.scene == SCENE_CONFIG_AVATAR && m.quest.unlocked_level[0] == 1u && m.profile.avatar == AVATAR_PENTARO,
+                "Erase OK wipes unlocked_level to 1 and enters Avatar");
+    menu_step(&m, INPUT_A); /* Enter Name Entry */
+    /* Fill 8 'A's, overwrite slot 7 with 'B', B#1 clears slot 7 staying at 7, B#2 clears slot 6 moving to 6 */
+    for (int i = 0; i < 8; i++) menu_step(&m, INPUT_A);
     menu_step(&m, INPUT_RIGHT);
-    menu_step(&m, INPUT_A); /* 'B' at (0,1) */
-    /* Move to END at (3,14) */
-    for (int r = 0; r < 3; r++) menu_step(&m, INPUT_DOWN);
-    for (int c = 0; c < 14; c++) menu_step(&m, INPUT_RIGHT);
+    menu_step(&m, INPUT_A);
+    check_exact("name_slot7_overwrite", m.profile.name_len == 7u && m.profile.name[7] == 0x01u, "slot 7 overwritten with B");
+    menu_step(&m, INPUT_B);
+    check_exact("name_slot7_bksp1", m.profile.name_len == 7u && m.profile.name[7] == MODEL_NAME_CHAR_SPACE, "B#1 clears slot 7 staying at 7");
+    menu_step(&m, INPUT_B);
+    check_exact("name_slot7_bksp2", m.profile.name_len == 6u && m.profile.name[6] == MODEL_NAME_CHAR_SPACE, "B#2 clears slot 6 moving to 6");
+    /* Move to END (3,14) via wrap: col 1 -> Left x2 -> col 14, Up -> row 3 */
+    menu_step(&m, INPUT_LEFT);
+    menu_step(&m, INPUT_LEFT);
+    menu_step(&m, INPUT_UP);
     menu_step(&m, INPUT_A);
     check_exact("custom_name_preserved",
                 m.scene == SCENE_GUILD && m.profile.name[0] == 0x00u &&
-                m.profile.name[1] == 0x01u && m.profile.name[2] == MODEL_NAME_CHAR_SPACE,
-                "custom name 'AB' preserved on END");
+                m.profile.name[5] == 0x00u && m.profile.name[6] == MODEL_NAME_CHAR_SPACE,
+                "custom 6-char name preserved on END");
 }
 
 /* 4. Test deterministic RNG seeding, loadout pacing, and starting inventory invariants */

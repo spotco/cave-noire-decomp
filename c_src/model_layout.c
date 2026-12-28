@@ -23,9 +23,9 @@
 #include <stdint.h>
 #include "game_model.h"
 
-#define MODEL_LAYOUT_VERSION  5u
+#define MODEL_LAYOUT_VERSION  6u
 #define MODEL_LAYOUT_TRAILER  0xA5u
-#define MODEL_LAYOUT_FIELDS   103u
+#define MODEL_LAYOUT_FIELDS   105u
 #define MODEL_WRAM_BUDGET_MAX 4096u /* Conservative SM83 WRAM ceiling (out of 8 KB) */
 
 #define U16_LO(v) ((uint8_t)((uint16_t)(v) & 0xFFu))
@@ -65,7 +65,9 @@ const uint8_t g_model_layout[] = {
     U16_LE(offsetof(GameModel, ui.map_row)),                      /* 18 */
     U16_LE(offsetof(GameModel, ui.map_col)),                      /* 19 */
     U16_LE(offsetof(GameModel, ui.confirm_cursor)),               /* 20 */
-    U16_LE(offsetof(GameModel, ui.name_grid_row)),                /* 21 */
+    U16_LE(offsetof(GameModel, ui.config_option)),                /* 21 */
+    U16_LE(offsetof(GameModel, ui.config_confirm)),               /* 22 */
+    U16_LE(offsetof(GameModel, ui.name_grid_row)),                /* 23 */
     U16_LE(offsetof(GameModel, ui.name_grid_col)),                /* 22 */
     U16_LE(offsetof(GameModel, ui.loadout_revealed)),             /* 23 */
     U16_LE(offsetof(GameModel, ui.loadout_timer)),                /* 24 */

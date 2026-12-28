@@ -386,16 +386,24 @@ def scenario_5_sram_persistence_across_reboot(
             rec.exact("fresh boot initializes SRAM unlocked Q1=1", sram0[0x002], 0x01)
             rec.exact("C model sram_valid == 1", c1.read_u8(layout.addr("combat.sram_valid")), 1)
 
-            # Guild Down -> Config -> Right (Hinako) -> A (Name Entry) -> 'A', Right, 'B', Start (save!)
+            # Guild Down -> Config Submenu ($67B0) -> Down (Option 2 Rename) -> A -> Left (OK) -> A (Avatar)
+            # -> Right (Hinako) -> A (Name Entry) -> 'A', Right, 'B', wrap to END (3,14): Left x2, Up, A (save!)
             c1.replay([
                 ("down", 6, 20),
+                ("a", 6, 25),     # Config Submenu (opt 1 Exit)
+                ("down", 6, 20),  # Option 2 (Rename)
+                ("a", 6, 25),     # Confirm OK/NO (default NO)
+                ("left", 6, 20),  # OK
                 ("a", 6, 25),     # Config Avatar
                 ("right", 6, 20), # Hinako (1)
-                ("a", 6, 25),     # Config Name
+                ("a", 6, 25),     # Config Name (cursor 0,0)
                 ("a", 6, 15),     # 'A' (0x00)
                 ("right", 6, 15),
-                ("a", 6, 15),     # 'B' (0x01)
-                ("start", 6, 30), # Save to SRAM & return to Guild!
+                ("a", 6, 15),     # 'B' (0x01), grid at (0,1)
+                ("left", 6, 15),  # (0,0)
+                ("left", 6, 15),  # wrap -> (0,14)
+                ("up", 6, 15),    # wrap -> (3,14) END ($3B)
+                ("a", 6, 30),     # Save to SRAM ($0F20) & return to Guild!
             ])
 
             sram1 = read_sram_bytes(c1)
@@ -403,9 +411,9 @@ def scenario_5_sram_persistence_across_reboot(
             rec.exact("Config save writes 'A' (0x00) nibbles at $A010-$A011", (sram1[0x010], sram1[0x011]), (0, 0))
             rec.exact("Config save writes 'B' (0x01) nibbles at $A012-$A013", (sram1[0x012], sram1[0x013]), (1, 0))
 
+            # Guild cursor is already on Quest (0) after Name Entry END!
             # Enter Monster L1 -> Confirm OK (records attempt!) -> Loadout -> Dungeon
             c1.replay([
-                ("up", 6, 15),    # Guild cursor Quest (0)
                 ("a", 6, 25),     # Quest Select (Monster)
                 ("a", 6, 20),     # Level Select (L1)
                 ("a", 6, 25),     # Quest Confirm

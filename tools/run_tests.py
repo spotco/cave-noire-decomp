@@ -272,6 +272,13 @@ def main() -> int:
                 sub([sys.executable, str(TOOLS_DIR / "verify_c_step3_4_5e.py")], REPO_ROOT),
             )
         )
+        results.append(
+            run_suite(
+                "step3_4_5f_persistence",
+                "ASM<->C SRAM+MENUS",
+                sub([sys.executable, str(TOOLS_DIR / "verify_c_step3_4_5f.py")], REPO_ROOT),
+            )
+        )
 
     print("\n" + "=" * 92)
     print(f"{'SUITE':24s} {'TIER':18s} {'STATUS':10s} {'TIME':8s}  NOTE")

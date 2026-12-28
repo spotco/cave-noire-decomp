@@ -15,6 +15,7 @@ void        game_model_init(GameModel *m);
 uint8_t     quest_target_for(uint8_t quest_type, uint8_t level);
 PlayerStats base_stats_for_level(uint8_t level);
 uint8_t     quest_kind_from_map_pos(uint8_t row, uint8_t col);
+void        quest_map_pos_from_kind(uint8_t quest_type, uint8_t *out_row, uint8_t *out_col);
 void        menu_ensure_default_name(PlayerProfile *profile);
 void        menu_roll_starting_inventory(GameModel *m);
 uint8_t     menu_name_grid_char(uint8_t row, uint8_t col);

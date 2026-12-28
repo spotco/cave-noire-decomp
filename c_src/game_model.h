@@ -36,7 +36,8 @@ typedef enum {
     SCENE_CHARACTER_SHEET = 7u,  /* Character sheet: name, portrait, stats */
     SCENE_ITEM_LOADOUT    = 8u,  /* 4 starting items revealed sequentially */
     SCENE_DUNGEON_READY   = 9u,  /* Menu->Dungeon transition handoff */
-    SCENE_DUNGEON         = 10u  /* Active dungeon floor (Step 3.2+) */
+    SCENE_DUNGEON         = 10u, /* Active dungeon floor (Step 3.2+) */
+    SCENE_CONFIG_MENU     = 11u  /* Config submenu: Exit / Rename / Erase ($67B0) */
 } SceneId;
 
 /* Quest types matching original $C101 (1-based). */
@@ -63,6 +64,19 @@ typedef enum {
     CONFIRM_OPTION_OK = 0u,
     CONFIRM_OPTION_NO = 1u
 } ConfirmOption;
+
+/* Config submenu options matching Bank 1 $67B0-$6895 ($C02B / $C151). */
+typedef enum {
+    CONFIG_OPT_EXIT   = 1u, /* Return to Guild ($0772) */
+    CONFIG_OPT_RENAME = 2u, /* Change Avatar/Name keeping progress ($0778) */
+    CONFIG_OPT_ERASE  = 3u  /* Erase ALL SRAM data + re-register ($077E) */
+} ConfigOption;
+
+typedef enum {
+    CONFIG_CONFIRM_NONE = 0u, /* Navigating options 1..3 */
+    CONFIG_CONFIRM_OK   = 1u, /* Confirm prompt: OK ($C02B=4) */
+    CONFIG_CONFIRM_NO   = 2u  /* Confirm prompt: NO ($C02B=5, default) */
+} ConfigConfirmState;
 
 /* All 31 real item IDs ($01-$1F, matching original Bank 6 ItemNames / $C140 / $D500). */
 typedef enum {
@@ -252,6 +266,7 @@ typedef enum {
 #define MODEL_STARTING_ITEMS     4u
 #define MODEL_QUEST_COUNT        4u
 #define MODEL_MAX_LEVEL          10u /* Levels 1..9 + Master (10) */
+#define MODEL_MASTER_CLEARED     11u /* 0x0B in $A002-$A005: Master (L10) cleared */
 #define MODEL_NAME_CHAR_SPACE    0x3Au
 #define MODEL_LOADOUT_STEP_TICKS 48u /* 0x30 frames per item reveal ($5F07) */
 
@@ -301,6 +316,8 @@ typedef struct {
     uint8_t map_row;                          /* 0=top (Gold/Orb), 1=bottom (Monster/Fairy) */
     uint8_t map_col;                          /* 0=left (Gold/Monster), 1=right (Orb/Fairy) */
     uint8_t confirm_cursor;                   /* ConfirmOption (0=OK, 1=NO) */
+    uint8_t config_option;                    /* ConfigOption (1=Exit,2=Rename,3=Erase) */
+    uint8_t config_confirm;                   /* ConfigConfirmState (0=none,1=OK,2=NO) */
     uint8_t name_grid_row;                    /* 0..3 */
     uint8_t name_grid_col;                    /* 0..14 */
     uint8_t loadout_revealed;                 /* 0..4 items revealed on loadout screen */

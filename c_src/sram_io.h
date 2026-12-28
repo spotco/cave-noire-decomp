@@ -19,6 +19,13 @@ bool sram_io_load_or_init(GameModel *m);
 /* Persist player profile, unlocked levels & last quest/level to $A000 SRAM. */
 void sram_io_save(const GameModel *m);
 
+/* Granular ASM-matched SRAM operations ($0EF5 / $0F20 / $0F68 / $0FA5 / $0FB7). */
+void sram_io_erase_all(GameModel *m);
+void sram_io_save_profile(const GameModel *m);
+void sram_io_save_last_quest(const GameModel *m);
+void sram_io_save_quest_unlock(const GameModel *m);
+bool sram_io_reload_quest_progress(GameModel *m);
+
 /* Increment BCD attempt counter for (quest_type, quest_level) in $A000 SRAM. */
 void sram_io_record_attempt(uint8_t quest_type, uint8_t quest_level);
 

@@ -172,6 +172,7 @@ void menu_view_enter_scene(const GameModel *m) {
             gfx_load_title_banner_screen();
             break;
         case SCENE_GUILD:
+        case SCENE_CONFIG_MENU:
             gfx_load_guild_screen();
             break;
         case SCENE_CONFIG_AVATAR:
