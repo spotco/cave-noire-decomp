@@ -150,6 +150,193 @@ therefore remain binary tile/OAM assets (to be documented or addressed in tile/g
 
 ---
 
-## Step 4.2 — Structured Data & Graphics Humanization (Upcoming)
+## Step 4.2 — Editable Graphics Pipeline & Lossless Round-Trip Tooling
 
-*(Reserved for Step 4.2 asset humanization deliverables.)*
+### Architecture & Bank-Image Guarantee
+
+Step 4.2 introduces a deterministic, zero-overhead editable graphics pipeline (`tools/gfx_assets.py`
++ declarative `tools/gfx_manifest.json`) integrated optionally into `tools/export_assets_c.py` via
+`--gfx-dir <dir>`:
+
+```text
+Assembled 16 KB ROM Bank Image (export_assets_c.build_bank_image(bank, lang))
+        │
+        ├──(--extract)──► Editable DMG 4-shade Indexed PNGs + index.json (scratch/ or --out)
+        │                       │
+        │                  (artist edit)
+        │                       │
+        └──(--pack / --gfx-dir)◄┘  (strict palette/dims/overlap validation + optimal DP RLE)
+                │
+                ▼  (tools/export_assets_c.py -> c_src/gen/assets_bank{2,5,6,7}.c)
+        GBDK-2020 C ROM banks (0 extra ROM bytes, 0 extra WRAM bytes, 0 default ROM drift)
+```
+
+Key design principles:
+1. **Assembled 16 KB Bank Operation (Zero Slice-Boundary Hazards):**
+   - `tools/gfx_assets.py` always reads and patches complete 16,384-byte bank images produced by
+     `export_assets_c.build_bank_image(bank, lang)` rather than raw `src/assets/` diff slices.
+     This cleanly handles localized streams that span diff-slice boundaries (for example, the JP
+     Bank 2 8×16 font at `$44A6–$48AB` crosses the `$47C4/$47C5` slice boundary because Aeon Genesis's
+     EN IPS patch left Konami's trailing JP font bytes intact after EN's `$47C4` EOF terminator).
+2. **Strict DMG 4-Shade Indexed PNG Codec:**
+   - Standard DMG 4-shade grayscale palette:
+     `0 = (255, 255, 255)`, `1 = (170, 170, 170)`, `2 = (85, 85, 85)`, `3 = (0, 0, 0)`.
+   - Packing strictly rejects wrong dimensions, non-opaque alpha, any non-DMG RGB pixel color, and
+     non-blank pixels in unused trailing padding cells.
+   - Explicit per-asset tile grid layouts declared in `tools/gfx_manifest.json`:
+     - `row_major`: standard 8×8 tile sheets left-to-right, top-to-bottom.
+     - `sprite_8x16`: Game Boy 8×16 OBJ/font vertical pairs (`tile 2k` top, `tile 2k+1` bottom).
+     - `metatile_2x2_col`: column-major 2×2 icons (`0=TL, 1=BL, 2=TR, 3=BR`, matching `gfx_load_item_icon_to_vram`).
+3. **Konami RLE Decoder & Optimal Dynamic-Programming Encoder (`compress_rle_optimal`):**
+   - Exact Python decoder matching `Call_000_1894_DecompressRle` (`c_src/gfx_loader.c`):
+     `0x00` EOF, `0x01..0x7F` repeat run, `0x81..0xFF` literal run, `0x80 0x00` EOF,
+     `0x80 0x01..0x7F` incrementing run, and `0x80 0x81..0xFF` 1bpp-to-2bpp plane expansion
+     (modes `0..6`).
+   - Globally optimal dynamic-programming encoder (`compress_rle_optimal`) evaluates all opcodes
+     (literals via monotonic deque, repeat runs, incrementing runs, and plane expansion modes `1..6`,
+     covering all 6 distinct 1bpp-to-2bpp pair mappings) and raises `ValueError` if any edited image
+     exceeds its manifest `slot_capacity`.
+   - When `--gfx-dir` is omitted (default build), `export_assets_c.py` does not even import Pillow and
+     produces 100% byte-identical C arrays and ROMs. Even when `--gfx-dir` is passed with unmodified
+     Tier 2 PNGs, unchanged streams keep their original bank bytes verbatim so selective 1-asset edits
+     never cause unintended churn in untouched RLE banks.
+
+---
+
+### Tier 1 — Uncompressed 2bpp Assets (100% Byte-for-Byte SHA-256 Round-Trip)
+
+All **59 unique Tier 1 assets** (**537 tiles** / **8,592 raw 2bpp bytes**, spanning **8,617 region bytes**
+including Bank 6 item record headers) round-trip `bank -> PNG -> pack -> bank` **100% byte-for-byte**
+for both EN and JP:
+
+| Group (`tools/gfx_manifest.json`) | Bank & GB Range | Assets | Tiles | Region Size | Layout | Region SHA-256 (prefix) | Status |
+| --- | --- | ---: | ---: | ---: | --- | --- | --- |
+| `bank2_monsters` (classes 2–27) | Bank 2 `$4A62–$5EA1` | 25 | 324 | 5,184 B | `sprite_8x16` | `c5815252718a70b3` | **100% EXACT** |
+| `bank5_avatars` (Pentaro/Hinako + Cloak) | Bank 5 `$5CF0–$616F` | 6 | 72 | 1,152 B | `sprite_8x16` | `39f178cc9e201db1` | **100% EXACT** |
+| `bank6_item_icons` (items `0x01–0x1F`) | Bank 6 `$5051–$56E9` | 26 | 104 | 1,689 B | `metatile_2x2_col` | `fe8c58300faaf992` | **100% EXACT** |
+| `bank6_dungeon_ui_raw` (HUD/Item UI) | Bank 6 `$56EA–$5929` | 1 | 36 | 576 B | `row_major` (`12×3`) | `623922a1a804493c` | **100% EXACT** |
+| `bank5_hud_raw` (single HUD tile) | Bank 5 `$5841–$5850` | 1 | 1 | 16 B | `row_major` (`1×1`) | `b82bb47e9833498c` | **100% EXACT** |
+| **Total Tier 1** | Banks 2, 5, 6 | **59** | **537** | **8,617 B** | — | — | **59/59 EXACT** |
+
+---
+
+### Tier 2 — Standalone RLE 2bpp Assets (Optimal-DP Lossless Round-Trip)
+
+All **21 Tier 2 RLE streams** across 6 groups (17 shared + 2 EN + 2 JP = **1,010 tiles**) round-trip
+`bank -> decompress -> PNG -> 2bpp -> compress_rle_optimal -> decompress == original 2bpp` with
+every stream strictly `<= slot_capacity`, achieving **+780 bytes** net compression savings over the
+original Konami / Aeon Genesis encoders:
+
+| Asset ID | Lang | Bank & Addr | Tiles | Layout | Orig RLE | Slot Cap | Optimal DP | Saved | Status |
+| --- | --- | --- | ---: | --- | ---: | ---: | ---: | ---: | --- |
+| `b2_font_8x16_en` | `en` | B2 `$44A6` | 120 | `sprite_8x16` (`12×5`) | 799 B | 799 B | 679 B | **+120 B** | **LOSSLESS** |
+| `b2_font_8x16_jp` | `jp` | B2 `$44A6` | 120 | `sprite_8x16` (`12×5`) | 1,030 B | 1,030 B | 1,005 B | **+25 B** | **LOSSLESS** |
+| `b2_title_logo` | `common` | B2 `$405B` | 79 | `row_major` (`16×5`) | 1,078 B | 1,078 B | 1,022 B | **+56 B** | **LOSSLESS** |
+| `b5_theme0_monster` | `common` | B5 `$407C` | 90 | `row_major` (`16×6`) | 1,330 B | 1,330 B | 1,316 B | **+14 B** | **LOSSLESS** |
+| `b5_theme1_gold` | `common` | B5 `$45AE` | 73 | `row_major` (`16×5`) | 1,137 B | 1,137 B | 1,123 B | **+14 B** | **LOSSLESS** |
+| `b5_theme2_orb` | `common` | B5 `$4A1F` | 90 | `row_major` (`16×6`) | 1,363 B | 1,363 B | 1,320 B | **+43 B** | **LOSSLESS** |
+| `b5_theme3_fairy` | `common` | B5 `$4F72` | 94 | `row_major` (`16×6`) | 1,429 B | 1,429 B | 1,388 B | **+41 B** | **LOSSLESS** |
+| `b6_title_hud_font_digits` | `common` | B6 `$401C` | 10 | `row_major` (`10×1`) | 84 B | 84 B | 84 B | +0 B | **LOSSLESS** |
+| `b6_title_hud_font_alpha` | `common` | B6 `$4070` | 34 | `row_major` (`17×2`) | 309 B | 309 B | 289 B | **+20 B** | **LOSSLESS** |
+| `b6_item_font_8x16_en` | `en` | B6 `$45F1` | 126 | `sprite_8x16` (`9×7`) | 1,021 B | 1,021 B | 694 B | **+327 B** | **LOSSLESS** |
+| `b6_item_font_8x16_jp` | `jp` | B6 `$45F1` | 126 | `sprite_8x16` (`9×7`) | 1,187 B | 1,187 B | 1,130 B | **+57 B** | **LOSSLESS** |
+| `b7_anim_mode01_02` | `common` | B7 `$7D05` | 4 | `row_major` (`4×1`) | 66 B | 66 B | 66 B | +0 B | **LOSSLESS** |
+| `b7_anim_mode03` | `common` | B7 `$7D47` | 4 | `row_major` (`4×1`) | 66 B | 66 B | 66 B | +0 B | **LOSSLESS** |
+| `b7_anim_mode04` | `common` | B7 `$7D89` | 4 | `row_major` (`4×1`) | 62 B | 62 B | 58 B | **+4 B** | **LOSSLESS** |
+| `b7_anim_mode05` | `common` | B7 `$7DC7` | 16 | `row_major` (`4×4`) | 190 B | 190 B | 132 B | **+58 B** | **LOSSLESS** |
+| `b7_anim_mode06` | `common` | B7 `$7E85` | 3 | `row_major` (`3×1`) | 49 B | 49 B | 49 B | +0 B | **LOSSLESS** |
+| `b7_anim_mode07` | `common` | B7 `$7EB6` | 3 | `row_major` (`3×1`) | 50 B | 50 B | 50 B | +0 B | **LOSSLESS** |
+| `b7_anim_mode08` | `common` | B7 `$7EE8` | 3 | `row_major` (`3×1`) | 50 B | 50 B | 50 B | +0 B | **LOSSLESS** |
+| `b7_anim_mode09` | `common` | B7 `$7F1A` | 3 | `row_major` (`3×1`) | 50 B | 50 B | 50 B | +0 B | **LOSSLESS** |
+| `b7_anim_mode10` | `common` | B7 `$7F4C` | 4 | `row_major` (`4×1`) | 67 B | 67 B | 66 B | **+1 B** | **LOSSLESS** |
+| `b7_anim_dark_fog` | `common` | B7 `$7F91` (`$7F8F` hdr) | 4 | `row_major` (`4×1`) | 66 B | 66 B | 66 B | +0 B | **LOSSLESS** |
+| **Total Tier 2 (21 streams)** | **EN+JP** | **Banks 2, 5, 6, 7** | **1,010** | — | **11,483 B** | **11,483 B** | **10,703 B** | **+780 B** | **21/21 LOSSLESS** |
+
+---
+
+### Explicit Overlap & Alias Constraints (Enforced by Manifest & Packer)
+
+1. **Bank 2 Monster Alias (`cid=13` Salamand & `cid=18` Pester):**
+   - Class 13 (`$4F22–$5021`, 16 tiles) and Class 18 (`$4FA2–$5021`, 8 tiles) share bytes `$4FA2–$5021`
+     (`cid=18` literally points to `cid=13[8:16]`).
+   - To eliminate conflicting-edit ambiguity, `tools/gfx_manifest.json` exports the **25 unique chunks**
+     with `cid13_salamand_and_cid18_pester.png` carrying explicit `aliases` metadata for `cid=18`.
+2. **Bank 6 Item 14 / Item 15–17 1-Byte Overlap (`$53DE == 0x04`) & Shared Item Pointers:**
+   - Item 14 (`Blaze`, record `$539E`, tile data `$539F–$53DE`) shares its very last byte (`$53DE`,
+     tile 3 row 7 hi-bitplane) with Item 15/16/17's record `tile_count` header byte (`0x04`).
+   - `b6_item_14_blaze` enforces a hard `byte_constraints` invariant (`rel_offset=63, gb_addr=0x53DE, expected=0x04`);
+     packing fails loudly with `ValueError` if an edit alters `$53DE` away from `0x04`.
+   - Shared item pointers `[15, 16, 17] -> $53DE` (`item_15_16_17_gold.png`) and
+     `[21, 22, 23, 24] -> $54E2` (`item_21_22_23_24_sword_magic.png`) are represented once each with
+     explicit `aliases` metadata, yielding 26 unique icon PNGs for all 31 item IDs (`0x01–0x1F`).
+3. **Bank 7 Animation Pointer Alias & `$D800` Header:**
+   - Bank 7 `$7CEF` points both `anim_mode = 1` and `anim_mode = 2` to `$7D05` (`anim_mode01_02.png`).
+   - `b7_anim_dark_fog` preserves the 2-byte `$D800` destination header at `$7F8F–$7F90` and packs the
+     RLE stream strictly within `$7F91–$7FD2` (`66 B`).
+
+---
+
+### Explicit Blockers / Non-Converted Regions (Intentionally Deferred)
+
+The following binary graphics regions remain raw rather than silently re-encoded or truncated:
+
+1. **Bank 4/5/6 Mixed Command-Stream / Tilemap / OAM Blobs (`bank4_screen_gfx.bin`, `bank5_screen_gfx.bin`, `bank6_screen_gfx_1/2.bin`):**
+   - Interleave executable graphics command streams (`op1`/`op2`/`op3`), screen-specific RLE BG
+     tilemaps (with 2-byte VRAM destination headers), and baked screen tilesets without standalone
+     sprite-table separation.
+2. **EN Bank 5 `$6534` Pause Menu Tilemap RLE Overrun Quirk:**
+   - In JP, `$6534` decompresses `576 B` (`317 B` compressed, ending cleanly at `$6672`).
+   - In the Aeon Genesis EN translation, `$6534` has a missing/shifted terminator quirk so the RLE
+     stream runs `1,126 B` (`$6536–$699B`, crossing into `bank5_tail.bin` and decompressing `1,722 B`).
+     It is kept raw to preserve 100% hardware-exact VRAM behavior.
+3. **Non-16-Byte-Aligned EN RLE Tileset Streams:**
+   - **Bank 3 `$7568`** (`647 B` compressed -> `844 B` decompressed, `844 mod 16 = 12`),
+   - **Bank 6 `$701A`** (`929 B` compressed -> `2,047 B` decompressed, `2,047 mod 16 = 15`; intentionally
+     leaves tile `$7F` byte 15 `$97FF = 0x8F` intact from Quest Select, as documented in `c_src/gfx_screens.c`),
+   - **Bank 6 `$7D1B`** (`617 B` compressed -> `879 B` decompressed, `879 mod 16 = 15`).
+   - Because these streams intentionally terminate mid-tile rather than on 16-byte tile boundaries,
+     representing them as whole 8×8 tile PNGs would either drop or overwrite the partial trailing tile.
+
+---
+
+### Licensing & Provenance Boundary
+
+- **Committed to Git (Clean-Room Tooling & Zero-Pixel Metadata Only):**
+  - `tools/gfx_assets.py` (deterministic 2bpp/PNG codec & optimal DP RLE encoder/decoder),
+  - `tools/gfx_manifest.json` (declarative addresses, tile counts, layouts, overlap invariants — **ZERO pixel bytes**),
+  - `tools/verify_gfx_assets.py` (mandatory fast-tier suite `gfx_assets_roundtrip` in `tools/run_tests.py`).
+- **Never Committed to Git:**
+  - Extracted proprietary Konami / Aeon Genesis sprite and font PNG sheets are strictly written to a
+    user-specified `--out <dir>` or the gitignored `scratch/` directory (`scratch/gfx_edit/`).
+  - `tools/verify_gfx_assets.py` enforces a mandatory hygiene gate verifying zero `.png` files exist
+    under `src/assets/` or `tools/` (excluding the third-party `tools/mgbdis` submodule) and zero
+    `.png` files are tracked by `git ls-files`.
+
+---
+
+### CLI & Build Pipeline Usage
+
+- **Run full EN + JP Tier 1 exact & Tier 2 optimal-DP round-trip verification:**
+  ```bash
+  python tools/gfx_assets.py --verify
+  ```
+- **Extract editable DMG 4-shade indexed PNGs + `index.json` into gitignored `scratch/`:**
+  ```bash
+  python tools/gfx_assets.py --extract --lang en --out scratch/gfx_edit_en
+  python tools/gfx_assets.py --extract --lang jp --out scratch/gfx_edit_jp
+  ```
+- **Repack edited PNGs into patched 16 KB bank images (with strict validation):**
+  ```bash
+  python tools/gfx_assets.py --pack --lang en --in scratch/gfx_edit_en --out scratch/gfx_banks_en
+  ```
+- **Build GBDK C asset banks with optional editable PNG overrides:**
+  ```bash
+  python tools/export_assets_c.py --lang en --out c_src/gen --gfx-dir scratch/gfx_edit_en
+  ```
+  *(Omitting `--gfx-dir` keeps default builds 100% byte-identical with zero overhead.)*
+- **Mandatory regression suite:**
+  ```bash
+  python tools/verify_gfx_assets.py
+  ```
+  Registered as mandatory fast-tier suite `gfx_assets_roundtrip` (`fast_skip=False`,
+  `require_scenarios=True`) in `tools/run_tests.py`.

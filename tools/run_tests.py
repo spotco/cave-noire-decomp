@@ -180,6 +180,15 @@ def build_default_suite_specs() -> tuple[SuiteSpec, ...]:
             requires_suites=("gbdk_c_build", "gbdk_c_det_build"),
         ),
         SuiteSpec(
+            name="gfx_assets_roundtrip",
+            tier="GFX+RLE-DP+NC",
+            summary_kind="check_recorder",
+            fast_skip=False,
+            recorder_name="gfx_assets_roundtrip",
+            require_scenarios=True,
+            requires_suites=("gbdk_c_build", "gbdk_c_det_build"),
+        ),
+        SuiteSpec(
             name="runner_gate_check",
             tier="RUNNER-GATE",
             summary_kind="check_recorder",
@@ -807,6 +816,7 @@ def build_default_runners(seed: str, stress: int) -> dict[str, Callable[[], tupl
         "gbdk_c_det_build": sub(["make", "deterministic"], REPO_ROOT / "c_src"),
         "layout_manifest_check": _check_layout_manifest,
         "text_assets_roundtrip": sub([sys.executable, str(TOOLS_DIR / "verify_text_assets.py")], REPO_ROOT),
+        "gfx_assets_roundtrip": sub([sys.executable, str(TOOLS_DIR / "verify_gfx_assets.py")], REPO_ROOT),
         "runner_gate_check": sub([sys.executable, str(TOOLS_DIR / "verify_runner_gate.py")], REPO_ROOT),
         "repro_infra_check": sub([sys.executable, str(TOOLS_DIR / "verify_repro_infra.py")], REPO_ROOT),
         "harness_integrity": sub([sys.executable, str(TOOLS_DIR / "verify_harness_integrity.py")], REPO_ROOT),
