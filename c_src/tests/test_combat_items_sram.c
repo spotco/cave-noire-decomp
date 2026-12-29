@@ -1439,6 +1439,186 @@ static void test_step3_4_5e_items_and_world(const DungeonRomSource *rom) {
     check_eq("dp_sim_kill_death_prog_3", m.dungeon.quest_progress, 3u);
     check_eq("dp_sim_kill_death_gameover", m.dungeon.run_outcome, RUN_GAME_OVER);
     check_eq("dp_sim_kill_death_complete_0", m.dungeon.quest_complete, 0u);
+
+    /* 9k. Dual-Parity AI Regression (seed 0x1991 Q1 L1 step 56): pressing A on
+     *     Exit Door ($11, $C10A=3) runs Bank 0 $33AE-$33C5 + $0B46-$0B4D poison
+     *     tick BEFORE $0B50 -> $0BD4 Quest Clear (and without ticking buff_turns):
+     *       (a) poison_turns=1 clears cleanly with poison_turns=0, room_entry_mercy=0,
+     *           HP unchanged, buff_turns preserved.
+     *       (b) poison_turns=3 with HP=5 takes 1 poison damage (HP=4, poison=2) then clears.
+     *       (c) poison_turns=3 with HP=1 dies to poison -> RUN_GAME_OVER preempts clear!
+     */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.quest.quest_target = 3u;
+    m.dungeon.quest_progress = 3u;
+    m.dungeon.quest_complete = 1u;
+    m.dungeon.rooms[0].tiles[3][4] = TILE_EXIT_DOOR;
+    m.stats.hp = 5u;
+    m.combat.poison_turns = 1u;
+    m.combat.room_entry_mercy = 1u;
+    m.combat.active_buff = BUFF_ATTACK;
+    m.combat.buff_turns = 4u;
+    check_eq("dp_exit_pois1_ev", game_turn_step(&m, INPUT_A, &ops), WORLD_EVENT_QUEST_CLEARED);
+    check_eq("dp_exit_pois1_cleared", m.dungeon.run_outcome, RUN_CLEARED);
+    check_eq("dp_exit_pois1_turns0", m.combat.poison_turns, 0u);
+    check_eq("dp_exit_pois1_mercy0", m.combat.room_entry_mercy, 0u);
+    check_eq("dp_exit_pois1_hp5", m.stats.hp, 5u);
+    check_eq("dp_exit_pois1_buff4", m.combat.buff_turns, 4u);
+
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.quest.quest_target = 3u;
+    m.dungeon.quest_progress = 3u;
+    m.dungeon.quest_complete = 1u;
+    m.dungeon.rooms[0].tiles[3][4] = TILE_EXIT_DOOR;
+    m.stats.hp = 5u;
+    m.combat.poison_turns = 3u;
+    check_eq("dp_exit_pois3_ev", game_turn_step(&m, INPUT_A, &ops), WORLD_EVENT_QUEST_CLEARED);
+    check_eq("dp_exit_pois3_cleared", m.dungeon.run_outcome, RUN_CLEARED);
+    check_eq("dp_exit_pois3_turns2", m.combat.poison_turns, 2u);
+    check_eq("dp_exit_pois3_hp4", m.stats.hp, 4u);
+
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.quest.quest_target = 3u;
+    m.dungeon.quest_progress = 3u;
+    m.dungeon.quest_complete = 1u;
+    m.dungeon.rooms[0].tiles[3][4] = TILE_EXIT_DOOR;
+    m.stats.hp = 1u;
+    m.combat.poison_turns = 3u;
+    check_eq("dp_exit_pois_lethal_ev", game_turn_step(&m, INPUT_A, &ops), WORLD_EVENT_PLAYER_DIED);
+    check_eq("dp_exit_pois_lethal_over", m.dungeon.run_outcome, RUN_GAME_OVER);
+    check_eq("dp_exit_pois_lethal_hp0", m.stats.hp, 0u);
+    check_eq("dp_exit_pois_lethal_no_unlock", m.quest.unlocked_level[0], 1u);
+
+    /* 9l. Dual-Parity AI Visual Regression (seed 0x1991 Q4 L1 step 48): confirming
+     *     or cancelling AIM_CURSOR (Fire/Faigaa/Flight/Boulder) or ADJ_ITEM (Stairs/Key)
+     *     must set VIEW_DIRTY_HUD so dungeon_view_sync redraws the center HUD icon
+     *     from the aimed item ($AC..$AF) back to the normal hero icon ($8E..$91).
+     */
+    {
+        ItemEffectResult res;
+        setup_arena(&m, QUEST_FAIRY, 1u);
+        monster_init_slot(&m, 0u, 6u, 1u, 3u, 5u, rom, false);
+        inv_add(&m, ITEM_FIRE);
+        item_use_slot(&m, 0u, rom, &res);
+        check_eq("dp_fire_aim_sub", m.combat.substate, SUBSTATE_AIM_CURSOR);
+        m.dungeon.view_dirty = VIEW_DIRTY_NONE;
+        item_step_aim_cursor(&m, INPUT_RIGHT, rom, &res);
+        item_step_aim_cursor(&m, INPUT_A, rom, &res);
+        check_eq("dp_fire_aim_confirm_hud_dirty", (m.dungeon.view_dirty & VIEW_DIRTY_HUD) != 0u, 1u);
+
+        setup_arena(&m, QUEST_FAIRY, 1u);
+        inv_add(&m, ITEM_FIRE);
+        item_use_slot(&m, 0u, rom, &res);
+        m.dungeon.view_dirty = VIEW_DIRTY_NONE;
+        item_step_aim_cursor(&m, INPUT_B, rom, &res);
+        check_eq("dp_fire_aim_cancel_hud_dirty", (m.dungeon.view_dirty & VIEW_DIRTY_HUD) != 0u, 1u);
+
+        setup_arena(&m, QUEST_FAIRY, 1u);
+        inv_add(&m, ITEM_STAIRS);
+        item_use_slot(&m, 0u, rom, &res);
+        m.dungeon.view_dirty = VIEW_DIRTY_NONE;
+        item_step_adj_item(&m, INPUT_B, &res);
+        check_eq("dp_stairs_adj_cancel_hud_dirty", (m.dungeon.view_dirty & VIEW_DIRTY_HUD) != 0u, 1u);
+
+        /* 9m. Dual-Parity AI Regression (seed 0x0421 Q4 L1 step 66): Fairy Cage
+         *     rescue from above (FACING_DOWN) runs 151f (450 deg, Bank 1 $4308=$97)
+         *     so hero ends facing FACING_RIGHT (0), whereas R/L/U preserve facing!
+         */
+        {
+            static const int8_t DR[4] = { 0, 0, -1, 1 };
+            static const int8_t DC[4] = { 1, -1, 0, 0 };
+            static const uint8_t EXPECT_FACE[4] = { FACING_RIGHT, FACING_LEFT, FACING_UP, FACING_RIGHT };
+            uint8_t f;
+            for (f = 0u; f < 4u; f++) {
+                setup_arena(&m, QUEST_FAIRY, 1u);
+                m.dungeon.player_facing = f;
+                m.dungeon.rooms[0].tiles[(uint8_t)(3 + DR[f])][(uint8_t)(4 + DC[f])] = TILE_FAIRY_CAGE;
+                inv_add(&m, ITEM_KEY);
+                item_use_slot(&m, 0u, rom, &res);
+                check_eq("dp_fairy_face_adj", res.code, ITEM_RES_NEED_ADJ);
+                item_step_adj_item(&m, INPUT_A, &res);
+                check_eq("dp_fairy_face_rescue", res.code, ITEM_RES_FAIRY_RESCUE);
+                check_eq("dp_fairy_final_facing", m.dungeon.player_facing, EXPECT_FACE[f]);
+            }
+        }
+
+        /* 9n. Dual-Parity AI Regression (seed 0x1991 Q2 L2 step 154): when slot 0
+         *     deals lethal damage during monsters_run_turn(), slots 1..35 must
+         *     still complete their turns (matching ASM Bank 1 $451F-$4584 before
+         *     Bank 0 $0B33 Game Over check).
+         */
+        setup_arena(&m, QUEST_GOLD, 2u);
+        m.stats.hp = 1u;
+        m.stats.defense = 1u;
+        monster_init_slot(&m, 0u, 6u, 1u, 3u, 5u, rom, false); /* Adjacent lethal attacker */
+        m.combat.monsters[0].attack = 30u;
+        monster_init_slot(&m, 1u, 6u, 1u, 1u, 4u, rom, false); /* Non-adjacent Crab in slot 1 */
+        m.rng_state = 0x0001u;
+        {
+            uint8_t prev_c1 = m.combat.monsters[1].col;
+            (void)monsters_run_turn(&m, rom);
+            check_eq("dp_lethal_turn_gameover", m.dungeon.run_outcome, RUN_GAME_OVER);
+            check_eq("dp_lethal_turn_hp0", m.stats.hp, 0u);
+            check_true("dp_lethal_turn_slot1_still_moved", m.combat.monsters[1].col != prev_c1);
+        }
+
+        /* 9o. Dual-Parity AI Regression (seed 0x1991 Q1 L3 step 82): stepping off a
+         *     $0F crumbled floor or onto a Hole/Lava cell directly into an adjacent
+         *     monster's $C125=7 auto-target lock-on must DEFER both $0B9B crumble
+         *     collapse ($0F -> $0E/$1E) and $0BAD landing terrain until TARGET_ADJ
+         *     is confirmed (A) or cancelled (B)!
+         */
+        /* 9o-1: Deferred $0F crumble collapse on B-cancel */
+        setup_arena(&m, QUEST_MONSTER, 3u);
+        m.dungeon.player_row = 3u;
+        m.dungeon.player_col = 5u;
+        m.dungeon.rooms[0].tiles[3][5] = TILE_CRUMBLED; /* Standing on $0F */
+        monster_init_slot(&m, 0u, 6u, 1u, 2u, 6u, rom, false); /* Adjacent above (3,6) */
+        game_turn_step(&m, INPUT_RIGHT, &ops); /* Move (3,5) -> (3,6), enters TARGET_ADJ ($C125=7) */
+        check_eq("dp_auto_crumble_in_target", m.combat.substate, SUBSTATE_TARGET_ADJ);
+        check_eq("dp_auto_crumble_deferred_0f", m.dungeon.rooms[0].tiles[3][5], TILE_CRUMBLED);
+        game_turn_step(&m, INPUT_B, &ops);     /* Cancel $C125=7 -> NOW collapses $0F -> $0E! */
+        check_eq("dp_auto_crumble_collapsed_after_b", m.dungeon.rooms[0].tiles[3][5], TILE_HOLE);
+
+        /* 9o-2: Deferred $0F crumble collapse on A-confirm (attack) */
+        setup_arena(&m, QUEST_MONSTER, 3u);
+        m.dungeon.player_row = 3u;
+        m.dungeon.player_col = 5u;
+        m.dungeon.rooms[0].tiles[3][5] = TILE_CRUMBLED;
+        monster_init_slot(&m, 0u, 6u, 1u, 2u, 6u, rom, false);
+        game_turn_step(&m, INPUT_RIGHT, &ops); /* Move (3,5) -> (3,6), enters TARGET_ADJ */
+        check_eq("dp_auto_crumble_a_in_target", m.combat.substate, SUBSTATE_TARGET_ADJ);
+        check_eq("dp_auto_crumble_a_deferred_0f", m.dungeon.rooms[0].tiles[3][5], TILE_CRUMBLED);
+        game_turn_step(&m, INPUT_A, &ops);     /* Confirm attack -> NOW collapses $0F -> $0E! */
+        check_eq("dp_auto_crumble_collapsed_after_a", m.dungeon.rooms[0].tiles[3][5], TILE_HOLE);
+
+        /* 9o-3: Deferred Hole ($0E) landing terrain during auto-target lock-on */
+        setup_arena(&m, QUEST_MONSTER, 3u);
+        m.current_floor = 1u;
+        m.dungeon.max_floor = 4u;
+        m.stats.hp = 10u;
+        m.dungeon.rooms[0].tiles[3][5] = TILE_HOLE;            /* Step onto Hole at (3,5) */
+        monster_init_slot(&m, 0u, 6u, 1u, 2u, 5u, rom, false); /* Adjacent above (3,5) */
+        game_turn_step(&m, INPUT_RIGHT, &ops); /* Step onto Hole -> enters TARGET_ADJ BEFORE fall! */
+        check_eq("dp_auto_hole_in_target", m.combat.substate, SUBSTATE_TARGET_ADJ);
+        check_eq("dp_auto_hole_deferred_hp10", m.stats.hp, 10u);
+        check_eq("dp_auto_hole_deferred_f1", m.current_floor, 1u);
+        game_turn_step(&m, INPUT_B, &ops);     /* Cancel TARGET_ADJ -> NOW takes 4 HP fall & descends! */
+        check_eq("dp_auto_hole_applied_hp6", m.stats.hp, 6u);
+        check_eq("dp_auto_hole_applied_f2", m.current_floor, 2u);
+
+        /* 9o-4: Deferred Lava ($19) landing terrain during auto-target lock-on */
+        setup_arena(&m, QUEST_MONSTER, 3u);
+        m.stats.hp = 10u;
+        m.dungeon.rooms[0].tiles[3][5] = TILE_LAVA_A;          /* Step onto Lava at (3,5) */
+        monster_init_slot(&m, 0u, 6u, 1u, 2u, 5u, rom, false); /* Adjacent above (3,5) */
+        game_turn_step(&m, INPUT_RIGHT, &ops); /* Enters TARGET_ADJ BEFORE lava death! */
+        check_eq("dp_auto_lava_in_target", m.combat.substate, SUBSTATE_TARGET_ADJ);
+        check_eq("dp_auto_lava_deferred_alive", m.dungeon.run_outcome, RUN_ACTIVE);
+        game_turn_step(&m, INPUT_A, &ops);     /* Attack -> deferred $0BAD kills player in lava! */
+        check_eq("dp_auto_lava_applied_dead", m.dungeon.run_outcome, RUN_GAME_OVER);
+        check_eq("dp_auto_lava_applied_hp0", m.stats.hp, 0u);
+    }
 }
 
 int main(int argc, char **argv) {

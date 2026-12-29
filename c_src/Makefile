@@ -28,11 +28,14 @@ endif
 
 TARGET          := cave_noire_c.gb
 DET_TARGET      := cave_noire_c_deterministic.gb
+AUTO_TARGET     := cave_noire_c_autoplay.gb
 BUILD           := build
 BUILD_DET       := build_det
+BUILD_AUTO      := build_autoplay
 GEN             := gen
 DET_SEED        ?= 0x1991u
 DET_CFLAGS      := -DCN_DETERMINISTIC_RNG=1 -DCN_DETERMINISTIC_SEED=$(DET_SEED)
+AUTO_CFLAGS     := -DCN_ENABLE_AUTOPLAY=1
 NATIVE_MENU     := $(BUILD)/test_menu_logic$(EXE)
 NATIVE_DUNGEON  := $(BUILD)/test_dungeon_engine$(EXE)
 NATIVE_WORLD    := $(BUILD)/test_player_world$(EXE)
@@ -41,6 +44,7 @@ NATIVE_CONTRACT := $(BUILD)/test_portable_contract$(EXE)
 NATIVE_EXAMPLE  := $(BUILD)/headless_consumer$(EXE)
 NATIVE_FRONTEND := $(BUILD)/cave_noire_tui$(EXE)
 NATIVE_FUZZ     := $(BUILD)/test_fuzz_invariants$(EXE)
+NATIVE_AI       := $(BUILD)/test_ai_player$(EXE)
 NATIVE_TRACE    := $(BUILD)/native_trace_runner$(EXE)
 NATIVE_TRACE_DET := $(BUILD_DET)/native_trace_runner_det$(EXE)
 
@@ -63,16 +67,21 @@ GEN_OBJS   := $(patsubst $(GEN)/%.c,$(BUILD)/%.o,$(GEN_SRCS))
 DET_CORE_SRCS := $(CORE_SRCS) det_rng.c
 DET_CORE_OBJS := $(patsubst %.c,$(BUILD_DET)/%.o,$(DET_CORE_SRCS))
 DET_GEN_OBJS  := $(patsubst $(GEN)/%.c,$(BUILD_DET)/%.o,$(GEN_SRCS))
+AUTO_CORE_SRCS := $(CORE_SRCS) cn_ai.c autoplay_gb.c
+AUTO_CORE_OBJS := $(patsubst %.c,$(BUILD_AUTO)/%.o,$(AUTO_CORE_SRCS))
+AUTO_GEN_OBJS  := $(patsubst $(GEN)/%.c,$(BUILD_AUTO)/%.o,$(GEN_SRCS))
 
 PORTABLE_HDRS := game_model.h det_rng.h dungeon_common.h dungeon_engine.h combat_monsters.h \
                  items_sram.h player_world.h game_turn.h menu_logic.h \
                  cn_data.h cn_core.h
 
-.PHONY: all deterministic assets frontend play play-standalone-c play-standalone-asm test-native test-sanitizers test-coverage clean
+.PHONY: all deterministic autoplay assets frontend play play-standalone-c play-standalone-asm test-native test-sanitizers test-coverage clean
 
 all: $(TARGET)
 
 deterministic: $(DET_TARGET) $(NATIVE_TRACE_DET)
+
+autoplay: $(AUTO_TARGET)
 
 frontend: $(NATIVE_FRONTEND)
 
@@ -95,6 +104,9 @@ $(BUILD):
 
 $(BUILD_DET):
 	mkdir -p $(BUILD_DET)
+
+$(BUILD_AUTO):
+	mkdir -p $(BUILD_AUTO)
 
 # Dedicated ROM banks for portable C99 modules (zero GBDK pragmas inside modules):
 #   Bank 8  : dungeon_engine.o
@@ -195,6 +207,55 @@ $(BUILD_DET)/%.o: $(GEN)/%.c $(GEN_HDR) | $(BUILD_DET)
 $(DET_TARGET): $(DET_CORE_OBJS) $(DET_GEN_OBJS)
 	$(LCC) $(LCCFLAGS) -o $@ $(DET_CORE_OBJS) $(DET_GEN_OBJS)
 
+# Optional Game Boy autoplay ROM build (-DCN_ENABLE_AUTOPLAY=1, cn_ai.o in Bank 1)
+$(BUILD_AUTO)/cn_ai.o: cn_ai.c cn_ai.h $(PORTABLE_HDRS) | $(BUILD_AUTO)
+	$(LCC) $(AUTO_CFLAGS) -Wf-bo1 -c -o $@ $<
+
+$(BUILD_AUTO)/dungeon_engine.o: dungeon_engine.c $(PORTABLE_HDRS) | $(BUILD_AUTO)
+	$(LCC) $(AUTO_CFLAGS) -Wf-bo8 -c -o $@ $<
+
+$(BUILD_AUTO)/combat_monsters.o: combat_monsters.c $(PORTABLE_HDRS) | $(BUILD_AUTO)
+	$(LCC) $(AUTO_CFLAGS) -Wf-bo9 -c -o $@ $<
+
+$(BUILD_AUTO)/items_sram.o: items_sram.c $(PORTABLE_HDRS) | $(BUILD_AUTO)
+	$(LCC) $(AUTO_CFLAGS) -Wf-bo10 -c -o $@ $<
+
+$(BUILD_AUTO)/player_world.o: player_world.c $(PORTABLE_HDRS) | $(BUILD_AUTO)
+	$(LCC) $(AUTO_CFLAGS) -Wf-bo11 -c -o $@ $<
+
+$(BUILD_AUTO)/menu_logic.o: menu_logic.c $(PORTABLE_HDRS) | $(BUILD_AUTO)
+	$(LCC) $(AUTO_CFLAGS) -Wf-bo12 -c -o $@ $<
+
+$(BUILD_AUTO)/game_turn.o: game_turn.c $(PORTABLE_HDRS) | $(BUILD_AUTO)
+	$(LCC) $(AUTO_CFLAGS) -Wf-bo12 -c -o $@ $<
+
+$(BUILD_AUTO)/cn_core.o: cn_core.c $(PORTABLE_HDRS) | $(BUILD_AUTO)
+	$(LCC) $(AUTO_CFLAGS) -Wf-bo13 -c -o $@ $<
+
+$(BUILD_AUTO)/cn_data.o: cn_data.c $(PORTABLE_HDRS) | $(BUILD_AUTO)
+	$(LCC) $(AUTO_CFLAGS) -Wf-bo14 -c -o $@ $<
+
+$(BUILD_AUTO)/gfx_screens.o: gfx_screens.c $(GEN_HDR) core.h gfx_loader.h | $(BUILD_AUTO)
+	$(LCC) $(AUTO_CFLAGS) -Wf-bo14 -c -o $@ $<
+
+$(BUILD_AUTO)/menu_view.o: menu_view.c $(GEN_HDR) core.h gfx_loader.h menu_view.h $(PORTABLE_HDRS) | $(BUILD_AUTO)
+	$(LCC) $(AUTO_CFLAGS) -Wf-bo14 -c -o $@ $<
+
+$(BUILD_AUTO)/dungeon_overlay.o: dungeon_overlay.c $(GEN_HDR) core.h gfx_loader.h dungeon_overlay.h $(PORTABLE_HDRS) | $(BUILD_AUTO)
+	$(LCC) $(AUTO_CFLAGS) -Wf-bo14 -c -o $@ $<
+
+$(BUILD_AUTO)/sound_gb.o: sound_gb.c sound_gb.h $(PORTABLE_HDRS) | $(BUILD_AUTO)
+	$(LCC) $(AUTO_CFLAGS) -Wf-bo15 -c -o $@ $<
+
+$(BUILD_AUTO)/%.o: %.c $(GEN_HDR) core.h gfx_loader.h menu_view.h dungeon_view.h dungeon_overlay.h sound_gb.h sram_io.h wram.h cn_ai.h $(PORTABLE_HDRS) | $(BUILD_AUTO)
+	$(LCC) $(AUTO_CFLAGS) -c -o $@ $<
+
+$(BUILD_AUTO)/%.o: $(GEN)/%.c $(GEN_HDR) | $(BUILD_AUTO)
+	$(LCC) -c -o $@ $<
+
+$(AUTO_TARGET): $(AUTO_CORE_OBJS) $(AUTO_GEN_OBJS)
+	$(LCC) $(LCCFLAGS) -o $@ $(AUTO_CORE_OBJS) $(AUTO_GEN_OBJS)
+
 $(NATIVE_TRACE_DET): tests/native_trace_runner.c det_rng.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c $(PORTABLE_HDRS) | $(BUILD_DET)
 	PATH="$(dir $(HOST_CC)):$$PATH" "$(HOST_CC)" $(HOST_CFLAGS) $(DET_CFLAGS) -o $@ tests/native_trace_runner.c det_rng.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c
 
@@ -222,10 +283,13 @@ $(NATIVE_FRONTEND): frontend/cn_tui.c cn_data.c cn_core.c cn_native_backend.c co
 $(NATIVE_FUZZ): tests/test_fuzz_invariants.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c $(PORTABLE_HDRS) | $(BUILD)
 	PATH="$(dir $(HOST_CC)):$$PATH" "$(HOST_CC)" $(HOST_CFLAGS) -o $@ tests/test_fuzz_invariants.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c
 
+$(NATIVE_AI): tests/test_ai_player.c cn_ai.c cn_ai.h cn_data.c cn_core.c cn_native_backend.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c $(PORTABLE_HDRS) | $(BUILD)
+	PATH="$(dir $(HOST_CC)):$$PATH" "$(HOST_CC)" $(HOST_CFLAGS) -o $@ tests/test_ai_player.c cn_ai.c cn_data.c cn_core.c cn_native_backend.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c
+
 $(NATIVE_TRACE): tests/native_trace_runner.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c $(PORTABLE_HDRS) | $(BUILD)
 	PATH="$(dir $(HOST_CC)):$$PATH" "$(HOST_CC)" $(HOST_CFLAGS) -o $@ tests/native_trace_runner.c combat_monsters.c items_sram.c game_turn.c player_world.c dungeon_engine.c menu_logic.c
 
-test-native: $(NATIVE_MENU) $(NATIVE_DUNGEON) $(NATIVE_WORLD) $(NATIVE_COMBAT) $(NATIVE_CONTRACT) $(NATIVE_EXAMPLE) $(NATIVE_FRONTEND) $(NATIVE_FUZZ) $(NATIVE_TRACE)
+test-native: $(NATIVE_MENU) $(NATIVE_DUNGEON) $(NATIVE_WORLD) $(NATIVE_COMBAT) $(NATIVE_CONTRACT) $(NATIVE_EXAMPLE) $(NATIVE_FRONTEND) $(NATIVE_FUZZ) $(NATIVE_AI) $(NATIVE_TRACE)
 	PATH="$(dir $(HOST_CC)):$$PATH" ./$(NATIVE_MENU) ../src/game.gb
 	PATH="$(dir $(HOST_CC)):$$PATH" ./$(NATIVE_DUNGEON) ../src/game.gb
 	PATH="$(dir $(HOST_CC)):$$PATH" ./$(NATIVE_WORLD) ../src/game.gb
@@ -233,6 +297,7 @@ test-native: $(NATIVE_MENU) $(NATIVE_DUNGEON) $(NATIVE_WORLD) $(NATIVE_COMBAT) $
 	PATH="$(dir $(HOST_CC)):$$PATH" ./$(NATIVE_CONTRACT) ../src/game.gb
 	PATH="$(dir $(HOST_CC)):$$PATH" ./$(NATIVE_EXAMPLE) ../src/game.gb
 	PATH="$(dir $(HOST_CC)):$$PATH" ./$(NATIVE_FUZZ) ../src/game.gb
+	PATH="$(dir $(HOST_CC)):$$PATH" ./$(NATIVE_AI) ../src/game.gb
 
 test-sanitizers:
 	$(PYTHON) ../tools/run_sanitizers.py
@@ -241,4 +306,4 @@ test-coverage:
 	$(PYTHON) ../tools/report_coverage.py
 
 clean:
-	rm -rf $(BUILD) $(BUILD_DET) $(GEN) $(TARGET) $(DET_TARGET) *.ihx *.map *.noi *.sym *.cdb
+	rm -rf $(BUILD) $(BUILD_DET) $(BUILD_AUTO) $(GEN) $(TARGET) $(DET_TARGET) $(AUTO_TARGET) *.ihx *.map *.noi *.sym *.cdb

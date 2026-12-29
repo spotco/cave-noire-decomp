@@ -57,6 +57,7 @@ NATIVE_UNIT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("test_portable_contract", re.compile(r"\[native_c_portable_contract\]\s+passed=(?P<passed>\d+),\s*failed=(?P<failed>\d+)")),
     ("headless_consumer", re.compile(r"\[headless_consumer\]\s+ok=(?P<ok>\d+)")),
     ("test_fuzz_invariants", re.compile(r"\[native_c_fuzz\]\s+actions=(?P<actions>\d+).*failed=(?P<failed>\d+)")),
+    ("test_ai_player", re.compile(r"\[native_c_ai_player\]\s+passed=(?P<passed>\d+),\s*failed=(?P<failed>\d+)")),
 )
 
 
@@ -347,6 +348,15 @@ def build_default_suite_specs() -> tuple[SuiteSpec, ...]:
             require_scenarios=True,
             requires_suites=("asm_bit_identical", "gbdk_c_build"),
         ),
+        SuiteSpec(
+            name="ai_player",
+            tier="AI+DUAL-PAR+GB-AUTO",
+            summary_kind="check_recorder",
+            fast_skip=True,
+            recorder_name="ai_player",
+            require_scenarios=True,
+            requires_suites=("gbdk_c_build", "asm_det_build", "gbdk_c_det_build"),
+        ),
     )
 
 
@@ -439,10 +449,10 @@ def _validate_suite_output(spec: SuiteSpec, output: str) -> dict[str, object]:
         m = matches[-1]
         passed = int(m.group("passed"))
         failed = int(m.group("failed"))
-        if passed < 9 or failed > 0:
-            info["summary_valid"] = passed >= 9
+        if passed < 10 or failed > 0:
+            info["summary_valid"] = passed >= 10
             info["checks_ok"] = False
-            info["summary_error"] = f"sanitizers reported passed={passed} (expected >=9), failed={failed}"
+            info["summary_error"] = f"sanitizers reported passed={passed} (expected >=10), failed={failed}"
             return info
         info["summary_valid"] = True
         info["passed_checks"] = passed
@@ -798,6 +808,7 @@ def build_default_runners(seed: str, stress: int) -> dict[str, Callable[[], tupl
         "paired_play": sub([sys.executable, str(TOOLS_DIR / "verify_paired_play.py")], REPO_ROOT),
         "visual_parity": sub([sys.executable, str(TOOLS_DIR / "verify_visual_parity.py")], REPO_ROOT),
         "audio_parity": sub([sys.executable, str(TOOLS_DIR / "verify_audio_parity.py")], REPO_ROOT),
+        "ai_player": sub([sys.executable, str(TOOLS_DIR / "verify_ai_player.py")], REPO_ROOT),
     }
 
 

@@ -444,6 +444,39 @@ static bool cell_has_monster(const GameModel *m, uint8_t room_id, uint8_t row, u
     return false;
 }
 
+/* True if stepping onto (room_id, r, c) within the same room triggers ASM Bank 0
+ * $346D -> $C125=7 auto-target lock-on (which defers $0B9B crumble collapse and
+ * $0BAD landing terrain until the player confirms or cancels TARGET_ADJ).
+ */
+static bool will_auto_target_in_room(const GameModel *m, uint8_t room_id, uint8_t r, uint8_t c) {
+    uint8_t i, f;
+    if (m->combat.active_buff == BUFF_CLOAK) {
+        return false;
+    }
+    for (f = 0u; f < 4u; f++) {
+        int16_t nr = (int16_t)r + (int16_t)FACING_DR[f];
+        int16_t nc = (int16_t)c + (int16_t)FACING_DC[f];
+        if (nr < 0 || nr >= (int16_t)DUNGEON_ROOM_ROWS ||
+            nc < 0 || nc >= (int16_t)DUNGEON_ROOM_COLS) {
+            continue;
+        }
+        for (i = 0u; i < DUNGEON_MAX_MONSTERS; i++) {
+            const MonsterSlot *ms = &m->combat.monsters[i];
+            if (!cn_monster_occupies(ms, room_id, (uint8_t)nr, (uint8_t)nc)) {
+                continue;
+            }
+            if (ms->class_id == 24u) {
+                continue;
+            }
+            if (ms->class_id == 25u && ms->anim_mask == 0u) {
+                continue;
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
 static WorldEvent world_try_move_internal(
     GameModel *m,
     uint8_t facing,
@@ -543,6 +576,11 @@ static WorldEvent world_try_move_internal(
     d->turn_count++;
     if (room_changed || d->is_dark_floor) {
         d->view_dirty |= VIEW_DIRTY_ROOM;
+    }
+    if (!room_changed && will_auto_target_in_room(m, t_room, t_row, t_col)) {
+        d->last_world_event = WORLD_EVENT_MOVED;
+        world_update_warnings(d);
+        return WORLD_EVENT_MOVED;
     }
     (void)collapse_crumbled_in_active_room(d);
 

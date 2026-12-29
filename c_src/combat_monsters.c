@@ -1052,10 +1052,10 @@ bool monsters_run_turn(GameModel *m, const DungeonRomSource *rom) {
         if (ms->class_id == 0u) {
             continue;
         }
-        if (m->dungeon.run_outcome != RUN_ACTIVE) {
-            break;
-        }
 
+        /* Exact Bank 1 $451F-$4584: ASM processes ALL 36 slots 0..35 to completion
+         * before Bank 0 $0B33 checks HP==0 -> Game Over (never early-breaks on death).
+         */
         /* Exact Mimic ($7FBA-$7FD6): wake (anim_state 6->4, anim_mask 0->1) BEFORE
          * checking adjacent attack so anim_mask updates even when retaliating immediately!
          */

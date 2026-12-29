@@ -714,6 +714,7 @@ void item_step_aim_cursor(
     if ((pressed_input & INPUT_B) != 0u) {
         m->combat.pending_item_id = ITEM_NONE;
         m->combat.substate        = SUBSTATE_EXPLORE;
+        d->view_dirty            |= VIEW_DIRTY_HUD;
         return;
     }
 
@@ -772,7 +773,7 @@ void item_step_aim_cursor(
             m->combat.pending_item_id = ITEM_NONE;
             m->combat.substate        = SUBSTATE_EXPLORE;
             d->turn_count++;
-            d->view_dirty |= VIEW_DIRTY_ROOM;
+            d->view_dirty |= (VIEW_DIRTY_ROOM | VIEW_DIRTY_HUD);
             d->last_world_event = WORLD_EVENT_ITEM_USED;
             /* Signal coordinator to apply landing hazards (Hole/Lava/Crumble, Bank 1 $6902) */
             out->code = ITEM_RES_FLIGHT_LANDED;
@@ -789,6 +790,7 @@ void item_step_aim_cursor(
             m->combat.pending_item_id = ITEM_NONE;
             m->combat.substate        = SUBSTATE_EXPLORE;
             d->turn_count++;
+            d->view_dirty |= VIEW_DIRTY_HUD;
             d->last_world_event = WORLD_EVENT_ITEM_USED;
             out->code          = ITEM_RES_FIRE_HIT;
             out->target_count  = 1u;
@@ -837,6 +839,7 @@ void item_step_aim_cursor(
             m->combat.pending_item_id = ITEM_NONE;
             m->combat.substate        = SUBSTATE_EXPLORE;
             d->turn_count++;
+            d->view_dirty |= VIEW_DIRTY_HUD;
             d->last_world_event = WORLD_EVENT_ITEM_USED;
             out->code = ITEM_RES_FAIGAA_HIT;
             return;
@@ -897,7 +900,7 @@ void item_step_aim_cursor(
             m->combat.pending_item_id = ITEM_NONE;
             m->combat.substate        = SUBSTATE_EXPLORE;
             d->turn_count++;
-            d->view_dirty |= VIEW_DIRTY_ROOM;
+            d->view_dirty |= (VIEW_DIRTY_ROOM | VIEW_DIRTY_HUD);
             d->last_world_event = WORLD_EVENT_ITEM_USED;
             out->code = ITEM_RES_DONE;
             return;
@@ -933,6 +936,7 @@ void item_step_adj_item(
     if ((pressed_input & INPUT_B) != 0u) {
         m->combat.pending_item_id = ITEM_NONE;
         m->combat.substate        = SUBSTATE_EXPLORE;
+        d->view_dirty            |= VIEW_DIRTY_HUD;
         return;
     }
 
@@ -973,7 +977,7 @@ void item_step_adj_item(
         m->combat.pending_item_id = ITEM_NONE;
         m->combat.substate        = SUBSTATE_EXPLORE;
         d->turn_count++;
-        d->view_dirty |= VIEW_DIRTY_ROOM;
+        d->view_dirty |= (VIEW_DIRTY_ROOM | VIEW_DIRTY_HUD);
         d->last_world_event = WORLD_EVENT_ITEM_USED;
         out->code = ITEM_RES_DONE;
         return;
@@ -1008,6 +1012,13 @@ void item_step_adj_item(
         }
 
         m->combat.poison_turns = 0u;
+        /* Exact Bank 1 $42DB-$4323 Fairy rescue orbit: facings 0/1/2 orbit 121f (360 deg,
+         * preserving facing), while FACING_DOWN (3) orbits 151f ($4308=$97, 450 deg)
+         * so the hero ends facing FACING_RIGHT (0)!
+         */
+        if (d->player_facing == FACING_DOWN) {
+            d->player_facing = FACING_RIGHT;
+        }
         if (m->quest.quest_type == QUEST_FAIRY && d->quest_progress < 99u) {
             d->quest_progress++;
         }

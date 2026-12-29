@@ -139,6 +139,31 @@ static void run_inplace_post_turn(GameModel *m, const GameTurnOps *ops) {
     run_post_turn(m, ops);
 }
 
+/* Complete a deferred same-room move after $C125=7 auto-target resolves (A or B):
+ * exact Bank 0 $0B9B (collapse prior $0F) -> $0BAD (apply landing terrain) -> $0BBF.
+ */
+static void run_deferred_move_post_turn(GameModel *m, const GameTurnOps *ops) {
+    if (run_inplace_crumble_collapse(m, ops)) {
+        return;
+    }
+    if (ops->apply_landing_terrain != NULL && m->scene == SCENE_DUNGEON &&
+        m->dungeon.run_outcome == RUN_ACTIVE) {
+        uint8_t prev_floor = m->current_floor;
+        (void)ops->apply_landing_terrain(m, false, ops->rom);
+        if (m->scene != SCENE_DUNGEON || m->dungeon.run_outcome != RUN_ACTIVE) {
+            return;
+        }
+        if (m->current_floor != prev_floor) {
+            m->combat.room_entry_mercy = 0u;
+            if (ops->spawn_monsters != NULL) {
+                ops->spawn_monsters(m, ops->rom);
+            }
+            return;
+        }
+    }
+    run_post_turn(m, ops);
+}
+
 static uint8_t count_inventory_local(const GameModel *m) {
     uint8_t i, cnt = 0u;
     for (i = 0u; i < MODEL_INVENTORY_SIZE; i++) {
@@ -444,16 +469,25 @@ WorldEvent game_turn_step(GameModel *m, uint8_t pressed_input, const GameTurnOps
             WorldEvent ev = WORLD_EVENT_NONE;
             uint8_t kind  = m->combat.target_kind;
             uint8_t tslot = m->combat.target_slot;
+            bool was_auto = (m->combat.auto_target_pending != 0u);
             m->combat.substate            = SUBSTATE_EXPLORE;
             m->combat.auto_target_pending = 0u;
             m->combat.target_kind         = TARGET_NONE;
 
             if (kind == TARGET_MONSTER && ops->player_attack_slot != NULL) {
                 ev = ops->player_attack_slot(m, tslot, ops->rom);
-                run_inplace_post_turn(m, ops);
+                if (was_auto) {
+                    run_deferred_move_post_turn(m, ops);
+                } else {
+                    run_inplace_post_turn(m, ops);
+                }
             } else if (kind == TARGET_CHEST && ops->open_chest != NULL) {
                 ev = ops->open_chest(m, tslot);
-                run_inplace_post_turn(m, ops);
+                if (was_auto) {
+                    run_deferred_move_post_turn(m, ops);
+                } else {
+                    run_inplace_post_turn(m, ops);
+                }
             }
             return ev;
         }
@@ -463,11 +497,12 @@ WorldEvent game_turn_step(GameModel *m, uint8_t pressed_input, const GameTurnOps
             m->combat.auto_target_pending = 0u;
             m->combat.target_kind         = TARGET_NONE;
             d->last_world_event           = WORLD_EVENT_NONE;
-            /* Exact Bank 0 $3C3E vs $3C32: cancelling $C125=7 finishes the step's turn;
+            /* Exact Bank 0 $3C3E vs $3C32: cancelling $C125=7 finishes the step's turn
+             * (including deferred $0B9B crumble collapse + $0BAD landing terrain);
              * cancelling manual $C125=6 returns to EXPLORE without consuming a turn.
              */
             if (was_auto) {
-                run_post_turn(m, ops);
+                run_deferred_move_post_turn(m, ops);
             }
             return WORLD_EVENT_NONE;
         }
@@ -850,6 +885,21 @@ WorldEvent game_turn_step(GameModel *m, uint8_t pressed_input, const GameTurnOps
             }
 
             if (ev == WORLD_EVENT_QUEST_CLEARED) {
+                /* Exact Bank 0 $33AE-$33C5 + $0B46-$0B4D before $0B50 ($C10A=3 -> $0BD4):
+                 * clear room_entry_mercy and tick poison BEFORE Quest Clear (without
+                 * ticking buff_turns $0DB5); if poison kills the player (HP -> 0),
+                 * Game Over preempts Quest Clear!
+                 */
+                m->combat.room_entry_mercy = 0u;
+                if (m->combat.poison_turns > 0u) {
+                    d->run_outcome = RUN_ACTIVE;
+                    tick_poison_only(m);
+                    if (d->run_outcome == RUN_GAME_OVER) {
+                        return WORLD_EVENT_PLAYER_DIED;
+                    }
+                    d->run_outcome      = RUN_CLEARED;
+                    d->last_world_event = WORLD_EVENT_QUEST_CLEARED;
+                }
                 unlock_next_level_on_clear(m);
                 return ev;
             }

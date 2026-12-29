@@ -18,6 +18,12 @@
 #include "menu_view.h"
 #include "dungeon_view.h"
 #include "sound_gb.h"
+#ifdef CN_ENABLE_AUTOPLAY
+#include "cn_ai.h"
+extern uint8_t g_ai_enabled;
+extern void    gb_autoplay_init(uint8_t target_quest, uint8_t target_level);
+extern uint8_t gb_autoplay_choose_input(const CnGame *g);
+#endif
 
 /* Global game state (exported symbol `_g_game` for deterministic oracle checks
  * via `_g_model_layout` v9). Bound into `g_cn_game` without duplicating WRAM.
@@ -80,6 +86,9 @@ void main(void) {
     } else if (g_game.scene == SCENE_GUILD) {
         gb_sound_play(SND_BGM_GUILD);
     }
+#ifdef CN_ENABLE_AUTOPLAY
+    gb_autoplay_init(QUEST_MONSTER, 1u);
+#endif
 
     {
         uint8_t guild_stats_page = 0u; /* 0=off, 1=Q1&Q2, 2=Q3&Q4 (Bank1_7812) */
@@ -117,6 +126,17 @@ void main(void) {
             }
 
             input = map_gbdk_joypad(g_joy_pressed);
+#ifdef CN_ENABLE_AUTOPLAY
+            if ((input & INPUT_SELECT) != 0u) {
+                g_ai_enabled = (uint8_t)(g_ai_enabled ^ 1u);
+                input = INPUT_NONE;
+            } else if (g_ai_enabled != 0u && input == INPUT_NONE) {
+                /* Pace autoplay every 2 VBlanks so LCD/VRAM updates settle cleanly */
+                if ((sys_time & 1u) == 0u) {
+                    input = gb_autoplay_choose_input(&g_cn_game);
+                }
+            }
+#endif
             /* Exact Bank 0 Call_000_0322 ($65CB): Pause Menu Retire checks HELD START+A+B. */
             if (g_game.scene == SCENE_DUNGEON &&
                 g_game.combat.substate == SUBSTATE_PAUSE_MENU &&

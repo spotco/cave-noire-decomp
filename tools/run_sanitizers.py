@@ -110,6 +110,22 @@ TARGETS = [
         ],
     ),
     (
+        "test_ai_player",
+        [
+            "tests/test_ai_player.c",
+            "cn_ai.c",
+            "cn_data.c",
+            "cn_core.c",
+            "cn_native_backend.c",
+            "combat_monsters.c",
+            "items_sram.c",
+            "game_turn.c",
+            "player_world.c",
+            "dungeon_engine.c",
+            "menu_logic.c",
+        ],
+    ),
+    (
         "native_trace_runner",
         [
             "tests/native_trace_runner.c",
