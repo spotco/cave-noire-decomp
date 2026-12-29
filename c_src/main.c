@@ -82,12 +82,14 @@ void main(void) {
     set_interrupts(VBL_IFLAG | TIM_IFLAG);
     enable_interrupts();
 
-    gb_menu_view_enter_scene(&g_game);
     last_bg_scene = g_game.scene;
     if (g_game.scene == SCENE_TITLE) {
-        gb_sound_play(SND_BGM_TITLE);
-    } else if (g_game.scene == SCENE_GUILD) {
-        gb_sound_play(SND_BGM_GUILD);
+        gb_anim_intro_op(0u);
+    } else {
+        gb_menu_view_enter_scene(&g_game);
+        if (g_game.scene == SCENE_GUILD) {
+            gb_sound_play(SND_BGM_GUILD);
+        }
     }
 #ifdef CN_ENABLE_AUTOPLAY
     gb_autoplay_init(QUEST_MONSTER, 1u);
@@ -111,11 +113,13 @@ void main(void) {
                 uint8_t af = gb_anim_tick(&g_game);
                 if ((af & ANIM_TICK_DONE) != 0u) {
                     if ((af & ANIM_TICK_ENTER_GUILD) != 0u) {
-                        gb_menu_view_enter_scene(&g_game);
                         last_bg_scene = g_game.scene;
                         if (g_game.scene == SCENE_TITLE) {
-                            gb_sound_play(SND_BGM_TITLE);
+                            gb_anim_reset();
+                            gb_anim_intro_op(0u);
+                            continue;
                         }
+                        gb_menu_view_enter_scene(&g_game);
                     } else if ((af & ANIM_TICK_STAT_SETTLED) != 0u) {
                         g_game.dungeon.view_dirty = VIEW_DIRTY_NONE;
                     } else if ((af & ANIM_TICK_NEED_ROOM_REDRAW) != 0u ||
@@ -242,7 +246,12 @@ void main(void) {
                     if (res.scene != SCENE_DUNGEON) {
                         gb_anim_reset();
                         gb_anim_clear_reset_all();
-                        if ((prev_run_outcome == RUN_GAME_OVER || prev_run_outcome == RUN_CLEARED) &&
+                        if (res.scene == SCENE_TITLE) {
+                            /* Exact Bank 0 $031E -> $06B2: Pause Retire returns to Konami Logo */
+                            last_bg_scene = SCENE_TITLE;
+                            gb_anim_intro_op(0u);
+                            sprev.anim_active = 1u;
+                        } else if ((prev_run_outcome == RUN_GAME_OVER || prev_run_outcome == RUN_CLEARED) &&
                             gb_anim_try_start_scene(&g_game, &res, prev_run_outcome) != 0u) {
                             sprev.anim_active = 1u;
                         } else {
@@ -284,6 +293,7 @@ void main(void) {
                          (last_bg_scene == SCENE_CONFIG_NAME && res.scene == SCENE_CONFIG_AVATAR));
                     /* Exact Bank 0 $02DF: Title START triggers $C03D=$04 fade before Guild load */
                     if (res.prev_scene == SCENE_TITLE && res.scene == SCENE_GUILD) {
+                        g_intro_anim.active = 0u;
                         gb_sound_fade_out(0x04u);
                     }
                     /* Menu confirm SFX fires immediately on button press (matching ASM),
@@ -301,6 +311,10 @@ void main(void) {
 
                 if (do_snd != 0u) {
                     gb_sound_dispatch_step(&g_game, &res, &g_event_buf, input, &sprev);
+                }
+
+                if (res.scene == SCENE_TITLE && g_intro_anim.active == 2u) {
+                    gb_anim_intro_op(1u);
                 }
 
                 gb_menu_view_update_sprites(&g_game);

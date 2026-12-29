@@ -452,7 +452,7 @@ def _build_mutated_gb_rom(
         "main.o", "core.o", "gfx_loader.o", "gfx_screens.o", "menu_logic.o", "menu_view.o",
         "dungeon_engine.o", "combat_monsters.o", "items_sram.o", "player_world.o",
         "game_turn.o", "cn_data.o", "cn_core.o", "sram_io.o", "dungeon_view.o",
-        "dungeon_overlay.o", "anim_gb.o", "anim_items_gb.o", "anim_trans_gb.o", "anim_clear_gb.o", "anim_ending_gb.o", "sound_gb.o", "model_layout.o",
+        "dungeon_overlay.o", "anim_gb.o", "anim_items_gb.o", "anim_trans_gb.o", "anim_clear_gb.o", "anim_ending_gb.o", "anim_intro_gb.o", "sound_gb.o", "model_layout.o",
         "assets_bank1.o", "assets_bank2.o", "assets_bank3.o", "assets_bank4.o",
         "assets_bank5.o", "assets_bank6.o", "assets_bank7.o",
     ]
@@ -480,12 +480,12 @@ def scenario_s2_audio_equivalence_and_negative_controls(
     print("\n=== Step 3.5.1 S2: ASM vs GB_C Audio Traces & Disposable-ROM Negative Controls ===")
 
     with rec.scenario("s2_audio_bgm_sfx_pcm_vs_asm", mandatory=True, min_assertions=12):
-        # 2a. Title BGM ($19): ASM starts at f=1269 after intro scroll; GB_C starts immediately on boot.
+        # 2a. Title BGM ($19): both ASM and GB_C start naturally after Konami + Title Intro + 256f settle.
         pb_a = _open_audio_pb(th.ASM_ROM_PATH)
         pb_c = _open_audio_pb(th.C_ROM_PATH)
         try:
             pb_a.tick(1268, False)
-            pb_c.tick(10, False)
+            pb_c.tick(1268, False)
             a_title = _sample_audio_window(pb_a, 180)
             c_title = _sample_audio_window(pb_c, 180)
             rec.equiv(
@@ -998,7 +998,8 @@ def scenario_s4_natural_e2e_quest_and_game_over(
             with th.RomSession(tmp_rom, "s4_nat_reload") as c2:
                 rec.set_repro_context(sessions=(c2,), repro_cmd=REPRO_CMD)
                 c2.tick(30)
-                c2.tap("start", 6, 20)  # Title -> Guild
+                while c2.read_u8(layout.addr("scene")) == 0:
+                    c2.tap("start", 6, 20)  # Skip Konami Logo -> Settled Title -> Guild
                 c2.tap("a", 6, 20)      # Guild -> Quest Select
                 c2.tap("a", 6, 20)      # Quest Select -> Level Select (remembers L2!)
                 rec.exact("S4a cold-reboot SRAM reload unlocked Monster L2", c2.read_u8(layout.addr("quest.unlocked_level")), 2)

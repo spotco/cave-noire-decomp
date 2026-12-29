@@ -838,7 +838,7 @@ def _build_mutated_attack_rom(work_dir: Path) -> tuple[Path, int]:
         "main.o", "core.o", "gfx_loader.o", "gfx_screens.o", "menu_logic.o", "menu_view.o",
         "dungeon_engine.o", "combat_monsters.o", "items_sram.o", "player_world.o",
         "game_turn.o", "cn_data.o", "cn_core.o", "sram_io.o", "dungeon_view.o",
-        "dungeon_overlay.o", "anim_gb.o", "anim_items_gb.o", "anim_trans_gb.o", "anim_clear_gb.o", "anim_ending_gb.o", "sound_gb.o", "model_layout.o",
+        "dungeon_overlay.o", "anim_gb.o", "anim_items_gb.o", "anim_trans_gb.o", "anim_clear_gb.o", "anim_ending_gb.o", "anim_intro_gb.o", "sound_gb.o", "model_layout.o",
         "assets_bank1.o", "assets_bank2.o", "assets_bank3.o", "assets_bank4.o",
         "assets_bank5.o", "assets_bank6.o", "assets_bank7.o",
     ]
@@ -900,7 +900,7 @@ def _build_mutated_fade_rom(work_dir: Path) -> tuple[Path, int, int]:
         "main.o", "core.o", "gfx_loader.o", "gfx_screens.o", "menu_logic.o", "menu_view.o",
         "dungeon_engine.o", "combat_monsters.o", "items_sram.o", "player_world.o",
         "game_turn.o", "cn_data.o", "cn_core.o", "sram_io.o", "dungeon_view.o",
-        "dungeon_overlay.o", "anim_gb.o", "anim_items_gb.o", "anim_trans_gb.o", "anim_clear_gb.o", "anim_ending_gb.o", "sound_gb.o", "model_layout.o",
+        "dungeon_overlay.o", "anim_gb.o", "anim_items_gb.o", "anim_trans_gb.o", "anim_clear_gb.o", "anim_ending_gb.o", "anim_intro_gb.o", "sound_gb.o", "model_layout.o",
         "assets_bank1.o", "assets_bank2.o", "assets_bank3.o", "assets_bank4.o",
         "assets_bank5.o", "assets_bank6.o", "assets_bank7.o",
     ]
@@ -2092,7 +2092,7 @@ def main() -> int:
     # A6. P8 Live Gameplay BGM Fade Transitions ($C03D) & Live Negative Control
     # -----------------------------------------------------------------------
     print("\n=== A6: P8 Live Gameplay BGM Fade Transitions ($C03D) & Live Negative Control ===")
-    with rec.scenario("a6_p8_live_bgm_fades", mandatory=True, min_assertions=11):
+    with rec.scenario("a6_p8_live_bgm_fades", mandatory=True, min_assertions=13):
         def _measure_game_over_fade(
             rom_path: Path, st_bytes: bytes, is_asm: bool, play_addr: int, fade_addr: int
         ) -> dict[str, Any]:
@@ -2171,7 +2171,7 @@ def main() -> int:
             pb = _open_audio_pb(rom_path)
             try:
                 hits_t = _register_sound_trigger_hook(pb, is_asm, c_play_addr, {0x19})
-                for _ in range(2500 if is_asm else 120):
+                for _ in range(2500):
                     pb.tick(1, False)
                     if hits_t:
                         break
@@ -2859,6 +2859,7 @@ def main() -> int:
                     else:
                         if pb.memory[layout.addr("dungeon.run_outcome")] == 2 and pb.memory[layout.anim_active_addr] == 0:
                             break
+                pb.tick(8, False)
                 # A -> Cert -> A -> Crest -> A -> Shrine -> wait for flash -> A -> Ending!
                 _tap_pb(pb, "a", 5, 70)
                 _tap_pb(pb, "a", 5, 15)
@@ -2901,6 +2902,72 @@ def main() -> int:
             ),
             (True, True, True, True),
             f"ASM={a_me} | C={c_me}",
+        )
+
+        # A6-9. P4-Coupled Title Intro Accent (0x2E, Bank 0 $1F96), Title BGM (0x19 @ $C039=$0080)
+        #       & Attract-Mode Continuous BGM -> 0x00 Stop-All on Konami Logo Loop
+        c_intro_addr = syms["_g_intro_anim"]
+
+        def _capture_p4_intro_audio(rom_path: Path, is_asm: bool) -> tuple[AudioTrace, dict[str, Any]]:
+            pb = _open_audio_pb(rom_path)
+            try:
+                hits = _register_sound_trigger_hook(pb, is_asm, c_play_addr, {0x00, 0x19, 0x2E})
+                tr_2e: AudioTrace | None = None
+                attract_rms: list[float] = []
+                in_attract = False
+                saw_loop_stop = False
+                for _ in range(3700):
+                    pb.tick(1, False)
+                    if tr_2e is None and any(s == 0x2E for _, s in hits):
+                        tr_2e = capture_audio_trace(pb, 30)
+                    if is_asm:
+                        if pb.memory[0xC008] == 2 and pb.memory[0xC009] == 1:
+                            in_attract = True
+                        elif in_attract and pb.memory[0xC008] == 0 and pb.memory[0xC009] == 1:
+                            saw_loop_stop = any(s == 0x00 for f, s in hits if f > 1500)
+                            break
+                    else:
+                        if pb.memory[c_intro_addr] == 1 and pb.memory[c_intro_addr + 1] == 6:
+                            in_attract = True
+                        elif in_attract and pb.memory[c_intro_addr + 1] == 1:
+                            saw_loop_stop = any(s == 0x00 for f, s in hits if f > 1500)
+                            break
+                    if in_attract and len(attract_rms) < 120:
+                        _, _, _, rms, _ = _sample_frame(pb)
+                        attract_rms.append(rms)
+                _deregister_sound_trigger_hook(pb, is_asm, c_play_addr)
+                assert tr_2e is not None, f"Did not capture 0x2E Title intro accent on {rom_path.name}"
+                seq = []
+                for _, s in hits:
+                    if not seq or seq[-1] != s:
+                        seq.append(s)
+                return tr_2e, {
+                    "seq": [hex(x) for x in seq],
+                    "attract_mean_rms": round(float(np.mean(attract_rms)) if attract_rms else 0.0, 2),
+                    "saw_loop_stop": saw_loop_stop,
+                }
+            finally:
+                pb.stop(save=False)
+
+        a_2e, a_p4m = _capture_p4_intro_audio(th.ASM_ROM_PATH, True)
+        c_2e, c_p4m = _capture_p4_intro_audio(th.C_ROM_PATH, False)
+        ok_2e, m_2e = compare_sfx_traces(a_2e, c_2e)
+        rec.equiv(
+            "A6-9a P4 Title Intro Accent SFX (0x2E, Bank 0 $1F96): CH4 noise register & waveform parity vs ASM",
+            ok_2e,
+            True,
+            str(m_2e),
+        )
+        rec.equiv(
+            "A6-9b P4 Full Boot->Title->Attract->Konami Audio Sequence (0x00->0x2E->0x19->0x00) & Attract BGM continuity",
+            (
+                a_p4m["seq"] == ["0x0", "0x2e", "0x19", "0x0"],
+                c_p4m["seq"] == ["0x0", "0x2e", "0x19", "0x0"],
+                a_p4m["attract_mean_rms"] > 2.0 and c_p4m["attract_mean_rms"] > 2.0,
+                a_p4m["saw_loop_stop"] and c_p4m["saw_loop_stop"],
+            ),
+            (True, True, True, True),
+            f"ASM={a_p4m} | C={c_p4m}",
         )
 
         # A6-NC. Mandatory Live Disposable-ROM Negative Control (`audio_mut_disable_live_fade`):

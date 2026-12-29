@@ -64,7 +64,7 @@ CORE_SRCS  := main.c core.c gfx_loader.c gfx_screens.c menu_logic.c menu_view.c 
               dungeon_engine.c combat_monsters.c items_sram.c player_world.c \
               game_turn.c cn_data.c cn_core.c sram_io.c dungeon_view.c \
               dungeon_overlay.c anim_gb.c anim_items_gb.c anim_trans_gb.c \
-              anim_clear_gb.c anim_ending_gb.c sound_gb.c model_layout.c
+              anim_clear_gb.c anim_ending_gb.c anim_intro_gb.c sound_gb.c model_layout.c
 CORE_OBJS  := $(patsubst %.c,$(BUILD)/%.o,$(CORE_SRCS))
 GEN_OBJS   := $(patsubst $(GEN)/%.c,$(BUILD)/%.o,$(GEN_SRCS))
 DET_CORE_SRCS := $(CORE_SRCS) det_rng.c
@@ -170,6 +170,9 @@ $(BUILD)/anim_clear_gb.o: anim_clear_gb.c anim_gb.h $(GEN_HDR) core.h gfx_loader
 $(BUILD)/anim_ending_gb.o: anim_ending_gb.c anim_gb.h $(GEN_HDR) core.h gfx_loader.h sound_gb.h $(PORTABLE_HDRS) | $(BUILD)
 	$(LCC) -Wf-bo20 -c -o $@ $<
 
+$(BUILD)/anim_intro_gb.o: anim_intro_gb.c anim_gb.h $(GEN_HDR) core.h gfx_loader.h sound_gb.h $(PORTABLE_HDRS) | $(BUILD)
+	$(LCC) -Wf-bo21 -c -o $@ $<
+
 $(BUILD)/%.o: %.c $(GEN_HDR) core.h gfx_loader.h menu_view.h dungeon_view.h dungeon_overlay.h anim_gb.h sound_gb.h sram_io.h wram.h $(PORTABLE_HDRS) | $(BUILD)
 	$(LCC) -c -o $@ $<
 
@@ -230,6 +233,9 @@ $(BUILD_DET)/anim_clear_gb.o: anim_clear_gb.c anim_gb.h $(GEN_HDR) core.h gfx_lo
 
 $(BUILD_DET)/anim_ending_gb.o: anim_ending_gb.c anim_gb.h $(GEN_HDR) core.h gfx_loader.h sound_gb.h $(PORTABLE_HDRS) | $(BUILD_DET)
 	$(LCC) $(DET_CFLAGS) -Wf-bo20 -c -o $@ $<
+
+$(BUILD_DET)/anim_intro_gb.o: anim_intro_gb.c anim_gb.h $(GEN_HDR) core.h gfx_loader.h sound_gb.h $(PORTABLE_HDRS) | $(BUILD_DET)
+	$(LCC) $(DET_CFLAGS) -Wf-bo21 -c -o $@ $<
 
 $(BUILD_DET)/%.o: %.c $(GEN_HDR) core.h gfx_loader.h menu_view.h dungeon_view.h dungeon_overlay.h anim_gb.h sound_gb.h sram_io.h wram.h $(PORTABLE_HDRS) | $(BUILD_DET)
 	$(LCC) $(DET_CFLAGS) -c -o $@ $<
@@ -294,6 +300,9 @@ $(BUILD_AUTO)/anim_clear_gb.o: anim_clear_gb.c anim_gb.h $(GEN_HDR) core.h gfx_l
 
 $(BUILD_AUTO)/anim_ending_gb.o: anim_ending_gb.c anim_gb.h $(GEN_HDR) core.h gfx_loader.h sound_gb.h $(PORTABLE_HDRS) | $(BUILD_AUTO)
 	$(LCC) $(AUTO_CFLAGS) -Wf-bo20 -c -o $@ $<
+
+$(BUILD_AUTO)/anim_intro_gb.o: anim_intro_gb.c anim_gb.h $(GEN_HDR) core.h gfx_loader.h sound_gb.h $(PORTABLE_HDRS) | $(BUILD_AUTO)
+	$(LCC) $(AUTO_CFLAGS) -Wf-bo21 -c -o $@ $<
 
 $(BUILD_AUTO)/%.o: %.c $(GEN_HDR) core.h gfx_loader.h menu_view.h dungeon_view.h dungeon_overlay.h anim_gb.h sound_gb.h sram_io.h wram.h cn_ai.h $(PORTABLE_HDRS) | $(BUILD_AUTO)
 	$(LCC) $(AUTO_CFLAGS) -c -o $@ $<

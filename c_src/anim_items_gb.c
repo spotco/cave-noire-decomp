@@ -1743,6 +1743,14 @@ uint8_t anim_items_tick(const GameModel *m) {
         if ((r & (ANIM_TICK_DONE | ANIM_TICK_HANDOFF_P1 | ANIM_TICK_HANDOFF_LAVA | ANIM_TICK_HANDOFF_HOLE)) != 0u) {
             return r;
         }
+        /* Defer remaining catch-up ticks by 1 frame whenever a VBlank BG quad is
+         * staged, so the BG quad flushes cleanly on its own VBlank before the next
+         * OAM commit (preserving exact 0-drift duration AND zero BG/OAM collapse).
+         */
+        if (dt != 0u && g_vbl_quad_cnt != 0u) {
+            g_item_anim.last_vbl = (uint8_t)(now - dt);
+            break;
+        }
     }
     return ANIM_TICK_RUNNING;
 }

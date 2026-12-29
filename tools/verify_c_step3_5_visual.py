@@ -889,7 +889,9 @@ def scenario_v8_hardware_apu_and_pcm_voice(
         with th.RomSession(th.C_ROM_PATH, "v8_audio_c") as c:
             rec.set_repro_context(sessions=(c,), repro_cmd=REPRO_CMD)
 
-            # 1. Title BGM ($19): verify master APU on, all 4 channels trigger, dynamic envelopes/noise
+            # 1. Title BGM ($19): skip Konami Logo -> Settled Title and wait for 0x19 onset (256f)
+            c.tick(90)
+            c.tap("start", 6, 270)
             nr52_seen = set()
             ch_mask_union = 0
             nr12_seen = set()

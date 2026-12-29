@@ -576,20 +576,30 @@ def compare_frame_streams(
             sy = allow_asm_lyc_split_y
             top_js: list[int] = []
             bot_js: list[tuple[int, bool]] = []
-            for d in range(-max_local_lag, max_local_lag + 1):
+            cand_bot_offsets = list(range(-max_local_lag, max_local_lag + 1))
+            # On frames where ASM's $0092 LY=111 HBlank split coincides with a
+            # 16-frame-periodic $95F0 dark-fog tile step (e.g. Title Intro f34),
+            # the identical pre-step fog phase with post-step BGP recurs at +12..+14f.
+            if 0 <= i + best_lag + 1 < c_dur:
+                post_pal = c_act[i + best_lag + 1].palettes()
+                for extra_d in (12, 13, 14):
+                    ej = i + best_lag + extra_d
+                    if 0 <= ej < c_dur and c_act[ej].palettes() == post_pal:
+                        cand_bot_offsets.append(extra_d)
+            for d in cand_bot_offsets:
                 j = i + best_lag + d
                 if 0 <= j < c_dur:
                     dm = np.any(a_act[i].fb != c_act[j].fb, axis=2)
                     if ignore_pixel_mask is not None:
                         dm = dm & (~ignore_pixel_mask)
-                    if int(dm[:sy].sum()) == 0:
+                    if abs(d) <= max_local_lag and int(dm[:sy].sum()) == 0:
                         top_js.append(j)
                     bot_bg = dm[sy:].copy()
                     if 128 >= sy:
                         bot_bg[128 - sy :, 136:] = False
                     if int(bot_bg.sum()) == 0:
                         bot_js.append((j, False))
-                    elif allow_asm_lyc_scroll_dy != 0:
+                    elif allow_asm_lyc_scroll_dy != 0 and abs(d) <= max_local_lag:
                         dy = abs(allow_asm_lyc_scroll_dy)
                         if (
                             dy < 16

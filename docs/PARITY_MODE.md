@@ -116,7 +116,8 @@ Both builds are **strictly test-only** and never replace the unmodified referenc
 | Game Over (`Bank1_70AE`) | **EXPLICITLY EXCEPTED (surgical 8 px `$936F`)** | Bank 6 `$7D0F` RLE is 879 bytes (`$9000..$936E`), leaving stale `$936F=0xFF` in ASM vs `0x00` in C (`BG(15,10)==0x36`). Strictly masks ONLY `y=127, x=80..87` (8 px); asserts `0/23,032 px` everywhere else |
 | Heal Stat Popup (`$C125=$0E`) | **EXACT / ANIM-CYCLE (`0/23,040 px`)** | Full-screen `0/23,040 px` (including 6-sprite portrait reaction & 1-pt/16f stat roll-up via `anim_trans_gb.c`) |
 | Quest Clear (`Bank1_6A52` / `Bank1_6B95` / `Bank1_6F8B`, Q1–Q4) | **EXACT / ANIM-CYCLE & FRAME-STREAM-EXACT (`0/23,040 px`)** | Ported in `c_src/anim_clear_gb.c` (Bank 19): full pre-settled sky fly-in (`$C009=1..3`), Bank 2 25f PCM, Q1 LY scanline mask (`$0092`) & 128f cycling Monster Trophy Parade, Q2 bags/coins, Q3 orbs, Q4 fairies — **`0/23,040 px` across ALL 4 quests (ZERO trophy-box mask!)** |
-| Title Intro Crawl (P4) & Post-Dismiss Result Certificate / Ending (P6) | **NOT COMPARED** | ASM ~21s Konami/Title crawl (`$C008=0..1`) and post-dismiss Result Certificate (`$C008=9, $C009=5..6`) / Master Ending (`$C008=$0B`) remain outside comparison |
+| Konami Boot Logo, Title Intro Crawl & Attract Mode (P4) | **EXACT / FRAME-STREAM-EXACT (`0/23,040 px`)** | Ported in `c_src/anim_intro_gb.c` (Bank 21): Konami scroll (`WY=$20→$D0`, `351/351f 0px`), Title Intro dark fog/Gargoyle/`0x2E` accent/90f spiral (`578/578f 0px`), 4 Attract-Mode poem slides (`12/12` `0px`), & `$02D9` `START`-skip (`0` RNG calls). Verified in `visual_parity` V11 & `audio_parity` A6-9a/b (`paired_session.py` cold-boots both ROMs symmetrically to Guild) |
+| Post-Dismiss Result Certificate, Crest Shrine & Master Ending (P6) | **EXACT / FRAME-LOCKED-CADENCE (`0/23,040 px`)** | Ported in `c_src/anim_ending_gb.c` (Bank 20): Result Certificates (`YES`/`NO`), L6/L10 Crest Shrine, L6/L10 Walk-Down + live 60 Hz Mode 10, Staff Roll & Ending Cards -> Konami Logo (`$C008=0`). Verified in `visual_parity` V10 & `audio_parity` A6-7/A6-8 |
 
 ### 3.3 Concrete Bugs Found & Fixed by Dual Parity (All Added as Mandatory Regressions)
 
@@ -225,7 +226,7 @@ Both builds are **strictly test-only** and never replace the unmodified referenc
   - Paired interactive play is **step-based at semantic action boundaries** (one discrete keypress per turn/menu action), not continuous 60 fps held-button real-time streaming.
   - **Audio parity** is not yet compared during paired interactive play (`audio_compared: false` in `ComparisonPolicy`; live audio remains gated independently by `step3_5_1_hardening` S2).
   - **Remaining unmapped/non-comparable internals** (documented in [`docs/STATE_PARITY_INVENTORY.md`](STATE_PARITY_INVENTORY.md)): per-class ASM monster scratch bytes `+$0B..+$0F` (`ai_state`/telegraph counters, compared `GB_C <-> NATIVE_C` and behaviorally via movement/combat outcomes vs ASM), per-tick `anim_state` toggle, `profile.name_len` outside `step3_4_5f_persistence`, and transient single-frame cutscene/animation scratch. This is **not** a claim of exhaustive whole-WRAM equivalence.
-  - **Visual gaps:** `TITLE` crawl (P4) and post-dismiss Result Certificate / Master Ending (P6) remain `NOT-COMPARED` (settled & fly-in `CLEARED` across ALL 4 quests Q1–Q4 are now verified `0/23,040 px`).
+  - **Visual gaps:** None — all P1–P6 visual & cutscene phases (including P4 Konami/Title Intro/Attract Mode in V11 and P6 Certificates/Shrine/Endings in V10) are verified live against ASM in `verify_visual_parity.py`.
 
 ---
 

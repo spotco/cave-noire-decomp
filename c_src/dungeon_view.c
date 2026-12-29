@@ -1013,21 +1013,25 @@ uint8_t gb_anim_tick(GameModel *m) {
     if (g_clear_anim.active == 1u) {
         SWITCH_ROM(CODE_BANK_ANIM_CLEAR);
         ret = anim_clear_tick(m);
-        SWITCH_ROM(saved);
-        return ret;
-    }
-
-    if (g_end_anim.active != 0u) {
+    } else if (g_end_anim.active != 0u) {
         SWITCH_ROM(CODE_BANK_ANIM_ENDING);
         ret = anim_ending_tick(m);
-        SWITCH_ROM(saved);
-        return ret;
+    } else if (g_intro_anim.active == 1u) {
+        SWITCH_ROM(CODE_BANK_ANIM_INTRO);
+        ret = anim_intro_tick();
+    } else {
+        SWITCH_ROM(CODE_BANK_ANIM);
+        ret = anim_tick(m);
     }
-
-    SWITCH_ROM(CODE_BANK_ANIM);
-    ret = anim_tick(m);
     SWITCH_ROM(saved);
     return ret;
+}
+
+void gb_anim_intro_op(uint8_t op) {
+    uint8_t saved = CURRENT_BANK;
+    SWITCH_ROM(CODE_BANK_ANIM_INTRO);
+    anim_intro_op(op);
+    SWITCH_ROM(saved);
 }
 
 void gb_anim_clear_reset_all(void) {
@@ -1045,6 +1049,9 @@ void gb_anim_reset(void) {
     g_item_anim.kind           = ITEM_ANIM_NONE;
     g_trans_anim.kind          = TRANS_ANIM_NONE;
     g_end_anim.active          = 0u;
+    if (g_intro_anim.active == 1u) {
+        g_intro_anim.active = 0u;
+    }
     if (g_clear_anim.active == 1u) {
         g_clear_anim.active = 0u;
     }

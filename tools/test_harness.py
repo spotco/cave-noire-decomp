@@ -1534,11 +1534,15 @@ def boot_asm_to_guild(session: RomSession) -> None:
 
 
 def boot_c_to_guild(session: RomSession, layout: GameModelLayout) -> None:
-    session.tick(150)
+    session.tick(115)
     snap0 = extract_c_menu_state(session, layout)
     if snap0.scene_raw[0] != 0:
         raise AssertionError(f"C build did not boot on SCENE_TITLE (0); got {snap0.scene_raw}")
+    # Tap 1 skips Konami Logo / Title Intro / Attract Mode -> Settled Title (matching ASM $02D9)
     session.tap("start", hold=6, wait=25)
+    # Tap 2 enters Guild from Settled Title (matching ASM boot_asm_to_guild)
+    if extract_c_menu_state(session, layout).scene_raw[0] == 0:
+        session.tap("start", hold=6, wait=25)
     snap1 = extract_c_menu_state(session, layout)
     if snap1.scene_raw[0] != 1:
         raise AssertionError(f"C build failed to reach SCENE_GUILD (1); got {snap1.scene_raw}")

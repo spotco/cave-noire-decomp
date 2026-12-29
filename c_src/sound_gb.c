@@ -1094,7 +1094,9 @@ uint8_t sound_dispatch_step(
                 sound_play_dungeon_bgm(m, 0u);
             }
         } else if (res->scene == SCENE_TITLE) {
-            sound_driver_play(SND_BGM_TITLE);
+            if (prev->anim_active == 0u) {
+                sound_driver_play(SND_BGM_TITLE);
+            }
         } else if (res->prev_scene == SCENE_GUILD &&
                    (res->scene == SCENE_QUEST_SELECT || res->scene == SCENE_CONFIG_MENU)) {
             sound_driver_play(SND_SFX_CONFIRM);

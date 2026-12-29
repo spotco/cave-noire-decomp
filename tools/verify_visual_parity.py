@@ -208,7 +208,12 @@ def scenario_v1_menus_and_title(layout: th.GameModelLayout, rec: th.CheckRecorde
                 if asm.read_u8(0xC008) == 1 and asm.read_u8(0xC009) >= 2:
                     break
             asm.tick(10)
-            c.tick(150)
+            c_anim_a = layout.anim_active_addr
+            for _ in range(1400):
+                c.tick(1)
+                if c.frames_elapsed > 100 and (c_anim_a is None or c.read_u8(c_anim_a) == 0):
+                    break
+            c.tick(10)
             fa, fc = v35._capture_fb(asm), v35._capture_fb(c)
             diff = int(np.any(fa != fc, axis=2).sum())
             rec.equiv(
@@ -2434,6 +2439,7 @@ def scenario_v8_p3_transitions_and_ui_streams(rec: th.CheckRecorder) -> None:
                 (c_src_dir / bdir / "anim_trans_gb.o", 18),
                 (c_src_dir / bdir / "anim_clear_gb.o", 19),
                 (c_src_dir / bdir / "anim_ending_gb.o", 20),
+                (c_src_dir / bdir / "anim_intro_gb.o", 21),
             )
             if not all(op.exists() for op, _ in obj_specs):
                 continue
@@ -2446,7 +2452,7 @@ def scenario_v8_p3_transitions_and_ui_streams(rec: th.CheckRecorder) -> None:
                         if 0x4000 <= a < 0x8000 and b != exp_bank:
                             cross_bank_bad.append((f"{prefix}:{op.name}", exp_bank, m.group(1), b, hex(a)))
         rec.exact(
-            "V8-0 Cross-Bank ROM Reference Audit (Banks 14-20 across built GBDK ROMs): 0 illegal cross-bank refs",
+            "V8-0 Cross-Bank ROM Reference Audit (Banks 14-21 across built GBDK ROMs): 0 illegal cross-bank refs",
             (audited_builds >= 2, len(cross_bank_bad)),
             (True, 0),
             f"audited_builds={audited_builds}, bad={cross_bank_bad[:4]}",
@@ -3503,13 +3509,13 @@ def scenario_v9_p5_quest_clear_flyin_and_parade(rec: th.CheckRecorder) -> None:
             sa = fs.capture_action_stream(
                 asm, "a", is_asm=True, hold_frames=6, max_frames=1000,
                 stop_predicate=lambda s, n: n > 300 and s.read_u8(0xC008) == 9 and s.read_u8(0xC009) == 4,
-                post_settle_frames=post_f,
+                post_settle_frames=post_f, onset_mode="first_sound",
             )
             sc = fs.capture_action_stream(
                 c, "a", is_asm=False, hold_frames=6, max_frames=1000,
                 c_sound_play_addr=syms["_sound_driver_play"],
                 stop_predicate=lambda s, n: n > 300 and s.read_u8(syms["_g_anim_active"]) == 0,
-                post_settle_frames=post_f,
+                post_settle_frames=post_f, onset_mode="first_sound",
             )
             if natural and rng_info is not None:
                 asm.pb.hook_deregister(0, 0x16B2)
@@ -3752,6 +3758,7 @@ def scenario_v10_p6_certificates_shrine_and_ending(rec: th.CheckRecorder) -> Non
     lay = th.GameModelLayout.load()
     syms = th.load_noi_symbols(th.C_DET_NOI_PATH)
     end_anim_addr = syms["_g_end_anim"]
+    intro_anim_addr = syms["_g_intro_anim"]
     anim_active_addr = syms["_g_anim_active"]
     sc_addr = lay.addr("scene")
 
@@ -3860,10 +3867,10 @@ def scenario_v10_p6_certificates_shrine_and_ending(rec: th.CheckRecorder) -> Non
             asm.tap("a", 6, 60)
             c.tap("a", 6, 60)
             rec.equiv(
-                "V10-1b Q1 L1 Result Certificate NO: 0/23,040 px cursor -> white fade -> Title",
-                (d_no_cur, asm.read_u8(0xC008) == 0, c.read_u8(sc_addr) == 0, c.read_u8(anim_active_addr) == 0),
-                (0, True, True, True),
-                f"d_no_cur={d_no_cur}, asm_c008={asm.read_u8(0xC008)}, c_sc={c.read_u8(sc_addr)}",
+                "V10-1b Q1 L1 Result Certificate NO: 0/23,040 px cursor -> white fade -> Konami Logo ($C008=0)",
+                (d_no_cur, asm.read_u8(0xC008) == 0, c.read_u8(sc_addr) == 0, c.read_u8(intro_anim_addr) == 1, c.read_u8(intro_anim_addr + 1) == 1),
+                (0, True, True, True, True),
+                f"d_no_cur={d_no_cur}, asm_c008={asm.read_u8(0xC008)}, c_sc={c.read_u8(sc_addr)}, c_intro=({c.read_u8(intro_anim_addr)},{c.read_u8(intro_anim_addr+1)})",
             )
 
         # V10-2: Q2 L6 Partial Clear -> Certificate -> Crest Presentation -> Shrine YES/NO -> Guild + SRAM unlock=7
@@ -4075,10 +4082,10 @@ def scenario_v10_p6_certificates_shrine_and_ending(rec: th.CheckRecorder) -> Non
             c.tap("a", 6, 80)
             c_sram_end = c.read_sram(16)
             rec.equiv(
-                "V10-4e Master Ending Card (Av1) 0/23,040 px -> A dismiss -> Title & SRAM Q4 Master Clear 0x0B persisted",
-                (d_m_card, asm.read_u8(0xC008) == 0, c.read_u8(sc_addr) == 0, c.read_u8(anim_active_addr) == 0, c_sram_end[5] & 0x0F),
-                (0, True, True, True, 0x0B),
-                f"card={d_m_card}, asm_c008={asm.read_u8(0xC008)}, c_sc={c.read_u8(sc_addr)}, sram_q4=0x{c_sram_end[5] & 0x0F:02X}",
+                "V10-4e Master Ending Card (Av1) 0/23,040 px -> A dismiss -> Konami Logo ($C008=0) & SRAM Q4 Master Clear 0x0B persisted",
+                (d_m_card, asm.read_u8(0xC008) == 0, c.read_u8(sc_addr) == 0, c.read_u8(intro_anim_addr) == 1, c.read_u8(intro_anim_addr + 1) == 1, c_sram_end[5] & 0x0F),
+                (0, True, True, True, True, 0x0B),
+                f"card={d_m_card}, asm_c008={asm.read_u8(0xC008)}, c_sc={c.read_u8(sc_addr)}, c_intro=({c.read_u8(intro_anim_addr)},{c.read_u8(intro_anim_addr+1)}), sram_q4=0x{c_sram_end[5] & 0x0F:02X}",
             )
 
         # Mandatory Negative Controls for V10:
@@ -4115,6 +4122,312 @@ def scenario_v10_p6_certificates_shrine_and_ending(rec: th.CheckRecorder) -> Non
         )
 
 
+# ---------------------------------------------------------------------------
+# V11: P4 Konami Boot Logo, Title Logo Intro & Attract-Mode Story Poem Slides
+# ---------------------------------------------------------------------------
+def scenario_v11_p4_intro_and_attract_mode(rec: th.CheckRecorder) -> None:
+    """Verify full frame-by-frame P4 parity against `src/asm_deterministic.gb`:
+      - Konami Logo Boot Scroll ($C008=0, $C009=0..1, WY=$20 -> $D0, 352f)
+      - Title Logo Intro ($C008=1, $C009=0..1: dark fog $5F shimmer, C=$20 fade-in,
+        Gargoyle blink, 0x2E flash, 90f 4-corner outward spiral reveal) -> Settled
+        Title ($C008=1, $C009=4, 0x19 BGM @ 256f)
+      - Attract-Mode Story Poem Slides ($C008=2, Bank 3 $6C69-$6D4C: all 4 slides,
+        staggered BGP -> OBP0 fades, Slide 3 extra $01B0 hold) -> loop to Konami Logo
+      - Exact START skip from Konami, Title Intro & Attract Mode + non-START no-op
+        + zero unintended RNG calls (seed 0x1991 invariance)
+      - Mandatory negative controls (Konami scroll omitted, Title intro omitted,
+        Attract slide blanked)
+    """
+    print("\n=== V11: P4 Konami Boot Logo, Title Logo Intro & Attract-Mode Story Poem Slides ===")
+    lay = th.GameModelLayout.load(th.C_DET_ROM_PATH, th.C_DET_NOI_PATH)
+    syms = th.load_noi_symbols(th.C_DET_NOI_PATH)
+    c_intro_addr = syms["_g_intro_anim"]
+    c_anim_addr = syms["_g_anim_active"]
+    c_play_addr = syms["_sound_driver_play"]
+    det_log_addr = syms["_g_det_rng_log"]
+
+    def _fb(s: th.RomSession) -> np.ndarray:
+        return s._pb.screen.ndarray[:, :, :3].copy()
+
+    def _capture_segment(
+        sess: th.RomSession,
+        *,
+        is_asm: bool,
+        stop_pred: Callable[[th.RomSession], bool],
+        max_frames: int,
+        track_sounds: set[int] | None = None,
+    ) -> fs.FrameStream:
+        frames: list[fs.FrameRecord] = []
+        sound_timeline: list[tuple[int, int]] = []
+        frame_snds: list[int] = []
+        if track_sounds:
+            def _on_snd(_ctx: Any) -> None:
+                sid = int(sess._pb.register_file.A) & 0xFF
+                if sid in track_sounds:
+                    frame_snds.append(sid)
+            if is_asm:
+                sess._pb.hook_register(0, 0x00D9, _on_snd, None)
+            else:
+                sess._pb.hook_register(15, c_play_addr & 0xFFFF, _on_snd, None)
+        try:
+            settled = False
+            for idx in range(max_frames):
+                ev = tuple(frame_snds)
+                for sid in ev:
+                    sound_timeline.append((idx, sid))
+                frame_snds.clear()
+                frames.append(fs.capture_single_frame(sess, idx, sound_events=ev))
+                if stop_pred(sess):
+                    settled = True
+                    break
+                sess.tick(1)
+        finally:
+            if track_sounds:
+                if is_asm:
+                    sess._pb.hook_deregister(0, 0x00D9)
+                else:
+                    sess._pb.hook_deregister(15, c_play_addr & 0xFFFF)
+        return fs.FrameStream(
+            label=sess.name,
+            action="p4_segment",
+            baseline=frames[0],
+            frames=frames,
+            onset_idx=0,
+            end_idx=len(frames),
+            settled=settled,
+            sound_timeline=sound_timeline,
+        )
+
+    with rec.scenario("v11_p4_intro_and_attract_mode", mandatory=True, min_assertions=12):
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v11_full_a") as asm, th.RomSession(
+            th.C_DET_ROM_PATH, "v11_full_c"
+        ) as c:
+            # 1. Align both ROMs on the first visible Konami Logo frame (WY=$20, LCD ON)
+            for _ in range(200):
+                if asm.read_u8(0xC008) == 0 and asm.read_u8(0xC009) == 1 and (asm.read_u8(0xFF40) & 0x80):
+                    break
+                asm.tick(1)
+            for _ in range(200):
+                if c.read_u8(c_intro_addr) == 1 and c.read_u8(c_intro_addr + 1) == 1 and (c.read_u8(0xFF40) & 0x80):
+                    break
+                c.tick(1)
+
+            # V11-1: Konami Logo Boot Scroll ($C008=0, $C009=1, WY=$20 -> $D0) — frame-by-frame 0 px!
+            sa_konami = _capture_segment(
+                asm, is_asm=True, max_frames=380,
+                stop_pred=lambda s: s.read_u8(0xC008) == 1,
+            )
+            sc_konami = _capture_segment(
+                c, is_asm=False, max_frames=380,
+                stop_pred=lambda s: s.read_u8(c_intro_addr + 1) >= 2,
+            )
+            cmp_konami = fs.compare_frame_streams(
+                sa_konami, sc_konami, case_name="v11_konami_scroll", max_local_lag=2,
+                failure_root=th.FAILURE_ROOT / SUITE_NAME,
+            )
+            rec.equiv(
+                "V11-1 Konami Logo Boot Scroll ($C008=0, WY=$20->$D0): 0px frame-by-frame stream matches ASM",
+                (cmp_konami.ok, len(sa_konami.frames) == len(sc_konami.frames)),
+                (True, True),
+                f"{cmp_konami.summary} (len ASM={len(sa_konami.frames)} C={len(sc_konami.frames)})",
+            )
+
+            # 2. Align on first visible Title Logo Intro frame (LCD ON, BGP=0x00)
+            for _ in range(30):
+                if asm.read_u8(0xC008) == 1 and asm.read_u8(0xC009) == 1 and (asm.read_u8(0xFF40) & 0x80):
+                    break
+                asm.tick(1)
+            for _ in range(30):
+                if c.read_u8(c_intro_addr + 1) == 3 and (c.read_u8(0xFF40) & 0x80):
+                    break
+                c.tick(1)
+
+            # V11-2: Title Logo Intro ($C008=1, $C009=1: fog $95F0 + fade-in + Gargoyle + 0x2E + 90f spiral) -> Settled Title
+            sa_title = _capture_segment(
+                asm, is_asm=True, max_frames=620,
+                stop_pred=lambda s: s.read_u8(0xC008) == 1 and s.read_u8(0xC009) == 4,
+                track_sounds={0x2E},
+            )
+            sc_title = _capture_segment(
+                c, is_asm=False, max_frames=620,
+                stop_pred=lambda s: s.read_u8(c_intro_addr) == 2,
+                track_sounds={0x2E},
+            )
+            cmp_title = fs.compare_frame_streams(
+                sa_title, sc_title, case_name="v11_title_intro", max_local_lag=4,
+                allow_asm_lyc_split_y=112,
+                failure_root=th.FAILURE_ROOT / SUITE_NAME,
+            )
+            d_settled = int(np.any(_fb(asm) != _fb(c), axis=2).sum())
+            rec.equiv(
+                "V11-2a Title Logo Intro (dark fog $5F, Gargoyle, 0x2E accent & 90f spiral reveal): 0px frame-by-frame stream matches ASM",
+                (cmp_title.ok, [s for _, s in sa_title.sound_timeline], [s for _, s in sc_title.sound_timeline]),
+                (True, [0x2E], [0x2E]),
+                f"{cmp_title.summary} (len ASM={len(sa_title.frames)} C={len(sc_title.frames)}, 0x2E ASM={sa_title.sound_timeline} C={sc_title.sound_timeline})",
+            )
+            rec.equiv(
+                "V11-2b Settled Cave Noire Title Screen ($C008=1, $C009=4) after natural spiral reveal: 0/23,040 px",
+                (d_settled, c.read_u8(c_anim_addr) == 0, c.read_u8(lay.addr("scene")) == 0),
+                (0, True, True),
+                f"d_settled={d_settled}",
+            )
+
+            # V11-2c: Settled Title idle countdown -> 0x19 Title BGM @ 256f -> Attract Mode @ 384f
+            sa_idle = _capture_segment(
+                asm, is_asm=True, max_frames=420,
+                stop_pred=lambda s: s.read_u8(0xC008) == 2,
+                track_sounds={0x19},
+            )
+            sc_idle = _capture_segment(
+                c, is_asm=False, max_frames=420,
+                stop_pred=lambda s: s.read_u8(c_intro_addr) == 1 and s.read_u8(c_intro_addr + 1) >= 5,
+                track_sounds={0x19},
+            )
+            rec.equiv(
+                "V11-2c Settled Title idle timer: 0x19 BGM fires at ~256f & triggers Attract Mode at ~384f",
+                (
+                    [s for _, s in sa_idle.sound_timeline] == [0x19],
+                    [s for _, s in sc_idle.sound_timeline] == [0x19],
+                    abs(sa_idle.sound_timeline[0][0] - sc_idle.sound_timeline[0][0]) <= 3,
+                    abs(len(sa_idle.frames) - len(sc_idle.frames)) <= 3,
+                ),
+                (True, True, True, True),
+                f"0x19 ASM={sa_idle.sound_timeline} C={sc_idle.sound_timeline}, idle_len ASM={len(sa_idle.frames)} C={len(sc_idle.frames)}",
+            )
+
+            # V11-3: Attract-Mode Story Poem Slides 0..3 ($C008=2, Bank 3 $6C69-$6D4C) -> loop to Konami Logo!
+            slide_diffs: dict[str, int] = {}
+            saved_slide_fbs: list[tuple[np.ndarray, np.ndarray]] = []
+            for sidx in range(1, 5):
+                # Align on slide sidx start (sub == sidx)
+                for _ in range(450):
+                    if asm.read_u8(0xC008) == 2 and asm.read_u8(0xC009) == 1 and asm.read_u8(0xC03C) == sidx:
+                        break
+                    asm.tick(1)
+                for _ in range(450):
+                    if c.read_u8(c_intro_addr) == 1 and c.read_u8(c_intro_addr + 1) == 6 and c.read_u8(c_intro_addr + 2) == sidx:
+                        break
+                    c.tick(1)
+                # Sample BGP-only fade-in (10f), OBP0 fade-in (50f), fully-settled poem (120f), and fade-out (390f/820f)
+                offsets = (10, 50, 120)
+                cur = 0
+                for off in offsets:
+                    dt = off - cur
+                    asm.tick(dt)
+                    c.tick(dt)
+                    cur = off
+                    fa_s, fc_s = _fb(asm), _fb(c)
+                    slide_diffs[f"s{sidx}_f{off}"] = int(np.any(fa_s != fc_s, axis=2).sum())
+                    if off == 120:
+                        saved_slide_fbs.append((fa_s, fc_s))
+                # Advance past current slide's fade-out (extra $01B0=432f on Slide 3 -> sidx==4)
+                if sidx == 4:
+                    # Wait until both loop back to Konami Logo ($C008=0 / stage=1)
+                    for _ in range(900):
+                        if asm.read_u8(0xC008) == 0 and asm.read_u8(0xC009) == 1:
+                            break
+                        asm.tick(1)
+                    for _ in range(900):
+                        if c.read_u8(c_intro_addr) == 1 and c.read_u8(c_intro_addr + 1) == 1:
+                            break
+                        c.tick(1)
+            rec.equiv(
+                "V11-3a Attract-Mode Story Poem Slides 0..3 (BGP fade, OBP0 fade & full display): 0/23,040 px across all 4 slides",
+                all(v == 0 for v in slide_diffs.values()) and len(slide_diffs) == 12,
+                True,
+                f"slide_diffs={slide_diffs}",
+            )
+            rec.equiv(
+                "V11-3b Attract Mode loops cleanly back to Konami Logo ($C008=0, WY=$20) after Slide 3",
+                (asm.read_u8(0xC008) == 0, c.read_u8(c_intro_addr) == 1, c.read_u8(c_intro_addr + 1) == 1),
+                (True, True, True),
+                f"asm=({asm.read_u8(0xC008)},{asm.read_u8(0xC009)}) c=({c.read_u8(c_intro_addr)},{c.read_u8(c_intro_addr+1)})",
+            )
+
+        # V11-4: Button-Skip & Deterministic RNG Invariance (Konami, Title Intro, Attract Mode)
+        for skip_name, wait_phase in (
+            ("konami", "konami"),
+            ("title_intro", "title"),
+            ("attract", "attract"),
+        ):
+            with th.RomSession(th.ASM_DET_ROM_PATH, f"v11_skip_{skip_name}_a") as asm, th.RomSession(
+                th.C_DET_ROM_PATH, f"v11_skip_{skip_name}_c"
+            ) as c:
+                if wait_phase == "konami":
+                    asm.tick(140)
+                    c.tick(140)
+                elif wait_phase == "title":
+                    asm.tick(620)
+                    c.tick(620)
+                else:
+                    asm.tick(1600)
+                    c.tick(1600)
+                # Verify non-START button (A) does NOT skip (matching ASM $02D9 `and $80`)!
+                asm.tap("a", 6, 10)
+                c.tap("a", 6, 10)
+                still_in_intro = (
+                    (asm.read_u8(0xC008) != 1 or asm.read_u8(0xC009) < 2)
+                    and c.read_u8(c_intro_addr) == 1
+                )
+                # Now press START #1 -> skips directly to Settled Title (0/23,040 px)
+                asm.tap("start", 6, 25)
+                c.tap("start", 6, 25)
+                d_skip_title = int(np.any(_fb(asm) != _fb(c), axis=2).sum())
+                # Press START #2 -> enters Guild (0/23,040 px) with 0 RNG calls & seed 0x1991 intact!
+                asm.tap("start", 6, 45)
+                c.tap("start", 6, 35)
+                d_skip_guild = int(np.any(_fb(asm) != _fb(c), axis=2).sum())
+                c_rng = th.read_c_rng(c, lay)
+                a_rng = th.read_asm_rng(asm)
+                c_tot_rng, _, _ = th.read_c_det_rng_log(c, det_log_addr)
+                rec.equiv(
+                    f"V11-4 START-skip from {skip_name}: A no-op, START#1->Title (0px), START#2->Guild (0px), RNG=0x1991 (0 calls)",
+                    (still_in_intro, d_skip_title, d_skip_guild, a_rng, c_rng, c_tot_rng),
+                    (True, 0, 0, 0x1991, 0x1991, 0),
+                    f"a_noop={still_in_intro}, title={d_skip_title}, guild={d_skip_guild}, rng=({hex(a_rng)},{hex(c_rng)}), calls={c_tot_rng}",
+                )
+
+        # Mandatory Negative Controls for V11:
+        # V11-NC1: Skipping Konami scroll (freezing all frames at initial WY=$20) MUST FAIL!
+        nc_konami = fs.FrameStream(
+            label="nc_frozen_konami",
+            action="p4_segment",
+            baseline=sc_konami.baseline,
+            frames=[sc_konami.frames[0]] * len(sc_konami.frames),
+            onset_idx=0,
+            end_idx=len(sc_konami.frames),
+            settled=True,
+            sound_timeline=sc_konami.sound_timeline,
+        )
+        cmp_nc1 = fs.compare_frame_streams(sa_konami, nc_konami, case_name="v11_nc1_frozen_konami", max_local_lag=2)
+        rec.exact("V11-NC1 Negative Control (frozen Konami scroll WY=$20): FAILS frame-stream comparator", cmp_nc1.ok, False, cmp_nc1.summary)
+
+        # V11-NC2: Omitting Title Intro crawl (replacing with settled Title frame) MUST FAIL!
+        nc_title = fs.FrameStream(
+            label="nc_skip_title_intro",
+            action="p4_segment",
+            baseline=sc_title.baseline,
+            frames=[sc_title.frames[-1]] * len(sc_title.frames),
+            onset_idx=0,
+            end_idx=len(sc_title.frames),
+            settled=True,
+            sound_timeline=sc_title.sound_timeline,
+        )
+        cmp_nc2 = fs.compare_frame_streams(sa_title, nc_title, case_name="v11_nc2_skip_title_intro", max_local_lag=4)
+        rec.exact("V11-NC2 Negative Control (omitting Title Intro crawl/fog/Gargoyle): FAILS frame-stream comparator", cmp_nc2.ok, False, cmp_nc2.summary)
+
+        # V11-NC3: Blanking an Attract-Mode story poem slide MUST FAIL!
+        fa_s0, fc_s0 = saved_slide_fbs[0]
+        fc_s0_blank = np.full_like(fc_s0, 255)
+        d_nc3 = int(np.any(fa_s0 != fc_s0_blank, axis=2).sum())
+        rec.exact(
+            "V11-NC3 Negative Control (blanking Attract-Mode Slide 0 poem/art): FAILS with >500 differing pixels",
+            d_nc3 > 500,
+            True,
+            f"d_nc3={d_nc3}",
+        )
+
+
 def main() -> int:
     layout = th.GameModelLayout.load()
     rec = th.CheckRecorder(SUITE_NAME)
@@ -4128,6 +4441,7 @@ def main() -> int:
     scenario_v8_p3_transitions_and_ui_streams(rec)
     scenario_v9_p5_quest_clear_flyin_and_parade(rec)
     scenario_v10_p6_certificates_shrine_and_ending(rec)
+    scenario_v11_p4_intro_and_attract_mode(rec)
     return rec.finish()
 
 

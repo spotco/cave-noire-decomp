@@ -32,7 +32,7 @@ Verified automatically by mandatory suite `audio_parity` ([verify_audio_parity.p
 
 | ID (Start) | ID (Resume `$6600`) | Track Name | Trigger Condition | Parity Tier | Verified In |
 |---|---|---|---|---|---|
-| `0x19` | — | Title BGM | `SCENE_TITLE` | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A1, `step3_5_1` S2 |
+| `0x19` | — | Title BGM | Settled `SCENE_TITLE` at `$C039=$0080` (`256f` after Title settle); continues uninterrupted through Attract Mode (`$C008=2`) until Konami Logo loop (`0x00`) | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A1 & A6-9b, `visual_parity` V11-2c, `step3_5_1` S2 |
 | `0x0F` | — | Guild BGM | `SCENE_GUILD` (entry from Title / Dungeon / Name Finish) | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A1, `step3_5_1` S2 |
 | `0x14` | `0x15` | Dungeon Theme 0 (Monster) | `theme_id == 0`, lit, quest active | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A1 & A2 |
 | `0x1B` | `0x1C` | Dungeon Theme 1 (Gold) | `theme_id == 1`, lit, quest active | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A1 |
@@ -48,7 +48,7 @@ Verified automatically by mandatory suite `audio_parity` ([verify_audio_parity.p
 | `0x22` | — | L6 Good Ending / L10 Master Ending Staff Roll BGM | Ending Staff Roll start (`Bank 0 $0A8F`, `anim_ending_gb.c`) | `APU-EVENT-TIMELINE` | `audio_parity` A6-8 (`0x22`), `visual_parity` V10-4d |
 | `0x18` | — | Staff Roll Fin / Ending Card Fanfare | Staff Roll hero exit `Y == $40` (`Bank 1 $73B9`, `anim_ending_gb.c`) | `APU-EVENT-TIMELINE` | `audio_parity` A6-8 (`0x18`), `visual_parity` V10-4e |
 | `0x2C` | — | Stop BGM (`SND_STOP_BGM`) | Pause Opt 2 Mute & Loadout -> Dungeon (stops `ch 3..6` only; SFX `ch 0..2` remain active) | `CYCLE/DURATION-EXACT` (`0.00` RMS) | `audio_parity` A2, `step3_5_1` S2 |
-| `0x00` | — | Stop All (`SND_STOP_ALL`) | Full silence before Quest Clear PCM & Game Over | `APU-EVENT-TIMELINE` | Exercised prior to PCM/Game Over (`audio_parity` A1 & A4; silence gated via `0x2C` in A2 & S2) |
+| `0x00` | — | Stop All (`SND_STOP_ALL`) | Full silence on Konami Logo boot/loop init (`$062D`) & before Quest Clear PCM / Game Over / Lava Burn | `APU-EVENT-TIMELINE` | `audio_parity` A1, A4 & A6-9b; silence gated via `0x2C` in A2 & S2 |
 
 ---
 
@@ -71,7 +71,7 @@ Verified automatically by mandatory suite `audio_parity` ([verify_audio_parity.p
 | Sound ID | Channels | Prio | ASM Call Site | Trigger | Verified In |
 |---|---|---|---|---|---|
 | `0x5B` | `ch0, ch2` (CH1+CH4) | `0x80` | Bank 1 `$5B11` | Player hits monster: `0` dmg (`ev->b == 0`) | `visual_parity` V6-1 |
-| `0x2E` | `ch2` (CH4) | `0x80` | Bank 1 `$5B17` | Player hits monster: `1..4` dmg (`SND_SFX_ATTACK`) | `audio_parity` A2, A3, A5; `visual_parity` V6-2; `step3_5_1` S2 |
+| `0x2E` | `ch2` (CH4) | `0x80` | Bank 1 `$5B17`, Bank 0 `$1F96` | Player hits monster `1..4` dmg (`SND_SFX_ATTACK`) **AND** P4 Title Logo Intro Gargoyle attack flash (`f=390`, `anim_intro_gb.c`) | `audio_parity` A2, A3, A5 & A6-9a; `visual_parity` V6-2 & V11-2a; `step3_5_1` S2 |
 | `0x5D` | `ch2` (CH4) | `0x80` | Bank 1 `$5B1D` | Player hits monster: `5..11` dmg | `sound_gb.c` |
 | `0x71` | `ch0, ch2` (CH1+CH4) | `0x80` | Bank 1 `$5B20` | Player hits monster: `>=12` dmg | `visual_parity` V6-3 |
 | `0x38` | `ch0, ch2` (CH1+CH4) | `0x80` | Bank 1 `$5B66` | Monster killed (`ev->b != 0`) | `audio_parity` A3, A5; `visual_parity` V6-3 |
@@ -157,7 +157,7 @@ Every write to `$C03D` in `src/bank_000.asm` and `src/bank_001.asm` has been aud
 
 | # | ASM Location | Rate | Gameplay Transition | C Port Status & Verification |
 |---|---|---|---|---|
-| 1 | `bank_000.asm:$02E1` | `$04` | Title / Konami / Attract `START` press -> Guild (`0x0F`) | **Ported** (`main.c`, `gb_sound_fade_out(0x04u)` before Guild load; `audio_parity` A6-1) |
+| 1 | `bank_000.asm:$02E1` | `$04` | Konami / Title Intro / Attract `START` skip -> Settled Title **AND** Settled Title `START` -> Guild (`0x0F`) | **Ported** (`anim_intro_gb.c` & `main.c`, `gb_sound_fade_out(0x04u)`; `audio_parity` A6-1, `visual_parity` V11-4) |
 | 2 | `bank_000.asm:$0A2F` | `$04` | Game Over dismiss (`A`) -> 28f white fade -> Guild (`0x0F`) | **Ported** (`anim_trans_gb.c` `TRANS_ANIM_GAME_OVER_FADE`; `audio_parity` A6-2 + A6-NC) |
 | 3 | `bank_000.asm:$0B94` | `$28` | Stairs floor descent BGM switch (lit ↔ dark floor) | **Ported** (`anim_trans_gb.c` `TRANS_ANIM_STAIRS_BANNER`; `audio_parity` A6-3) |
 | 4 | `bank_000.asm:$0D31` | `$28` | Lethal Hole fall (`pre_hp < 5`) full 5-step fade (~187f) -> silence | **Ported** (`anim_trans_gb.c` `TRANS_ANIM_HOLE_FALL`; `audio_parity` A6-4) |

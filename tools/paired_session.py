@@ -786,6 +786,8 @@ class PairedParitySession:
 
         if prev_scene == "TITLE" and action == "start":
             _tap_buttons(c, "start", hold=6, wait=25)
+            if c.read_u8(self.layout.addr("scene")) == 0:
+                _tap_buttons(c, "start", hold=6, wait=25)
             th.wait_c_ready(c, self.layout, acceptable_scenes=(1,), min_ticks=3, max_frames=180, label="paired_c_title_guild")
             return
 

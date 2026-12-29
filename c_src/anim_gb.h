@@ -33,6 +33,7 @@
 #define CODE_BANK_ANIM_TRANS  18u
 #define CODE_BANK_ANIM_CLEAR  19u
 #define CODE_BANK_ANIM_ENDING 20u
+#define CODE_BANK_ANIM_INTRO  21u
 
 /* Single-instruction atomic 8-bit VBlank counter read on SM83 (eliminates
  * non-atomic 16-bit sys_time tearing across 0xXXFF -> 0x(XX+1)00 boundaries).
@@ -247,6 +248,25 @@ typedef struct {
     uint16_t sr_addr;    /* Bank 3 $7B32 stream read pointer */
 } AnimEndingState;
 
+typedef struct {
+    uint8_t  active;       /* 0=inactive, 1=Konami/TitleIntro/Attract, 2=Settled Title idle */
+    uint8_t  stage;        /* INTRO_STAGE_* */
+    uint8_t  sub;          /* ASM $C03E (Title intro) or $C03C (Attract slide) */
+    uint8_t  fade_step;    /* ASM $C036 */
+    uint8_t  fade_cnt;     /* ASM $C037 */
+    uint8_t  wy;           /* ASM $C01F Konami WY ($20..$D0) */
+    uint8_t  c00b_odd;     /* 30 Hz Konami WY parity matching ASM $C00B rra */
+    uint8_t  spiral_idx;   /* ASM $C252 */
+    uint8_t  spiral_pend;  /* 1 if 4 spiral offsets queued for VBlank copy */
+    uint8_t  anim_cnt;     /* ASM $C510 Gargoyle blink counter */
+    uint8_t  anim_tog;     /* ASM $C511 Gargoyle flip toggle */
+    uint8_t  fog_cnt;      /* ASM $C259 Dark fog $95F0 animation counter */
+    uint16_t cnt;          /* ASM $C039/$C03A 16-bit timer */
+    uint16_t slide3_cnt;   /* ASM $C1F0/$C1F1 extra $01B0 hold on Attract Slide 3 */
+    uint16_t spiral_off[4];
+    uint8_t  oam_stage[16]; /* 2-frame OAM pipeline for Title Intro slots 0..3 ($DA00->$DB00->$DD00) */
+} AnimIntroState;
+
 /* Shared dungeon view VRAM/tile-anim state (defined in dungeon_view.c WRAM). */
 extern uint8_t  g_monster_vram_base[28];
 extern uint8_t  g_tile_anim_d700[256];
@@ -270,6 +290,7 @@ extern AnimItemState   g_item_anim;
 extern AnimTransState  g_trans_anim;
 extern AnimClearState  g_clear_anim;
 extern AnimEndingState g_end_anim;
+extern AnimIntroState  g_intro_anim;
 
 /* View-layer defeated monster class_id log (mirrors ASM $D201..$D263 for Q1 trophy parade). */
 extern uint8_t         g_qc_defeated_cnt;
@@ -378,7 +399,12 @@ void    anim_clear_tick_settled(const GameModel *m);
 uint8_t anim_ending_try_start(const GameModel *m, const CnStepResult *res, uint8_t prev_run_outcome);
 uint8_t anim_ending_tick(GameModel *m);
 
+/* Bank-21 entrypoints (always invoke via Bank-0 wrappers in dungeon_view.c!). */
+void    anim_intro_op(uint8_t op);
+uint8_t anim_intro_tick(void);
+
 /* Bank-0 trampolines in dungeon_view.c for main.c. */
+void    gb_anim_intro_op(uint8_t op);
 void    gb_anim_begin_step(const GameModel *m, uint8_t input);
 uint8_t gb_anim_try_start_scene(const GameModel *m, const CnStepResult *res, uint8_t prev_run_outcome);
 uint8_t gb_anim_try_start(
