@@ -375,14 +375,16 @@ static void test_terrain_hazards_and_cracks(const DungeonRomSource *rom) {
     check_eq_u32("hole_fall_floor_2", m.current_floor, 2u);
     check_eq_u32("hole_fall_still_active", m.dungeon.run_outcome, RUN_ACTIVE);
 
-    /* 4c. Hole ($0E) lethal when HP <= 4 */
+    /* 4c. Hole ($0E) lethal when HP <= 4: exact ASM ($0CBF/$0D20/$3540/$3E4F)
+     * descends to Floor N+1 BEFORE applying the 4 HP landing damage!
+     */
     setup_arena_room(&m, 1u, 1u);
     m.dungeon.rooms[0].tiles[3][5] = TILE_HOLE;
     m.stats.hp = 4u;
     check_eq_u32("hole_lethal_ev", world_try_move(&m, FACING_RIGHT, false, rom), WORLD_EVENT_HOLE_FELL);
     check_eq_u32("hole_lethal_hp_0", m.stats.hp, 0u);
     check_eq_u32("hole_lethal_gameover", m.dungeon.run_outcome, RUN_GAME_OVER);
-    check_eq_u32("hole_lethal_floor_no_inc", m.current_floor, 1u);
+    check_eq_u32("hole_lethal_floor_inc", m.current_floor, 2u);
 
     /* 4d. Hole ($0E) on max_floor deals 4 HP damage without exceeding max_floor */
     setup_arena_room(&m, 1u, 1u);

@@ -389,7 +389,10 @@ static WorldEvent apply_landing_terrain(
         return WORLD_EVENT_LAVA_DEATH;
     }
 
-    /* 2. Hole ($0E / $1E -> class $05): 4 HP fall damage + floor descent (Bank 0 $3554 / Bank 1 $6954). */
+    /* 2. Hole ($0E / $1E -> class $05): 4 HP fall damage + floor descent (Bank 0 $3554 / Bank 1 $6954).
+     * Exact ASM order: ALWAYS descend to floor N+1 (if current_floor < max_floor) BEFORE checking
+     * whether the 4 HP landing damage is lethal, so lethal falls still display "B (N+1)F" and die on floor N+1!
+     */
     if (tclass == 0x05u) {
         if (m->stats.hp > WORLD_HOLE_FALL_DAMAGE) {
             m->stats.hp = (uint8_t)(m->stats.hp - WORLD_HOLE_FALL_DAMAGE);
@@ -398,17 +401,16 @@ static WorldEvent apply_landing_terrain(
         }
         d->view_dirty |= VIEW_DIRTY_HUD;
 
-        if (m->stats.hp == 0u) {
-            d->run_outcome = RUN_GAME_OVER;
-            d->last_world_event = WORLD_EVENT_HOLE_FELL;
-            world_update_warnings(d);
-            return WORLD_EVENT_HOLE_FELL;
-        }
-
         if (m->current_floor < d->max_floor && rom != NULL && rom->read_u8 != NULL) {
             if (!descend_next_floor_safe(m, rom, gen_floor_fn, state_clear_fn)) {
+                if (m->stats.hp == 0u) {
+                    d->run_outcome = RUN_GAME_OVER;
+                }
                 return WORLD_EVENT_FLOOR_GEN_FAILED;
             }
+        }
+        if (m->stats.hp == 0u) {
+            d->run_outcome = RUN_GAME_OVER;
         }
         d->last_world_event = WORLD_EVENT_HOLE_FELL;
         world_update_warnings(d);

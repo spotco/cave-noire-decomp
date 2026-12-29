@@ -30,6 +30,7 @@
 
 #define CODE_BANK_ANIM       16u
 #define CODE_BANK_ANIM_ITEMS 17u
+#define CODE_BANK_ANIM_TRANS 18u
 
 /* Return flags from gb_anim_tick() indicating post-animation actions for Bank 0. */
 #define ANIM_TICK_RUNNING          0x00u
@@ -38,6 +39,10 @@
 #define ANIM_TICK_PLAY_EXIT_DOOR   0x04u
 #define ANIM_TICK_NEED_ROOM_REDRAW 0x08u
 #define ANIM_TICK_HANDOFF_P1       0x10u
+#define ANIM_TICK_ENTER_GUILD      0x20u /* Bank 18 -> main() only */
+#define ANIM_TICK_HANDOFF_HOLE     0x20u /* Bank 17 -> Bank 0 gb_anim_tick() only */
+#define ANIM_TICK_STAT_SETTLED     0x40u
+#define ANIM_TICK_HANDOFF_LAVA     0x80u /* Bank 17 -> Bank 0 gb_anim_tick() only */
 
 /* Compact active-room monster visual snapshot (max 4 spawned per room; 8 gives 2x margin). */
 #define ANIM_MAX_VIS_MONSTERS 8u
@@ -75,20 +80,54 @@ enum {
     ITEM_ANIM_SETTLE_HUD     = 11u  /* 1-tick $C108=1 monster-turn HUD portrait settle */
 };
 
+/* P3 transition & UI animation kinds (g_trans_anim.kind). */
+enum {
+    TRANS_ANIM_NONE              = 0u,
+    TRANS_ANIM_ROOM_FADE         = 1u, /* Room-to-Room 24f fade-out -> swap -> 24f fade-in */
+    TRANS_ANIM_WARP_FADE         = 2u, /* Warp ($20) 0x4A + 24f fade-out -> swap -> 24f fade-in */
+    TRANS_ANIM_FLOOR_BANNER_INIT = 3u, /* Loadout -> B1F: 0x2C, B1F, 0x4E(64f), 0x3F/53(128f), BGM */
+    TRANS_ANIM_STAIRS_BANNER     = 4u, /* Stairs: B NF, 0x3F/53(120f) -> new floor */
+    TRANS_ANIM_HOLE_FALL         = 5u, /* Hole: 15t pause -> 0x42 -> 80f sink -> 120f B NF -> 0x5C + 80t */
+    TRANS_ANIM_LAVA_DEATH        = 6u, /* Lava: 0x00+0x49 -> 96f slow sink -> P1 death (player hidden) */
+    TRANS_ANIM_GAME_OVER_FADE    = 7u, /* Game Over -> Guild: fade_out(4) + 28f white fade -> Guild */
+    TRANS_ANIM_STAT_POPUP        = 8u  /* Stat Popup ($C125=$0E): 1-pt/16f roll-up & Antidote 64f cure */
+};
+
+typedef struct {
+    uint8_t  kind;
+    uint8_t  subphase;
+    uint8_t  timer;
+    uint8_t  step;
+    uint8_t  sub_cnt;
+    uint8_t  vbl_sub;
+    uint8_t  started;
+    uint16_t last_vbl;
+    uint8_t  aux0;
+    uint8_t  aux1;
+    uint8_t  aux2;
+    uint8_t  aux3;
+    uint8_t  aux4;
+} AnimTransState;
+
 typedef struct {
     uint8_t slot;
     uint8_t damage;
     uint8_t killed;
 } SpellHitEvent;
 
-/* Shared view-layer WRAM state accessed by Bank 0, Bank 16, and Bank 17. */
+/* Shared view-layer WRAM state accessed by Bank 0, Bank 16, Bank 17, and Bank 18. */
 typedef struct {
     uint8_t    pre_active_room;
     uint8_t    pre_floor;
     uint8_t    pre_hp;
+    uint8_t    pre_max_hp;
+    uint8_t    pre_eff_atk;
+    uint8_t    pre_eff_def;
+    uint8_t    pre_lucky;
     uint8_t    pre_poison;
     uint8_t    pre_progress;
     uint8_t    pre_complete;
+    uint8_t    pre_is_dark;
     uint8_t    pre_substate;
     uint8_t    pre_pending_item;
     uint8_t    pre_cursor_r;
@@ -98,6 +137,8 @@ typedef struct {
     uint8_t    pre_pf;
     uint8_t    pre_buff;
     uint8_t    pre_buff_turns;
+    uint8_t    hide_player_on_death;
+    uint16_t   pre_vbl;
     uint16_t   pre_dark_xor;
     uint16_t   pre_dark_rows[DUNGEON_ROOM_ROWS];
     uint8_t    pre_room_tiles[DUNGEON_ROOM_ROWS][DUNGEON_ROOM_COLS];
@@ -183,6 +224,7 @@ extern uint8_t         g_anim_ev_cnt;
 extern AnimOamEntry    g_oam_next[40];
 extern AnimSharedState g_anim_sh;
 extern AnimItemState   g_item_anim;
+extern AnimTransState  g_trans_anim;
 
 /* Exact ASM $C015-$C01E VBlank palette, scroll & tear-free VRAM staging */
 extern volatile uint8_t  g_vbl_pal_dirty;
@@ -199,13 +241,21 @@ extern volatile uint8_t  g_vbl_tile_defer;
 extern volatile uint8_t  g_vbl_tile_cnt;
 extern volatile uint16_t g_vbl_tile_dst[2];
 extern uint8_t          *volatile g_vbl_tile_src[2];
+extern volatile uint16_t g_vbl_clr_addr;
 void gb_vbl_sync_palettes(void);
 
-/* Bank-0 helpers exposed by dungeon_view.c for Bank 16 & Bank 17. */
+/* Bank-0 helpers exposed by dungeon_view.c for Bank 16, Bank 17 & Bank 18. */
+#define DV_ENTER_FULL  0x01u
+#define DV_ENTER_BLACK 0x02u
+
 void dv_get_cell_quad_dark(const GameModel *m, uint8_t r, uint8_t c, uint8_t force_dark, uint8_t out_q[4]);
 void dv_vram_draw_cell_dark(const GameModel *m, uint8_t r, uint8_t c, uint8_t force_dark);
 void dv_vram_draw_cell(const GameModel *m, uint8_t r, uint8_t c);
 void dv_prepare_dungeon_for_anim(const GameModel *m, uint8_t item_id);
+void dv_write_bank2_data_blocks(uint16_t gb_addr);
+void dv_set_ov_mode(uint8_t ov_mode);
+void dv_enter_room_ex(const GameModel *m, uint8_t flags, uint8_t hud_hp);
+void dv_enter_stat_popup_screen(const GameModel *m);
 void gb_anim_step_tile_anim_once(void);
 
 /* Bank-0 telemetry hooks called by Bank 9 trampolines in dungeon_view.c. */
@@ -217,7 +267,7 @@ void    anim_load_spell_vfx_tiles(uint8_t item_id);
 void    anim_step_room_tile_anim_once(void);
 void    anim_step_room_tile_animations(void);
 void    anim_dungeon_update_sprites(const GameModel *m);
-void    anim_begin_step(const GameModel *m);
+void    anim_begin_step(const GameModel *m, uint8_t input);
 uint8_t anim_try_start(
     const GameModel     *m,
     const CnStepResult  *res,
@@ -237,12 +287,27 @@ uint8_t anim_items_try_start(
 );
 uint8_t anim_items_tick(const GameModel *m);
 
+/* Bank-18 entrypoints (always invoke via Bank-0 wrappers in dungeon_view.c!). */
+uint8_t anim_trans_try_start_scene(const GameModel *m, const CnStepResult *res);
+uint8_t anim_trans_start_lava(const GameModel *m);
+uint8_t anim_trans_start_hole_at(const GameModel *m, uint8_t hr, uint8_t hc, uint8_t hf, uint8_t from_flight);
+uint8_t anim_trans_try_start(
+    const GameModel     *m,
+    const CnStepResult  *res,
+    const CnEventBuffer *ebuf,
+    uint8_t              input,
+    uint8_t              prev_run_outcome
+);
+uint8_t anim_trans_tick(const GameModel *m);
+
 /* Bank-0 trampolines in dungeon_view.c for main.c. */
-void    gb_anim_begin_step(const GameModel *m);
+void    gb_anim_begin_step(const GameModel *m, uint8_t input);
+uint8_t gb_anim_try_start_scene(const GameModel *m, const CnStepResult *res);
 uint8_t gb_anim_try_start(
     const GameModel     *m,
     const CnStepResult  *res,
     const CnEventBuffer *ebuf,
+    uint8_t              input,
     uint8_t              prev_run_outcome
 );
 uint8_t gb_anim_tick(const GameModel *m);

@@ -452,7 +452,7 @@ def _build_mutated_gb_rom(
         "main.o", "core.o", "gfx_loader.o", "gfx_screens.o", "menu_logic.o", "menu_view.o",
         "dungeon_engine.o", "combat_monsters.o", "items_sram.o", "player_world.o",
         "game_turn.o", "cn_data.o", "cn_core.o", "sram_io.o", "dungeon_view.o",
-        "dungeon_overlay.o", "anim_gb.o", "anim_items_gb.o", "sound_gb.o", "model_layout.o",
+        "dungeon_overlay.o", "anim_gb.o", "anim_items_gb.o", "anim_trans_gb.o", "sound_gb.o", "model_layout.o",
         "assets_bank1.o", "assets_bank2.o", "assets_bank3.o", "assets_bank4.o",
         "assets_bank5.o", "assets_bank6.o", "assets_bank7.o",
     ]

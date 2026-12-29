@@ -937,6 +937,51 @@ static void test_step3_4_5c_turn_semantics(const DungeonRomSource *rom) {
     /* Next turn (B wait) clears room_entry_mercy back to 0! */
     game_turn_step(&m, INPUT_B, &ops);
     check_eq("next_turn_clears_room_entry_mercy", m.combat.room_entry_mercy, 0u);
+
+    /* 7h. B4: Lethal poison on Stairs ($10) kills player on Floor 1 BEFORE descending ($0B46-$0B50)! */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.current_floor = 1u;
+    m.dungeon.max_floor = 3u;
+    m.dungeon.rooms[0].tiles[3][4] = 0x10u; /* Stairs ($10) */
+    m.stats.hp = 1u;
+    m.combat.poison_turns = 2u;
+    check_eq("stairs_lethal_poison_ev", game_turn_step(&m, INPUT_A, &ops), WORLD_EVENT_PLAYER_DIED);
+    check_eq("stairs_lethal_poison_stays_f1", m.current_floor, 1u);
+    check_eq("stairs_lethal_poison_hp_0", m.stats.hp, 0u);
+    check_eq("stairs_lethal_poison_gameover", m.dungeon.run_outcome, RUN_GAME_OVER);
+
+    /* 7i. B3: Crumble collapse under waiting player ($0F->$0E on B) propagates WORLD_EVENT_HOLE_FELL
+     *     and spawns Floor 2 monsters even when lethal (HP<=4)!
+     */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.current_floor = 1u;
+    m.dungeon.max_floor = 3u;
+    m.dungeon.rooms[0].tiles[3][4] = TILE_CRUMBLED;
+    m.stats.hp = 4u;
+    check_eq("crumble_wait_lethal_hole_ev", game_turn_step(&m, INPUT_B, &ops), WORLD_EVENT_HOLE_FELL);
+    check_eq("crumble_wait_lethal_floor_2", m.current_floor, 2u);
+    check_eq("crumble_wait_lethal_gameover", m.dungeon.run_outcome, RUN_GAME_OVER);
+
+    /* 7j. M7b: Lethal poison on Room-to-Room exit kills player in OLD room (room 1) before fading! */
+    setup_arena(&m, QUEST_MONSTER, 1u);
+    m.dungeon.room_count = 2u;
+    m.dungeon.rooms[1] = m.dungeon.rooms[0];
+    m.dungeon.rooms[1].active = 2u;
+    m.dungeon.rooms[0].grid_row = 1u; m.dungeon.rooms[0].grid_col = 1u;
+    m.dungeon.rooms[1].grid_row = 1u; m.dungeon.rooms[1].grid_col = 2u;
+    m.dungeon.floor_grid[1u * DUNGEON_GRID_DIM + 1u] = 1u;
+    m.dungeon.floor_grid[1u * DUNGEON_GRID_DIM + 2u] = 2u;
+    m.dungeon.rooms[0].open_exits = DIR_BIT_EAST;
+    m.dungeon.rooms[1].open_exits = DIR_BIT_WEST;
+    m.dungeon.rooms[0].tiles[3][9] = TILE_FLOOR;
+    m.dungeon.rooms[1].tiles[3][0] = TILE_FLOOR;
+    m.dungeon.player_row = 3u;
+    m.dungeon.player_col = 9u;
+    m.stats.hp = 1u;
+    m.combat.poison_turns = 2u;
+    check_eq("r2r_lethal_poison_ev", game_turn_step(&m, INPUT_RIGHT, &ops), WORLD_EVENT_PLAYER_DIED);
+    check_eq("r2r_lethal_poison_stays_room1", m.dungeon.active_room, 1u);
+    check_eq("r2r_lethal_poison_gameover", m.dungeon.run_outcome, RUN_GAME_OVER);
 }
 
 /* -------------------------------------------------------------------------

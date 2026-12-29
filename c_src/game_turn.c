@@ -139,14 +139,20 @@ static bool run_inplace_crumble_collapse(GameModel *m, const GameTurnOps *ops) {
         return false;
     }
     (void)ops->collapse_crumbled(m, ops->rom);
-    if (m->scene != SCENE_DUNGEON || m->dungeon.run_outcome != RUN_ACTIVE) {
+    if (m->scene != SCENE_DUNGEON) {
         return true;
     }
+    /* Exact ASM order: even lethal hole falls descend & populate Floor N+1
+     * monsters before 4-HP landing damage triggers $0C13 death collapse!
+     */
     if (m->current_floor != prev_floor) {
         m->combat.room_entry_mercy = 0u;
         if (ops->spawn_monsters != NULL) {
             ops->spawn_monsters(m, ops->rom);
         }
+        return true;
+    }
+    if (m->dungeon.run_outcome != RUN_ACTIVE) {
         return true;
     }
     return false;
@@ -170,7 +176,7 @@ static void run_deferred_move_post_turn(GameModel *m, const GameTurnOps *ops) {
         m->dungeon.run_outcome == RUN_ACTIVE) {
         uint8_t prev_floor = m->current_floor;
         (void)ops->apply_landing_terrain(m, false, ops->rom);
-        if (m->scene != SCENE_DUNGEON || m->dungeon.run_outcome != RUN_ACTIVE) {
+        if (m->scene != SCENE_DUNGEON) {
             return;
         }
         if (m->current_floor != prev_floor) {
@@ -178,6 +184,9 @@ static void run_deferred_move_post_turn(GameModel *m, const GameTurnOps *ops) {
             if (ops->spawn_monsters != NULL) {
                 ops->spawn_monsters(m, ops->rom);
             }
+            return;
+        }
+        if (m->dungeon.run_outcome != RUN_ACTIVE) {
             return;
         }
     }
@@ -238,7 +247,7 @@ static void apply_item_effect_result(
             if (ops->apply_landing_terrain != NULL) {
                 uint8_t prev_floor = m->current_floor;
                 (void)ops->apply_landing_terrain(m, false, ops->rom);
-                if (m->scene != SCENE_DUNGEON || m->dungeon.run_outcome != RUN_ACTIVE) {
+                if (m->scene != SCENE_DUNGEON) {
                     break;
                 }
                 if (m->current_floor != prev_floor) {
@@ -246,6 +255,9 @@ static void apply_item_effect_result(
                     if (ops->spawn_monsters != NULL) {
                         ops->spawn_monsters(m, ops->rom);
                     }
+                    break;
+                }
+                if (m->dungeon.run_outcome != RUN_ACTIVE) {
                     break;
                 }
             }
@@ -527,6 +539,9 @@ WorldEvent game_turn_step(GameModel *m, uint8_t pressed_input, const GameTurnOps
              */
             if (was_auto) {
                 run_deferred_move_post_turn(m, ops);
+                if (d->last_world_event == WORLD_EVENT_HOLE_FELL) {
+                    return WORLD_EVENT_HOLE_FELL;
+                }
             }
             return WORLD_EVENT_NONE;
         }
@@ -822,40 +837,59 @@ WorldEvent game_turn_step(GameModel *m, uint8_t pressed_input, const GameTurnOps
             /* Pass ONLY the resolved directional bit (plus no B-jump confusion unless crack jump
              * is handled via double-tap inside world_step).
              */
-            ev = (ops->world_step != NULL)
-                ? ops->world_step(m, (uint8_t)(1u << f), ops->rom)
-                : WORLD_EVENT_NONE;
+            {
+                uint8_t prev_room    = d->active_room;
+                uint8_t prev_pr      = d->player_row;
+                uint8_t prev_pc      = d->player_col;
+                uint16_t prev_vis    = d->visited_rooms;
 
-            if (m->scene != SCENE_DUNGEON) {
-                return ev;
-            }
+                ev = (ops->world_step != NULL)
+                    ? ops->world_step(m, (uint8_t)(1u << f), ops->rom)
+                    : WORLD_EVENT_NONE;
 
-            /* Hole fall descended floor: clear mercy and spawn new floor's monsters */
-            if (m->current_floor != prev_floor && d->run_outcome == RUN_ACTIVE) {
-                m->combat.room_entry_mercy = 0u;
-                if (ops->spawn_monsters != NULL) {
-                    ops->spawn_monsters(m, ops->rom);
+                if (m->scene != SCENE_DUNGEON) {
+                    return ev;
                 }
-                return ev;
-            }
 
-            /* Exact Bank 0 $3467-$348B: same-room move checks auto-target lock-on ($C125=7)
-             * BEFORE running the monster turn so the player gets first strike!
-             */
-            if (ev == WORLD_EVENT_MOVED && d->run_outcome == RUN_ACTIVE) {
-                if (try_auto_target_adjacent_monster(m, ops)) {
-                    return WORLD_EVENT_TARGET_SELECTED;
+                /* Hole fall descended floor: clear mercy and spawn new floor's monsters
+                 * (exact ASM order: even lethal hole falls descend & populate floor N+1
+                 * before the 4-HP landing damage triggers $0C13 death collapse!).
+                 */
+                if (m->current_floor != prev_floor) {
+                    m->combat.room_entry_mercy = 0u;
+                    if (ops->spawn_monsters != NULL) {
+                        ops->spawn_monsters(m, ops->rom);
+                    }
+                    return ev;
                 }
-                run_post_turn(m, ops);
-                return ev;
-            }
 
-            /* Exact Bank 0 $3497 -> $0B62 -> $30AD -> $0BBF: cross-room transition sets
-             * room_entry_mercy ($C25F=1) right before the new room's monster turn!
-             */
-            if (ev == WORLD_EVENT_ROOM_CHANGED && d->run_outcome == RUN_ACTIVE) {
-                run_post_turn_ex(m, ops, true);
-                return ev;
+                /* Exact Bank 0 $3467-$348B: same-room move checks auto-target lock-on ($C125=7)
+                 * BEFORE running the monster turn so the player gets first strike!
+                 */
+                if (ev == WORLD_EVENT_MOVED && d->run_outcome == RUN_ACTIVE) {
+                    if (try_auto_target_adjacent_monster(m, ops)) {
+                        return WORLD_EVENT_TARGET_SELECTED;
+                    }
+                    run_post_turn(m, ops);
+                    return ev;
+                }
+
+                /* Exact Bank 0 $0B46-$0B50 -> $0B62 -> $30AD -> $0BBF: poison ticks BEFORE
+                 * Room-to-Room fade ($C10A=0)! Lethal poison kills the player in the OLD room.
+                 */
+                if (ev == WORLD_EVENT_ROOM_CHANGED && d->run_outcome == RUN_ACTIVE) {
+                    if (m->combat.poison_turns > 1u && m->stats.hp <= 1u) {
+                        d->active_room   = prev_room;
+                        d->player_row    = prev_pr;
+                        d->player_col    = prev_pc;
+                        d->visited_rooms = prev_vis;
+                        m->combat.room_entry_mercy = 0u;
+                        tick_poison_only(m);
+                        return WORLD_EVENT_PLAYER_DIED;
+                    }
+                    run_post_turn_ex(m, ops, true);
+                    return ev;
+                }
             }
 
             /* Exact Bank 0 $3644 -> $3505 -> $3E3F ($C126=7): bumping a solid wall
@@ -864,6 +898,9 @@ WorldEvent game_turn_step(GameModel *m, uint8_t pressed_input, const GameTurnOps
             if (ev == WORLD_EVENT_BLOCKED && d->run_outcome == RUN_ACTIVE) {
                 d->turn_count++;
                 run_inplace_post_turn(m, ops);
+                if (d->last_world_event == WORLD_EVENT_HOLE_FELL) {
+                    return WORLD_EVENT_HOLE_FELL;
+                }
                 return ev;
             }
 
@@ -904,6 +941,39 @@ WorldEvent game_turn_step(GameModel *m, uint8_t pressed_input, const GameTurnOps
                 }
             }
 
+            /* Exact Bank 0 $0B46-$0B50: tick poison BEFORE Stairs descent ($C10A=1)
+             * or Warp ($C10A=6) so lethal poison kills the player on the current
+             * floor/room (without descending or emitting CN_EV_FLOOR_ENTERED)!
+             */
+            if (d->active_room >= 1u && d->active_room <= d->room_count) {
+                uint8_t cur_raw = d->rooms[d->active_room - 1u].tiles[d->player_row][d->player_col];
+                if (cur_raw == 0x10u && m->current_floor < d->max_floor) {
+                    m->combat.room_entry_mercy = 0u;
+                    tick_poison_only(m);
+                    if (d->run_outcome == RUN_GAME_OVER) {
+                        d->turn_count++;
+                        return WORLD_EVENT_PLAYER_DIED;
+                    }
+                    ev = (ops->world_step != NULL)
+                        ? ops->world_step(m, INPUT_A, ops->rom)
+                        : WORLD_EVENT_NONE;
+                    if (m->scene != SCENE_DUNGEON) {
+                        return ev;
+                    }
+                    if (m->current_floor != prev_floor && d->run_outcome == RUN_ACTIVE &&
+                        ops->spawn_monsters != NULL) {
+                        ops->spawn_monsters(m, ops->rom);
+                    }
+                    return ev;
+                }
+                if (cur_raw == 0x20u && m->combat.poison_turns > 1u && m->stats.hp <= 1u) {
+                    m->combat.room_entry_mercy = 0u;
+                    d->turn_count++;
+                    tick_poison_only(m);
+                    return WORLD_EVENT_PLAYER_DIED;
+                }
+            }
+
             ev = (ops->world_step != NULL)
                 ? ops->world_step(m, INPUT_A, ops->rom)
                 : WORLD_EVENT_NONE;
@@ -932,18 +1002,6 @@ WorldEvent game_turn_step(GameModel *m, uint8_t pressed_input, const GameTurnOps
                 return ev;
             }
 
-            /* Stairs descent ($C10A=1): ASM runs $0B46 poison tick BEFORE $0B78 floor transition,
-             * and does NOT tick buff_turns ($0DB5).
-             */
-            if (m->current_floor != prev_floor && d->run_outcome == RUN_ACTIVE) {
-                m->combat.room_entry_mercy = 0u;
-                tick_poison_only(m);
-                if (d->run_outcome == RUN_ACTIVE && ops->spawn_monsters != NULL) {
-                    ops->spawn_monsters(m, ops->rom);
-                }
-                return ev;
-            }
-
             /* Warp ($C10A=6 -> $0C55 -> $30AD -> $0C6E): BOTH unblocked and destination-blocked
              * warps set room_entry_mercy ($C25F=1) and run the monster turn ($451F).
              */
@@ -960,6 +1018,9 @@ WorldEvent game_turn_step(GameModel *m, uint8_t pressed_input, const GameTurnOps
 
             if (d->turn_count != prev_turns && d->run_outcome == RUN_ACTIVE) {
                 run_inplace_post_turn(m, ops);
+                if (d->last_world_event == WORLD_EVENT_HOLE_FELL) {
+                    return WORLD_EVENT_HOLE_FELL;
+                }
             }
             return ev;
         }
@@ -970,6 +1031,9 @@ WorldEvent game_turn_step(GameModel *m, uint8_t pressed_input, const GameTurnOps
             d->turn_count++;
             d->last_world_event = WORLD_EVENT_WAITED;
             run_inplace_post_turn(m, ops);
+            if (d->last_world_event == WORLD_EVENT_HOLE_FELL) {
+                return WORLD_EVENT_HOLE_FELL;
+            }
             return WORLD_EVENT_WAITED;
         }
 

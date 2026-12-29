@@ -547,8 +547,8 @@ static void read_bank2_quad(uint16_t gb_addr, uint8_t out[4]) {
     SWITCH_ROM(saved);
 }
 
-/* Port of Call_000_0eb1_WriteDataBlocks (Bank 2 tilemap stream at $4027). */
-static void write_bank2_data_blocks(uint16_t gb_addr) {
+/* Port of Call_000_0eb1_WriteDataBlocks (Bank 2 tilemap stream at $4027 / $4011). */
+void dv_write_bank2_data_blocks(uint16_t gb_addr) {
     uint8_t saved = CURRENT_BANK;
     const uint8_t *src;
     uint8_t *dst;
@@ -676,7 +676,7 @@ static void draw_dungeon_hud_ex(
     uint8_t face_off = 0u;
 
     memset((void *)0x9A00u, 0, 64u);
-    write_bank2_data_blocks(0x4027u);
+    dv_write_bank2_data_blocks(0x4027u);
 
     /* Load active buff icon ($C14B -> $8A80), active item icon ($C514 -> $8AC0), and VFX tiles ($8700) */
     if (buff_id != 0u) {
@@ -873,10 +873,10 @@ static void step_room_tile_animations(void) {
     SWITCH_ROM(saved);
 }
 
-void gb_anim_begin_step(const GameModel *m) {
+void gb_anim_begin_step(const GameModel *m, uint8_t input) {
     uint8_t saved = CURRENT_BANK;
     SWITCH_ROM(CODE_BANK_ANIM);
-    anim_begin_step(m);
+    anim_begin_step(m, input);
     SWITCH_ROM(saved);
 }
 
@@ -958,10 +958,20 @@ void dv_prepare_dungeon_for_anim(const GameModel *m, uint8_t item_id) {
     core_lcd_on();
 }
 
+uint8_t gb_anim_try_start_scene(const GameModel *m, const CnStepResult *res) {
+    uint8_t saved = CURRENT_BANK;
+    uint8_t started;
+    SWITCH_ROM(CODE_BANK_ANIM_TRANS);
+    started = anim_trans_try_start_scene(m, res);
+    SWITCH_ROM(saved);
+    return started;
+}
+
 uint8_t gb_anim_try_start(
     const GameModel     *m,
     const CnStepResult  *res,
     const CnEventBuffer *ebuf,
+    uint8_t              input,
     uint8_t              prev_run_outcome
 ) {
     uint8_t saved = CURRENT_BANK;
@@ -970,6 +980,15 @@ uint8_t gb_anim_try_start(
     g_item_anim.in_step = 0u;
     SWITCH_ROM(CODE_BANK_ANIM_ITEMS);
     started = anim_items_try_start(m, res, ebuf, prev_run_outcome);
+    if (started == 0u &&
+        (g_anim_ev_cnt == 0u ||
+         m->dungeon.active_room != g_anim_sh.pre_active_room ||
+         m->current_floor != g_anim_sh.pre_floor ||
+         res->world_event == WORLD_EVENT_WARPED ||
+         ((input & INPUT_A) != 0u && res->world_event == WORLD_EVENT_BLOCKED))) {
+        SWITCH_ROM(CODE_BANK_ANIM_TRANS);
+        started = anim_trans_try_start(m, res, ebuf, input, prev_run_outcome);
+    }
     if (started == 0u) {
         SWITCH_ROM(CODE_BANK_ANIM);
         started = anim_try_start(m, res, ebuf, prev_run_outcome);
@@ -982,10 +1001,29 @@ uint8_t gb_anim_tick(const GameModel *m) {
     uint8_t saved = CURRENT_BANK;
     uint8_t ret;
 
+    if (g_trans_anim.kind != TRANS_ANIM_NONE) {
+        SWITCH_ROM(CODE_BANK_ANIM_TRANS);
+        ret = anim_trans_tick(m);
+        if ((ret & ANIM_TICK_HANDOFF_P1) != 0u) {
+            SWITCH_ROM(CODE_BANK_ANIM);
+            ret = anim_handoff_from_item(m);
+        }
+        SWITCH_ROM(saved);
+        return ret;
+    }
+
     if (g_item_anim.kind != ITEM_ANIM_NONE) {
         SWITCH_ROM(CODE_BANK_ANIM_ITEMS);
         ret = anim_items_tick(m);
-        if ((ret & ANIM_TICK_HANDOFF_P1) != 0u) {
+        if ((ret & ANIM_TICK_HANDOFF_LAVA) != 0u) {
+            SWITCH_ROM(CODE_BANK_ANIM_TRANS);
+            (void)anim_trans_start_lava(m);
+            ret = ANIM_TICK_RUNNING;
+        } else if ((ret & ANIM_TICK_HANDOFF_HOLE) != 0u) {
+            SWITCH_ROM(CODE_BANK_ANIM_TRANS);
+            (void)anim_trans_start_hole_at(m, g_anim_sh.pre_cursor_r, g_anim_sh.pre_cursor_c, g_anim_sh.pre_pf, 1u);
+            ret = ANIM_TICK_RUNNING;
+        } else if ((ret & ANIM_TICK_HANDOFF_P1) != 0u) {
             SWITCH_ROM(CODE_BANK_ANIM);
             ret = anim_handoff_from_item(m);
         }
@@ -1003,17 +1041,20 @@ void gb_anim_reset(void) {
     g_anim_active              = 0u;
     g_anim_ev_cnt              = 0u;
     g_item_anim.kind           = ITEM_ANIM_NONE;
+    g_trans_anim.kind          = TRANS_ANIM_NONE;
     g_item_anim.in_step        = 0u;
     g_item_anim.used_menu_item = ITEM_NONE;
     g_item_anim.spell_ev_cnt   = 0u;
     g_item_anim.post_change_cnt = 0u;
     g_anim_sh.pre_substate     = SUBSTATE_EXPLORE;
     g_anim_sh.pre_pending_item = ITEM_NONE;
+    g_anim_sh.hide_player_on_death = 0u;
     g_vbl_pal_dirty            = 0u;
     g_vbl_scroll_dirty         = 0u;
     g_vbl_quad_cnt             = 0u;
     g_vbl_tile_defer           = 0u;
     g_vbl_tile_cnt             = 0u;
+    g_vbl_clr_addr             = 0u;
     SCY_REG                    = 0u;
     SCX_REG                    = 0u;
 }
@@ -1032,6 +1073,7 @@ volatile uint8_t  g_vbl_tile_defer;
 volatile uint8_t  g_vbl_tile_cnt;
 volatile uint16_t g_vbl_tile_dst[2];
 uint8_t          *volatile g_vbl_tile_src[2];
+volatile uint16_t g_vbl_clr_addr;
 
 void gb_vbl_sync_palettes(void) {
     if (g_vbl_pal_dirty != 0u) {
@@ -1064,6 +1106,14 @@ void gb_vbl_sync_palettes(void) {
         }
         g_vbl_tile_cnt = 0u;
     }
+    if (g_vbl_clr_addr != 0u) {
+        uint8_t *p = (uint8_t *)g_vbl_clr_addr;
+        p[0] = 0u;
+        p[1] = 0u;
+        p[0x20u] = 0u;
+        p[0x21u] = 0u;
+        g_vbl_clr_addr = 0u;
+    }
 }
 
 /* Port of Call_000_1302 -> Call_000_2082: load active room animated BG tile frames. */
@@ -1083,25 +1133,47 @@ static void init_room_tile_animations(const GameModel *m) {
     gfx_load_tile_anim_buffers(mode, g_tile_anim_d700, g_tile_anim_d800);
 }
 
-void dungeon_view_enter(const GameModel *m) {
-    g_dungeon_ov_mode = DUNGEON_OV_NONE;
-    g_monster_anim_tick = 0u;
-    g_sprite_last_vbl = sys_time;
-    core_lcd_off();
-    core_clear_vram();
-    core_clear_oam();
-    core_set_scroll(0u, 0u, 7u, 0x90u);
-    /* Exact dungeon palettes (Call_000_0e6d_SetPaletteRegistersE4D0) */
-    core_set_palettes(0xE4u, 0xE4u, 0xD0u);
+void dv_set_ov_mode(uint8_t ov_mode) {
+    g_dungeon_ov_mode = ov_mode;
+}
 
-    load_dungeon_vram_tiles(m);
+void dv_enter_room_ex(const GameModel *m, uint8_t flags, uint8_t hud_hp) {
+    uint8_t pal_bg = 0xE4u;
+    uint8_t pal_ob1 = 0xD0u;
+    if ((flags & DV_ENTER_BLACK) != 0u) {
+        pal_bg = 0x00u;
+        pal_ob1 = 0x00u;
+    }
+    g_dungeon_ov_mode   = DUNGEON_OV_NONE;
+    g_monster_anim_tick = 0u;
+    g_sprite_last_vbl   = sys_time;
+    g_vbl_pal_dirty     = 0u;
+    core_lcd_off();
+    if ((flags & DV_ENTER_FULL) != 0u) {
+        core_clear_vram();
+        core_clear_oam();
+        core_set_scroll(0u, 0u, 7u, 0x90u);
+        load_dungeon_vram_tiles(m);
+    }
+    core_set_palettes(pal_bg, pal_bg, pal_ob1);
     load_active_room_monster_vram(m);
     init_room_tile_animations(m);
     draw_active_room_bg(m);
-    draw_dungeon_hud(m);
+    if ((flags & DV_ENTER_FULL) != 0u) {
+        uint8_t hp = (hud_hp == 0xFFu) ? m->stats.hp : hud_hp;
+        draw_dungeon_hud_vals(m, hp, m->combat.poison_turns, m->dungeon.quest_progress);
+    }
     dungeon_view_update_sprites(m);
-
     core_lcd_on();
+}
+
+void dv_enter_stat_popup_screen(const GameModel *m) {
+    g_dungeon_ov_mode = DUNGEON_OV_POPUP_STAT;
+    tramp_overlay_enter(m, DUNGEON_OV_POPUP_STAT);
+}
+
+void dungeon_view_enter(const GameModel *m) {
+    dv_enter_room_ex(m, DV_ENTER_FULL, 0xFFu);
 }
 
 void dungeon_view_sync(GameModel *m) {

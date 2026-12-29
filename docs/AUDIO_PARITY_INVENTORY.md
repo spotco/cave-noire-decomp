@@ -14,7 +14,7 @@ Verified automatically by mandatory suite `audio_parity` ([verify_audio_parity.p
 | **LCD-Off Audio Continuity** | Timer IRQ continues firing at `64.000 Hz` during LCD-off VRAM loads | Timer IRQ continues firing at `64.000 Hz` during `core_lcd_off()` VRAM loads (verified live in `audio_parity` A2 during `Guild -> Quest Select`) | `CYCLE/DURATION-EXACT` |
 | **Reentrancy & Bank Safety** | `$C00D` lock bits 0..1 + `$C024` bank save/restore | `g_snd_lock` atomic flag + `CURRENT_BANK` / `SWITCH_ROM` save/restore in Bank 0 | `APU-EVENT-TIMELINE` |
 | **Bank 7 Sequencer Engine** | `bank_007.asm` (`$4014–$4CE5`), 7 channels (`ch0..2` SFX, `ch3..6` BGM), verbatim Bank 7 bytecode `$4CE6–$7CEE`, 85-entry note table `0..84` | `c_src/sound_gb.c` (ROM Bank 15), reads verbatim Bank 7 tables via Bank 0 helpers, 85-entry clamp `0..84`, shadow register reset in `end_channel(0/5)` (verified live in A2 via exact `NR10` sweep-set match + CH1 duty/envelope resume), 64-step guard with timer clamp | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` |
-| **5-Step BGM Fade-Out** | `$C03D` rate / `$D0DA` counter / `$D0DB` step (`Call_007_4083` `$4083–$40C7`, `Call_007_480f` attenuation) | `sound_driver_fade_out(rate)` / `g_snd_fade_rate` (`gb_sound_fade_out`) ported in `sound_gb.c`, verified at the driver level in `audio_parity` A2 AND actively invoked live during Fairy Rescue (`0x20` cage-unlock fade & `0x10` post-orbit fade in `anim_items_gb.c`, verified in `visual_parity` V7-8a/8b/8c). Other scene transitions still cut directly to destination BGM without ASM's fade-to-black waits (`NOT-COMPARED`). | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` (driver & Fairy Rescue); `NOT-COMPARED` (other live transitions) |
+| **5-Step BGM Fade-Out** | `$C03D` rate / `$D0DA` counter / `$D0DB` step (`Call_007_4083` `$4083–$40C7`, `Call_007_480f` attenuation) | `sound_driver_fade_out(rate)` / `g_snd_fade_rate` (`gb_sound_fade_out`) ported in `sound_gb.c`, verified at the driver level in `audio_parity` A2 AND actively invoked live during Fairy Rescue (`0x20`/`0x10` in `anim_items_gb.c`), Stairs dark/lit BGM switch (`0x28`), Lethal Hole (`0x28`), and Game Over -> Guild (`0x04` in `anim_trans_gb.c`). Full P8 live transition fade audio parity remains scheduled for Step 4. | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` (driver); live hooks wired in Fairy Rescue & P3 transitions |
 | **Bank 2 1-Bit PCM Voice** | `bank_002.asm:$792B–$798C` (`PlayPcmVoiceSample`): `148T` intra-byte / `92T` byte-boundary = `1,128T`/byte across 1,556 bytes `$799D..$7FB0` (sentinel `0x33` at `$7FB1`) = `1,756,016 T` = **25.006 frames** | `gb_sound_play_pcm_bank2()` (`gfx_loader.c`): **verbatim 45-byte SM83 inline loop** bit-for-bit identical to `$795F–$798B` (**25.006 frames**), followed by clean `NR32_REG = 0x00u;` after `ei`. Strict 25f duration + waveform gate lives in `audio_parity` A4; legacy `step3_5_1` S2 retains broad CH3 liveness + disposable-ROM PCM-disable regression. | `CYCLE/DURATION-EXACT` + `WAVEFORM-ENVELOPE` |
 
 ---
@@ -104,13 +104,18 @@ Verified automatically by mandatory suite `audio_parity` ([verify_audio_parity.p
 | `0x4C` | `ch0, ch2` (CH1+CH4) | `0x80` | Chest Opened (`CN_EV_CHEST_OPENED`) | `audio_parity` A3 |
 | `0x39` | `ch0` (CH1) | `0x80` | Item Dropped (`CN_EV_ITEM_DROPPED`) | `audio_parity` A3 |
 | `0x2D` | `ch0, ch1, ch2` | `0x90` | Exit Door Appeared (`CN_EV_QUEST_COMPLETED`) | `audio_parity` A1; `visual_parity` V7-8c |
-| `0x42` | `ch0` (CH1) | `0x80` | Stairs Descended (`CN_EV_FLOOR_ENTERED` without `CN_EV_HOLE_FELL`) | `sound_gb.c` |
-| `0x45` | `ch2` (CH4) | `0x80` | Crumble Floor (`0x1F -> 0x0F`, Bank 1 `$6937`; also currently bound to `SND_SFX_HOLE` in `sound_gb.h` — see P3 hazard note) | `visual_parity` V7-4 (Flight crumble) |
-| `0x4A` | `ch0` (CH1) | `0x80` | Warped (`CN_EV_WARPED`) | `sound_gb.c` |
+| `0x42` | `ch0` (CH1) | `0x80` | Hole Fall Whoosh (`Bank1_697B`, after 15t pause on `$0E/$1E`; NOT Stairs!) | `audio_parity` A3; `visual_parity` V8-5 |
+| `0x5C` | `ch0, ch2` (CH1+CH4) | `0x80` | Hole Landing Crash (`Bank 0 $3540`, on Floor `N+1` landing before `SCX=±2` shake) | `audio_parity` A3; `visual_parity` V8-5 |
+| `0x49` | `ch0, ch2` (CH1+CH4) | `0x80` | Lava Burn (`Bank 0 $0CD6`, preceded by `0x00` Stop All, before 96f slow sink) | `audio_parity` A3; `visual_parity` V8-6a |
+| `0x4E` | `ch0` (CH1) | `0x80` | Initial B1F Floor-Entry Banner Chime (`Bank 0 $08EB`, Loadout -> B1F) | `audio_parity` A3; `visual_parity` V8-1 |
+| `0x3F` / `0x53` | `ch0` (CH1) | `0x80` | Avatar-Specific Floor Descent Jingle (`Bank 0 $08FE/$0B7F`: `0x3F` Pentaro Av0, `0x53` Hinako Av1; B1F & Stairs) | `audio_parity` A3; `visual_parity` V8-1, V8-3 |
+| `0x64` | `ch0` (CH1) | `0x88` | Stat Popup Decrement (`Bank 1 $5DE3`, e.g., dropping equipped Sword/Shield) | `audio_parity` A3; `visual_parity` V8-7c |
+| `0x45` | `ch2` (CH4) | `0x80` | Crumble Floor Crack (`0x1F -> 0x0F`, Bank 1 `$6937`) | `visual_parity` V7-4 (Flight crumble) |
+| `0x4A` | `ch0` (CH1) | `0x80` | Warped (`CN_EV_WARPED`, Bank 0 `$3073`) | `visual_parity` V8-4 |
 | `0x43` | `ch0, ch2` (CH1+CH4) | `0x80` | Secret Wall Opened (`CN_EV_SECRET_OPENED`) | `sound_gb.c` |
 | `0x4B` | `ch0` (CH1) | `0x80` | Action Blocked / Wall Bump (`CN_EV_ACTION_BLOCKED`) | `audio_parity` A2, A3 |
 | `0x40` | `ch2` (CH4) | `0x80` | Shallow Water Step (`tile == 0x13`) | `sound_gb.c` |
-| `0x41` | `ch0, ch2` (CH1+CH4) | `0x80` | Hole Fall (Bank 0 `$0CF3`; currently bound to `SND_SFX_CRUMBLE` in `sound_gb.h` — see P3 hazard note) | `sound_gb.c` |
+| `0x41` | `ch0, ch2` (CH1+CH4) | `0x80` | Crumbled Floor Collapse (`0x0F -> 0x0E`, Bank 0 `$0CF3`) | `sound_gb.c` |
 
 ---
 
@@ -142,8 +147,7 @@ The following ASM audio elements are explicitly classified **`NOT-COMPARED`** (u
 
 | Item | Sound ID(s) | Reason / Status |
 |---|---|---|
-| **Live scene-transition fade-out waits (non-Fairy)** | `$C03D` fade calls | The 5-step `$C03D` fade engine is ported in `sound_gb.c`, verified at the driver level (`audio_parity` A2), and invoked live during Fairy Rescue (`0x20`/`0x10` in `anim_items_gb.c`). Other scene transitions (Title/Guild/Stairs) still cut directly to destination BGM without ASM's multi-frame fade-to-black waits. |
-| **Floor banner cutscene** | `0x4E`, `0x3F`, `0x53` | Unported animated floor-entry banner screen (`"B1F"` slide-in). |
+| **Live scene-transition fade-out waits (P8)** | `$C03D` fade calls | The 5-step `$C03D` fade engine is ported in `sound_gb.c`, verified at the driver level (`audio_parity` A2), and invoked live during Fairy Rescue (`0x20`/`0x10`), Stairs dark/lit switch (`0x28`), Lethal Hole (`0x28`), and Game Over -> Guild (`0x04`). Live BGM fade waveform parity across all transitions is scheduled for Step 4 (P8). |
 | **Quest Clear trophy-parade cutscene** | `0x4D`, `0x61`, `0x6C`, `0x62` | Unported multi-second trophy-counting cutscene between Bank 2 PCM voice and settled Quest Clear (`0x26`). |
 | **Master-Clear / Ending sequence** | `0x22`, `0x18` | Unported post-L10 ending credits sequence. |
 | **ASM 52-frame post-PCM DC hum** | CH3 `NR32=$20` leftover | ASM leaves `NR32=$20` after `PlayPcmVoiceSample` returns; C intentionally clears `NR32_REG = 0x00u;` after `ei` for clean silence between PCM and Quest Clear BGM (`0x26`). |

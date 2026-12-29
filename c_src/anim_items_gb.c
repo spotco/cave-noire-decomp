@@ -763,7 +763,12 @@ uint8_t anim_items_try_start(
     if (res->turn_advanced == 0u && ebuf->count == 0u) {
         return 0u;
     }
-    if (m->current_floor != g_anim_sh.pre_floor) {
+    /* Allow Flight ($0C) to start even when landing on Hole ($0E/$1E) already
+     * advanced m->current_floor to Floor N+1 (exact ASM: 0x4F -> move -> 0x42 Hole).
+     */
+    if (m->current_floor != g_anim_sh.pre_floor &&
+        !(g_anim_sh.pre_substate == SUBSTATE_AIM_CURSOR &&
+          g_anim_sh.pre_pending_item == ITEM_FLIGHT)) {
         return 0u;
     }
 
@@ -861,7 +866,13 @@ uint8_t anim_items_try_start(
     g_item_anim.spell_ev_idx    = 0u;
     memcpy(g_item_anim.vis_dark_rows, g_anim_sh.pre_dark_rows, sizeof(g_item_anim.vis_dark_rows));
 
-    dv_prepare_dungeon_for_anim(m, used_item);
+    /* On Flight -> Hole, Floor 1 is already displayed (AIM_CURSOR); do NOT call
+     * dv_prepare_dungeon_for_anim() which would see VIEW_DIRTY_FLOOR and draw Floor 2
+     * prematurely before the player sinks into the Floor 1 hole!
+     */
+    if (!(kind == ITEM_ANIM_FLIGHT && m->current_floor != g_anim_sh.pre_floor)) {
+        dv_prepare_dungeon_for_anim(m, used_item);
+    }
 
     g_anim_active = 1u;
     memcpy(g_oam_next, (const void *)shadow_OAM, sizeof(g_oam_next));
@@ -879,8 +890,10 @@ uint8_t anim_items_try_start(
         g_item_anim.timer          = 0x48u;
         g_item_anim.hud_item_shown = 1u;
         g_item_anim.vbl_sub        = 1u;
+        g_item_anim.last_vbl       = sys_time;
         gb_sound_play(SND_SFX_FIRE);
         item_render_frame(m, 0u, 0u, 0u, 0u, 0xFFu, 0u);
+        return 1u;
     } else if (kind == ITEM_ANIM_FAIGAA) {
         g_item_anim.subphase       = 0u;
         g_item_anim.timer          = 0x48u;
@@ -944,41 +957,60 @@ uint8_t anim_items_try_start(
     } else if (kind == ITEM_ANIM_FLIGHT) {
         uint8_t r, c;
         uint8_t landed_crumble = 0u;
-        uint8_t nr = m->dungeon.player_row;
-        uint8_t nc = m->dungeon.player_col;
-        if (g_anim_sh.pre_active_room >= 1u && g_anim_sh.pre_active_room <= m->dungeon.room_count) {
-            const DungeonRoom *rm = &m->dungeon.rooms[g_anim_sh.pre_active_room - 1u];
-            if (g_anim_sh.pre_room_tiles[nr][nc] == TILE_CRUMBLE &&
-                rm->tiles[nr][nc] == TILE_CRUMBLED) {
-                landed_crumble = 1u;
-            }
-            for (r = 0u; r < DUNGEON_ROOM_ROWS; r++) {
-                uint16_t diff = (uint16_t)(g_item_anim.vis_dark_rows[r] ^ rm->dark_rows[r]);
-                if (diff != 0u) {
-                    g_item_anim.vis_dark_rows[r] = rm->dark_rows[r];
-                    for (c = 0u; c < DUNGEON_ROOM_COLS; c++) {
-                        if ((diff & (uint16_t)(1u << c)) != 0u) {
-                            dv_vram_draw_cell(m, r, c);
+        uint8_t landed_lava = 0u;
+        uint8_t landed_hole = 0u;
+        uint8_t nr = g_anim_sh.pre_cursor_r;
+        uint8_t nc = g_anim_sh.pre_cursor_c;
+        if (m->current_floor != g_anim_sh.pre_floor) {
+            landed_hole = 1u;
+        } else {
+            nr = m->dungeon.player_row;
+            nc = m->dungeon.player_col;
+            if (g_anim_sh.pre_active_room >= 1u && g_anim_sh.pre_active_room <= m->dungeon.room_count) {
+                const DungeonRoom *rm = &m->dungeon.rooms[g_anim_sh.pre_active_room - 1u];
+                uint8_t lt = g_anim_sh.pre_room_tiles[nr][nc];
+                if (lt == TILE_CRUMBLE && rm->tiles[nr][nc] == TILE_CRUMBLED) {
+                    landed_crumble = 1u;
+                } else if (lt == TILE_HOLE || lt == TILE_PILLAR_BODY) {
+                    landed_hole = 1u;
+                } else if (died_now != 0u &&
+                           (lt == TILE_LAVA_A || lt == TILE_LAVA_B || lt == TILE_LAVA_PIER)) {
+                    landed_lava = 1u;
+                }
+                for (r = 0u; r < DUNGEON_ROOM_ROWS; r++) {
+                    uint16_t diff = (uint16_t)(g_item_anim.vis_dark_rows[r] ^ rm->dark_rows[r]);
+                    if (diff != 0u) {
+                        g_item_anim.vis_dark_rows[r] = rm->dark_rows[r];
+                        for (c = 0u; c < DUNGEON_ROOM_COLS; c++) {
+                            if ((diff & (uint16_t)(1u << c)) != 0u) {
+                                dv_vram_draw_cell(m, r, c);
+                            }
                         }
                     }
-                }
-                if (landed_crumble == 0u) {
-                    for (c = 0u; c < DUNGEON_ROOM_COLS; c++) {
-                        if (rm->tiles[r][c] != g_anim_sh.pre_room_tiles[r][c]) {
-                            dv_vram_draw_cell(m, r, c);
-                            g_anim_sh.pre_room_tiles[r][c] = rm->tiles[r][c];
+                    if (landed_crumble == 0u) {
+                        for (c = 0u; c < DUNGEON_ROOM_COLS; c++) {
+                            if (rm->tiles[r][c] != g_anim_sh.pre_room_tiles[r][c]) {
+                                dv_vram_draw_cell(m, r, c);
+                                g_anim_sh.pre_room_tiles[r][c] = rm->tiles[r][c];
+                            }
                         }
                     }
                 }
             }
         }
         /* Exact ASM Bank 1 $5343->$348C:
-         *   f=0: HUD keeps Flight icon ($AC), old pos, reticule ON
-         *   f=1..2: HUD switches to Monster ($92), old pos, reticule ON
+         *   f=0: HUD keeps Flight icon ($AC), old pos, reticule ON, 0x4F plays
+         *   f=1..2: pre-flight OAM + reticule ON
          *   f=3: VBlank moves player + clears reticule (+ crumbles $1F->$0F) + HUD Hero ($8E)
+         *   If landed on Lava: hold pre-flight OAM f=0..2, hand off f=2 -> 0x00+0x49, on-lava f=3!
+         *   If landed on Hole: hold pre-flight OAM f=0..2, hand off f=2 -> on-hole f=3 -> 0x42 at f=32!
          */
         gb_sound_play(SND_SFX_FLIGHT);
-        if (landed_crumble != 0u) {
+        if (landed_lava != 0u) {
+            g_item_anim.subphase = 21u; /* f=1 clear HUD, f=2 handoff -> ANIM_TICK_HANDOFF_LAVA */
+        } else if (landed_hole != 0u) {
+            g_item_anim.subphase = 31u; /* f=1 clear HUD, f=2 handoff -> ANIM_TICK_HANDOFF_HOLE */
+        } else if (landed_crumble != 0u) {
             gb_sound_play(0x45u);
             g_item_anim.spiral_pend_addr = (uint16_t)(0x9800u + (uint16_t)(nr * 2u) * 32u + (uint16_t)(nc << 1));
             dv_get_cell_quad_dark(m, nr, nc, 2u, g_item_anim.spiral_pend_q);
@@ -1304,14 +1336,23 @@ static uint8_t step_item_30hz(const GameModel *m) {
             uint8_t mc = (vidx != 0xFFu) ? g_anim_sh.vis_mons[vidx].col : g_item_anim.target_c;
             g_item_anim.hud_item_shown = 0u;
             if (sev->killed != 0u) {
-                commit_spell_kill(m, vidx, 0u);
+                commit_spell_kill(m, vidx, 1u);
                 if (maybe_start_fire_death_spiral(m, mr, mc) != 0u) {
-                    /* Match ASM $5AF2: stage lit drop for upcoming VBlank while
-                     * keeping damage digits in OAM until the first spiral tick.
+                    /* Match ASM $5AF2: fire 0x38 + 0x55/0x56 on f=144, write HUD
+                     * center + progress immediately (visible f=145 before LY=128),
+                     * and stage lit drop via VBlank quad (visible f=146).
                      */
-                    item_flush_drop(m);
                     item_hud_write_center(0u, g_anim_sh.vis_poison);
+                    if (m->quest.quest_type == QUEST_MONSTER && g_anim_sh.vis_progress < 99u) {
+                        g_anim_sh.vis_progress++;
+                        item_hud_write_two_digits(0x9A25u, g_anim_sh.vis_progress);
+                    }
+                    item_flush_drop(m);
                     return ANIM_TICK_RUNNING;
+                }
+                if (m->quest.quest_type == QUEST_MONSTER && g_anim_sh.vis_progress < 99u) {
+                    g_anim_sh.vis_progress++;
+                    item_hud_write_two_digits(0x9A25u, g_anim_sh.vis_progress);
                 }
             }
             return finish_item_anim(m);
@@ -1460,6 +1501,16 @@ static uint8_t step_item_30hz(const GameModel *m) {
     }
 
     if (kind == ITEM_ANIM_FLIGHT) {
+        if (g_item_anim.subphase == 20u) {
+            /* f=2: keep pre-flight OAM+reticule for f=2, hand off to Bank 18 Lava (0x00+0x49, on-lava f=3) */
+            g_item_anim.kind = ITEM_ANIM_NONE;
+            return ANIM_TICK_HANDOFF_LAVA;
+        }
+        if (g_item_anim.subphase == 30u) {
+            /* f=2: keep pre-flight OAM+reticule for f=2, hand off to Bank 18 Hole (on-hole f=3, 0x42 f=32) */
+            g_item_anim.kind = ITEM_ANIM_NONE;
+            return ANIM_TICK_HANDOFF_HOLE;
+        }
         if (g_item_anim.subphase == 2u) {
             g_item_anim.subphase = 1u;
             return ANIM_TICK_RUNNING;
@@ -1597,6 +1648,19 @@ static uint8_t anim_items_tick_one_vbl(const GameModel *m) {
         return ANIM_TICK_RUNNING;
     }
     if (g_item_anim.kind == ITEM_ANIM_FLIGHT) {
+        if (g_item_anim.subphase == 21u) {
+            /* Flight -> Lava f=1: clear Flight HUD icon, keep pre-flight OAM + reticule */
+            item_hud_write_center(0u, g_anim_sh.vis_poison);
+            g_item_anim.subphase = 20u;
+            return ANIM_TICK_RUNNING;
+        }
+        if (g_item_anim.subphase == 31u) {
+            /* Flight -> Hole f=1: clear Flight HUD icon, keep pre-flight OAM + reticule */
+            item_hud_write_center(0u, g_anim_sh.vis_poison);
+            g_item_anim.subphase = 30u;
+            gb_anim_step_tile_anim_once();
+            return ANIM_TICK_RUNNING;
+        }
         if (g_item_anim.subphase == 3u) {
             item_hud_write_center(2u, g_anim_sh.vis_poison);
             g_item_anim.subphase = 2u;
@@ -1676,7 +1740,7 @@ uint8_t anim_items_tick(const GameModel *m) {
     }
     while (dt--) {
         uint8_t r = anim_items_tick_one_vbl(m);
-        if ((r & (ANIM_TICK_DONE | ANIM_TICK_HANDOFF_P1)) != 0u) {
+        if ((r & (ANIM_TICK_DONE | ANIM_TICK_HANDOFF_P1 | ANIM_TICK_HANDOFF_LAVA | ANIM_TICK_HANDOFF_HOLE)) != 0u) {
             return r;
         }
     }

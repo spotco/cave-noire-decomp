@@ -1051,6 +1051,14 @@ void sound_play_low_hp_sfx(uint8_t hp) {
     }
 }
 
+void sound_play_dungeon_bgm(const GameModel *m, uint8_t resume) {
+    if (m->ui.bgm_muted != 0u) {
+        sound_driver_play(SND_STOP_BGM);
+    } else {
+        sound_driver_play(select_dungeon_bgm(m, resume));
+    }
+}
+
 /* Returns 1 if Bank-0 caller must run Bank-2 PCM + Quest Clear BGM. */
 uint8_t sound_dispatch_step(
     const GameModel     *m,
@@ -1073,17 +1081,17 @@ uint8_t sound_dispatch_step(
                 sound_driver_play(SND_SFX_CONFIRM);
                 sound_driver_play(SND_BGM_GUILD);
             } else if (res->prev_scene == SCENE_TITLE || res->prev_scene == SCENE_DUNGEON) {
-                sound_driver_play(SND_BGM_GUILD);
+                if (prev->anim_active == 0u) {
+                    sound_driver_play(SND_BGM_GUILD);
+                }
             } else if (res->prev_scene == SCENE_CONFIG_MENU) {
                 sound_driver_play(SND_SFX_MENU_OK);
             } else {
                 sound_driver_play(SND_SFX_CURSOR);
             }
         } else if (res->scene == SCENE_DUNGEON) {
-            if (m->ui.bgm_muted == 0u) {
-                sound_driver_play(select_dungeon_bgm(m, 0u));
-            } else {
-                sound_driver_play(SND_STOP_BGM);
+            if (prev->anim_active == 0u) {
+                sound_play_dungeon_bgm(m, 0u);
             }
         } else if (res->scene == SCENE_TITLE) {
             sound_driver_play(SND_BGM_TITLE);
@@ -1202,7 +1210,7 @@ uint8_t sound_dispatch_step(
                 }
                 break;
             case CN_EV_FLOOR_ENTERED:
-                if (res->prev_scene == SCENE_DUNGEON) {
+                if (res->prev_scene == SCENE_DUNGEON && prev->anim_active == 0u) {
                     if (has_hole == 0u) {
                         sound_driver_play(SND_SFX_STAIRS);
                     }
@@ -1213,16 +1221,22 @@ uint8_t sound_dispatch_step(
                 }
                 break;
             case CN_EV_HOLE_FELL:
-                sound_driver_play(SND_SFX_HOLE);
+                if (prev->anim_active == 0u) {
+                    sound_driver_play(SND_SFX_HOLE);
+                }
                 break;
             case CN_EV_WARPED:
-                sound_driver_play(SND_SFX_WARP);
+                if (prev->anim_active == 0u) {
+                    sound_driver_play(SND_SFX_WARP);
+                }
                 break;
             case CN_EV_SECRET_OPENED:
                 sound_driver_play(SND_SFX_SECRET_OPEN);
                 break;
             case CN_EV_ACTION_BLOCKED:
-                sound_driver_play(SND_SFX_BLOCKED);
+                if (prev->anim_active == 0u) {
+                    sound_driver_play(SND_SFX_BLOCKED);
+                }
                 break;
             case CN_EV_PLAYER_MOVED: {
                 uint8_t cur_tile = (m->dungeon.active_room >= 1u &&
@@ -1283,16 +1297,21 @@ uint8_t sound_dispatch_step(
                 sound_driver_play(SND_SFX_GOLD);
                 break;
             case CN_EV_ITEM_PICKED_UP:
-                if (ev->a == ITEM_HP_UP) {
-                    sound_driver_play(SND_SFX_HP_UP);
-                } else if (ev->a == ITEM_LUCK) {
-                    sound_driver_play(SND_SFX_LUCK_UP);
-                } else if (ev->a >= ITEM_SWORD_1 ||
-                           (m->quest.quest_type == QUEST_ORB && ev->a == ITEM_ORB) ||
-                           (m->quest.quest_type == QUEST_FAIRY && ev->a == ITEM_KEY)) {
-                    sound_driver_play(SND_SFX_PICKUP_RARE);
-                } else {
-                    sound_driver_play(SND_SFX_PICKUP_ITEM);
+                /* Exact ASM: 0x36/0x37 plays ONLY when opening POPUP_PICKUP_ITEM,
+                 * NOT when confirming POPUP_PICKUP_ITEM -> POPUP_STAT!
+                 */
+                if (prev->prev_substate != SUBSTATE_POPUP) {
+                    if (ev->a == ITEM_HP_UP) {
+                        if (prev->anim_active == 0u) sound_driver_play(SND_SFX_HP_UP);
+                    } else if (ev->a == ITEM_LUCK) {
+                        if (prev->anim_active == 0u) sound_driver_play(SND_SFX_LUCK_UP);
+                    } else if (ev->a >= ITEM_SWORD_1 ||
+                               (m->quest.quest_type == QUEST_ORB && ev->a == ITEM_ORB) ||
+                               (m->quest.quest_type == QUEST_FAIRY && ev->a == ITEM_KEY)) {
+                        sound_driver_play(SND_SFX_PICKUP_RARE);
+                    } else {
+                        sound_driver_play(SND_SFX_PICKUP_ITEM);
+                    }
                 }
                 break;
             case CN_EV_ITEM_USED:
@@ -1302,7 +1321,7 @@ uint8_t sound_dispatch_step(
                     case ITEM_ANTIDOTE:
                     case ITEM_ATTACK:
                     case ITEM_DEFENSE:
-                        sound_driver_play(SND_SFX_STAT_UP);
+                        if (prev->anim_active == 0u) sound_driver_play(SND_SFX_STAT_UP);
                         break;
                     case ITEM_FIRE:
                         if (prev->anim_active == 0u) sound_driver_play(SND_SFX_FIRE);
@@ -1344,7 +1363,9 @@ uint8_t sound_dispatch_step(
                 }
                 break;
             case CN_EV_ITEM_DROPPED:
-                sound_driver_play(SND_SFX_DROP_ITEM);
+                if (prev->anim_active == 0u) {
+                    sound_driver_play(SND_SFX_DROP_ITEM);
+                }
                 break;
             case CN_EV_FAIRY_RESCUED:
                 if (prev->anim_active == 0u) {

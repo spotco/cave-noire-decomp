@@ -1133,6 +1133,19 @@ def run_differential_trace(
                 quest_level=scenario.quest_level,
             )
             _apply_gb_c_fixtures(c_sess, layout, scenario)
+            if scenario.initial_monsters is not None:
+                # Let GB_C finish any lazy monster-VRAM reload triggered by injected
+                # initial_monsters before step 1 presses its button.
+                th.wait_c_ready(
+                    c_sess,
+                    layout,
+                    acceptable_scenes=(10,),
+                    acceptable_substates=(0,),
+                    min_ticks=2,
+                    max_frames=60,
+                    settle_frames=2,
+                    label=f"{scenario.name}_gbc_post_fixture",
+                )
 
             c_snaps = [extract_gb_c_normalized(c_sess, layout, 0, "init")]
             for idx, act in enumerate(scenario.actions, 1):

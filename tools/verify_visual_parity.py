@@ -66,12 +66,27 @@ dungeon theme, HUD state, popup, outcome, animation cadence, and negative contro
       vanish `0x67` ending `FACING_RIGHT=0`, and final Fairy -> Exit Door
       `0x2D+0x12`), plus 4 mandatory frame-stream negative controls.
 
+  V8. P3 Screen Transitions, Floor Banners, Hazard Cutscenes & Stat/Antidote UI
+      Animations + NCs (`FRAME-STREAM-EXACT`):
+      Loadout -> B1F banner (Avatar 0 Pentaro `0x4E+0x3F` & Avatar 1 Hinako
+      `0x4E+0x53`), Room-to-Room 30 Hz white fade, Stairs B1F -> B2F banner
+      (Avatar 0 `0x3F` & Avatar 1 `0x53`), Warp (`$20`, `0x4A`) fade, Hole
+      (`$0E`) non-lethal (`0x42->sink->B 2F->0x5C->shake->'4'`) & lethal
+      (`->0x00->0x3C->0x25`), Lava (`$19`, `0x00+0x49->96f sink->collapse->0x25`),
+      Game Over -> Guild white fade (`C=6`, `0x0F`), Stat Popup (`$C125=$0E`)
+      1-pt/16f roll-up/down (Heal `+4 HP`, Attack `+4 ATK`, Drop Sword `-1 ATK`
+      `0x39->0x64` + settled `0/23,040 px` + `A` dismiss blocked mid-rollup),
+      Antidote (`$02`) ~64f poison-icon cure countdown (`0x63` + settled
+      `0/23,040 px` + `A` dismiss blocked mid-countdown), plus 4 mandatory
+      frame-stream negative controls.
+
 Usage:
     python tools/verify_visual_parity.py
 """
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 from typing import Any, Callable
@@ -79,6 +94,7 @@ from typing import Any, Callable
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import diff_engine as de  # noqa: E402
 import frame_stream as fs  # noqa: E402
 import test_harness as th  # noqa: E402
 import verify_c_step3_2 as s32  # noqa: E402
@@ -1003,6 +1019,10 @@ def scenario_v6_p1_combat_and_death_streams(rec: th.CheckRecorder) -> None:
     c_systime_addr = det_syms["_sys_time"]
     c_slast_addr = det_syms["_g_sprite_last_vbl"]
     c_tlast_addr = det_syms["_g_tile_anim_last_vbl"]
+    c_mtick_addr = det_syms["_g_monster_anim_tick"]
+    c_systime_addr = det_syms["_sys_time"]
+    c_slast_addr = det_syms["_g_sprite_last_vbl"]
+    c_tlast_addr = det_syms["_g_tile_anim_last_vbl"]
 
     def _sync_cosmetic_clocks(asm: th.RomSession, c: th.RomSession) -> np.ndarray | None:
         # Match ASM's live monster idle phase ($C5C4 = slot 0 anim_state), reticule
@@ -1534,6 +1554,10 @@ def scenario_v7_p2_spell_item_and_fairy_streams(rec: th.CheckRecorder) -> None:
     c_systime_addr = det_syms["_sys_time"]
     c_slast_addr = det_syms["_g_sprite_last_vbl"]
     c_tlast_addr = det_syms["_g_tile_anim_last_vbl"]
+    c_mtick_addr = det_syms["_g_monster_anim_tick"]
+    c_systime_addr = det_syms["_sys_time"]
+    c_slast_addr = det_syms["_g_sprite_last_vbl"]
+    c_tlast_addr = det_syms["_g_tile_anim_last_vbl"]
 
     def _to_bcd(v: int) -> int:
         return ((v // 10) << 4) | (v % 10)
@@ -1856,33 +1880,42 @@ def scenario_v7_p2_spell_item_and_fairy_streams(rec: th.CheckRecorder) -> None:
                     cmp.summary,
                 )
 
-        # 7-4c: Flight ($0C) -> Lava ($19) direct-death handoff updates HUD HP to " 0" ([0x00, 0x9E]) during collapse+fade
+        # 7-4c: Flight ($0C) -> Lava ($19) full frame-stream parity (0x4F->0x00->0x49->0x00->0x3C->0x25, 0px!)
         with th.RomSession(th.ASM_DET_ROM_PATH, "v7_flv_a") as asm, th.RomSession(th.C_DET_ROM_PATH, "v7_flv_c") as c:
             ar, pr, pc, tbase, occ, orig_m0, orig_c0 = _setup_p2_room(asm, c)
             _set_tile(asm, c, ar, tbase, pr, pc + 2, 0x19)
-            asm.write_u8(0xC120, _to_bcd(1))
-            c.write_u8(det_layout.addr("stats.hp"), 1)
             _give_item0(asm, c, 0x0C)
             _clean_room_refresh(asm, c)
-            th.tap_c(c, det_layout, "a", acceptable_substates=(2,))
-            th.tap_c(c, det_layout, "a", acceptable_substates=(5,))
-            th.tap_c(c, det_layout, "a", acceptable_substates=(3,))
-            for _ in range(2):
-                th.tap_c(c, det_layout, "right", acceptable_substates=(3,))
+            for b, ast, cst in (("a", 2, 2), ("a", 3, 5), ("a", 8, 3), ("right", 8, 3), ("right", 8, 3)):
+                th.tap_asm(asm, b, acceptable_states=(ast,))
+                th.tap_c(c, det_layout, b, acceptable_substates=(cst,))
+            qmask = _sync_cosmetic_clocks(asm, c)
             c_hp_tiles: list[tuple[int, int]] = []
+            sa_lv = fs.capture_action_stream(
+                asm, "a", is_asm=True,
+                stop_predicate=fs.make_asm_dungeon_settled_predicate(expect_game_over=True),
+                max_frames=360, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
             sc_lv = fs.capture_action_stream(
                 c, "a", is_asm=False,
                 stop_predicate=fs.make_c_anim_settled_predicate(det_layout, c_anim_addr, expect_game_over=True),
-                max_frames=300, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+                max_frames=360, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
                 on_frame=lambda _r: c_hp_tiles.append((c.read_u8(0x9A02), c.read_u8(0x9A03))),
             )
-            collapse_slice = c_hp_tiles[sc_lv.onset_idx + 12 : sc_lv.onset_idx + 120]
+            gm_lv = vdp._game_over_vram_936f_mask(asm, c)
+            eff_lv = (qmask | gm_lv) if (qmask is not None and gm_lv is not None) else (qmask if qmask is not None else gm_lv)
+            cmp_lv = fs.compare_frame_streams(
+                sa_lv, sc_lv, case_name="v7_flight_lava", max_local_lag=4,
+                ignore_pixel_mask=eff_lv, allow_asm_lyc_split_y=112,
+                failure_root=th.FAILURE_ROOT / SUITE_NAME,
+            )
+            collapse_slice = c_hp_tiles[sc_lv.onset_idx + 100 : sc_lv.onset_idx + 220]
             all_zero_hp = bool(collapse_slice) and all(t == (0x00, 0x9E) for t in collapse_slice)
             rec.equiv(
-                "V7-4c Flight ($0C) -> Lava ($19) direct-death handoff: HUD HP=' 0' ([0x00, 0x9E]) during collapse+fade",
-                (sc_lv.settled, all_zero_hp, [s for _, s in sc_lv.sound_timeline]),
-                (True, True, [0x4F, 0x00, 0x3C, 0x25]),
-                f"dur={sc_lv.end_idx - sc_lv.onset_idx}f, sample={collapse_slice[:3]}",
+                "V7-4c Flight ($0C) -> Lava ($19) lava-burn & death handoff (0x4F->0x00->0x49->0x00->0x3C->0x25): 0px frame stream & HUD HP=' 0' match ASM",
+                (cmp_lv.ok, all_zero_hp, [s for _, s in cmp_lv.c_sounds]),
+                (True, True, [0x4F, 0x00, 0x49, 0x00, 0x3C, 0x25]),
+                cmp_lv.summary,
             )
 
         # 7-5a & 7-5b: Boulder ($05) placing boulder on floor & filling TILE_HOLE=0x0E (0x47, 32-tick shake)
@@ -2278,6 +2311,1066 @@ def scenario_v7_p2_spell_item_and_fairy_streams(rec: th.CheckRecorder) -> None:
         )
 
 
+def scenario_v8_p3_transitions_and_ui_streams(rec: th.CheckRecorder) -> None:
+    """V8: P3 Screen Transitions, Floor Banners, Hazard Cutscenes & Stat/Antidote UI Streams."""
+    print("\n=== Visual Parity V8: P3 Screen Transitions, Banners, Hazards & Stat/Antidote UI ===")
+    det_layout = th.GameModelLayout.load(th.C_DET_ROM_PATH, th.C_DET_NOI_PATH)
+    det_syms = th.load_noi_symbols(th.C_DET_NOI_PATH)
+    c_play_addr = det_syms["_sound_driver_play"]
+    c_anim_addr = det_syms["_g_anim_active"]
+    c_c259_addr = det_syms["_g_tile_anim_c259"]
+    c_c25c_addr = det_syms["_g_tile_anim_c25c"]
+    c_c25d_addr = det_syms["_g_tile_anim_c25d"]
+    c_mtick_addr = det_syms["_g_monster_anim_tick"]
+    c_systime_addr = det_syms["_sys_time"]
+    c_slast_addr = det_syms["_g_sprite_last_vbl"]
+    c_tlast_addr = det_syms["_g_tile_anim_last_vbl"]
+
+    def _to_bcd(v: int) -> int:
+        return ((v // 10) << 4) | (v % 10)
+
+    def _clear_all_mons(asm: th.RomSession, c: th.RomSession) -> None:
+        for i in range(36 * 16):
+            asm.write_u8(0xC5C0 + i, 0)
+        rc = asm.read_u8(0xC421)
+        for rid in range(1, rc + 1):
+            occ = asm.read_u16_le(0x2059 + rid * 2)
+            for r in range(8):
+                for col in range(10):
+                    if asm.read_u8(occ + r * 32 + col) >= 2:
+                        asm.write_u8(occ + r * 32 + col, 0)
+        c.write_bytes(
+            det_layout.monster_field_addr(0, "class_id"),
+            bytes(36 * det_layout.monster_stride),
+        )
+
+    def _set_tile(asm: th.RomSession, c: th.RomSession, ar: int, r: int, col: int, tid: int) -> None:
+        tbase = asm.read_u16_le(0x2047 + ar * 2)
+        asm.write_u8(tbase + r * 32 + col, tid)
+        c.write_u8(det_layout.room_field_addr(ar - 1, "tiles") + r * 10 + col, tid)
+
+    def _refresh_room(asm: th.RomSession, c: th.RomSession) -> None:
+        th.tap_asm(asm, "start", acceptable_states=(0x0F,))
+        th.tap_asm(asm, "b", acceptable_states=(1,))
+        th.tap_c(c, det_layout, "start", acceptable_substates=(7,))
+        th.tap_c(c, det_layout, "b", acceptable_substates=(0,))
+
+    def _sync_clocks(asm: th.RomSession, c: th.RomSession) -> None:
+        asm.write_u8(0xC23B, 1)
+        asm.write_u8(0xC033, 0)
+        asm.write_u8(0xC259, 0)
+        asm.write_u8(0xC25C, 0)
+        c.write_u8(c_mtick_addr, 0)
+        c.write_u8(c_c259_addr, 0)
+        c.write_u8(c_c25c_addr, 0)
+        new_st = c.read_u16_le(c_systime_addr) & 0xFF00
+        for ad in (c_systime_addr, c_slast_addr, c_tlast_addr):
+            c.write_bytes(ad, bytes([new_st & 0xFF, (new_st >> 8) & 0xFF]))
+        asm.tick(4)
+        c.tick(4)
+        if asm.read_u8(0xC025) != 0:
+            asm.tick(1)
+        asm.write_u8(0xC23B, 0)
+        asm.write_u8(0xC033, 0)
+        cur_st = c.read_u16_le(c_systime_addr)
+        for ad in (c_slast_addr, c_tlast_addr):
+            c.write_bytes(ad, bytes([cur_st & 0xFF, (cur_st >> 8) & 0xFF]))
+        c.write_u8(c_c259_addr, asm.read_u8(0xC259))
+        c.write_u8(c_c25c_addr, asm.read_u8(0xC25C))
+        c.write_u8(c_c25d_addr, asm.read_u8(0xC25D))
+        for addr in (0x9310, 0x9320, 0x9480, 0x95F0):
+            c.write_bytes(addr, asm.read_bytes(addr, 16))
+
+    saved_r2r: tuple[fs.FrameStream, fs.FrameStream, np.ndarray | None] | None = None
+    saved_stairs: tuple[fs.FrameStream, fs.FrameStream, np.ndarray | None] | None = None
+    saved_heal: tuple[fs.FrameStream, fs.FrameStream] | None = None
+    saved_antidote: tuple[fs.FrameStream, fs.FrameStream] | None = None
+
+    with rec.scenario("v8_p3_transitions_and_ui_streams", mandatory=True, min_assertions=37):
+        # 8-0: Automated Cross-Bank ROM Reference Audit (Banks 14-18 across all built ROMs)
+        c_src_dir = th.REPO_ROOT / "c_src"
+        cross_bank_bad: list[tuple[str, int, str, int, str]] = []
+        audited_builds = 0
+        for prefix, bdir in (
+            ("cave_noire_c", "build"),
+            ("cave_noire_c_deterministic", "build_det"),
+            ("cave_noire_c_autoplay", "build_autoplay"),
+        ):
+            noi_p = c_src_dir / f"{prefix}.noi"
+            if not noi_p.exists():
+                continue
+            sym_bank: dict[str, tuple[int, int]] = {}
+            for line in noi_p.read_text(encoding="utf-8", errors="replace").splitlines():
+                m = re.match(r"^DEF\s+(\S+)\s+0x([0-9A-Fa-f]+)", line)
+                if m:
+                    val = int(m.group(2), 16)
+                    sym_bank[m.group(1)] = ((val >> 16) & 0xFF, val & 0xFFFF)
+            obj_specs = (
+                (c_src_dir / bdir / "dungeon_overlay.o", 14),
+                (c_src_dir / bdir / "sound_gb.o", 15),
+                (c_src_dir / bdir / "anim_gb.o", 16),
+                (c_src_dir / bdir / "anim_items_gb.o", 17),
+                (c_src_dir / bdir / "anim_trans_gb.o", 18),
+            )
+            if not all(op.exists() for op, _ in obj_specs):
+                continue
+            audited_builds += 1
+            for op, exp_bank in obj_specs:
+                for line in op.read_text(encoding="utf-8", errors="replace").splitlines():
+                    m = re.match(r"^S\s+(\S+)\s+Ref", line)
+                    if m and m.group(1) in sym_bank:
+                        b, a = sym_bank[m.group(1)]
+                        if 0x4000 <= a < 0x8000 and b != exp_bank:
+                            cross_bank_bad.append((f"{prefix}:{op.name}", exp_bank, m.group(1), b, hex(a)))
+        rec.exact(
+            "V8-0 Cross-Bank ROM Reference Audit (Banks 14-18 across built GBDK ROMs): 0 illegal cross-bank refs",
+            (audited_builds >= 2, len(cross_bank_bad)),
+            (True, 0),
+            f"audited_builds={audited_builds}, bad={cross_bank_bad[:4]}",
+        )
+
+        # 8-1a & 8-1b: Loadout -> B1F Banner (Avatar 0 Pentaro 0x3F & Avatar 1 Hinako 0x53 + 0x4E)
+        for av, exp_jingle in ((0, 0x3F), (1, 0x53)):
+            with th.RomSession(th.ASM_DET_ROM_PATH, f"v8_b1f_a_{av}") as asm, th.RomSession(
+                th.C_DET_ROM_PATH, f"v8_b1f_c_{av}"
+            ) as c:
+                th.boot_asm_to_guild(asm)
+                th.boot_c_to_guild(c, det_layout)
+                if av != 0:
+                    asm.write_u8(0xC127, av)
+                    c.write_u8(det_layout.addr("profile.avatar"), av)
+                asm.tap("a", 6, 40)
+                c.tap("a", 6, 25)
+                asm.replay(s32.QUEST_MAP_STEPS[1])
+                c.replay(s32.QUEST_MAP_STEPS[1])
+                asm.replay([("a", 6, 25), ("a", 6, 35), ("a", 6, 45), ("a", 6, 45), ("wait", 260)])
+                c.replay([("a", 6, 20), ("a", 6, 25), ("a", 6, 25), ("a", 6, 25), ("wait", 240)])
+                th.seed_asm_rng(asm, 0x1991, reason=f"V8 Loadout->B1F Av{av}")
+                th.seed_c_rng(c, det_layout, 0x1991, reason=f"V8 Loadout->B1F Av{av}")
+                sa = fs.capture_action_stream(
+                    asm, "a", is_asm=True,
+                    stop_predicate=fs.make_asm_dungeon_settled_predicate(),
+                    max_frames=360, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+                )
+                sc = fs.capture_action_stream(
+                    c, "a", is_asm=False,
+                    stop_predicate=fs.make_c_anim_settled_predicate(det_layout, c_anim_addr),
+                    max_frames=360, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+                )
+                qmask = vdp._warp_ff_vram_9497_mask(asm, c)
+                cmp = fs.compare_frame_streams(
+                    sa, sc, case_name=f"v8_loadout_b1f_av{av}", max_local_lag=4,
+                    ignore_pixel_mask=qmask, failure_root=th.FAILURE_ROOT / SUITE_NAME,
+                )
+                rec.equiv(
+                    f"V8-1 Loadout->B1F Banner Av{av} (0x2C->0x4E->0x{exp_jingle:02X}->0x2C->0x14): 0px frame stream matches ASM",
+                    (cmp.ok, [s for _, s in cmp.c_sounds]),
+                    (True, [0x2C, 0x4E, exp_jingle, 0x2C, 0x14]),
+                    cmp.summary,
+                )
+
+        # 8-2: Room-to-Room 30 Hz white palette fade-out -> room swap -> fade-in (Q1 L1 F2 seed 0x0C00)
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v8_r2r_a") as asm, th.RomSession(
+            th.C_DET_ROM_PATH, "v8_r2r_c"
+        ) as c:
+            s32.enter_asm_dungeon(asm, 1, 2, 0x0C00, quest_level=1)
+            th.wait_asm_ready(asm, (1,), 180)
+            s32.enter_c_dungeon(c, det_layout, 1, 2, 0x0C00, quest_level=1)
+            _clear_all_mons(asm, c)
+            ar = c.read_u8(det_layout.addr("dungeon.active_room"))
+            croom = det_layout.room_field_addr(ar - 1, "tiles")
+            grid = [[c.read_u8(croom + r * 10 + col) for col in range(10)] for r in range(8)]
+            pr = c.read_u8(det_layout.addr("dungeon.player_row"))
+            pc = c.read_u8(det_layout.addr("dungeon.player_col"))
+            ok_t = (0x09, 0x13, 0x15, 0x16, 0x17, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29)
+            goals: dict[tuple[int, int], str] = {}
+            for col in range(10):
+                if grid[0][col] in ok_t: goals[(0, col)] = "up"
+                if grid[7][col] in ok_t: goals[(7, col)] = "down"
+            for r in range(8):
+                if grid[r][0] in ok_t: goals[(r, 0)] = "left"
+                if grid[r][9] in ok_t: goals[(r, 9)] = "right"
+            from collections import deque
+            q = deque([(pr, pc, [])])
+            seen = {(pr, pc)}
+            path, exit_btn = None, None
+            while q:
+                rr, cc, p = q.popleft()
+                if (rr, cc) in goals:
+                    path, exit_btn = p, goals[(rr, cc)]
+                    break
+                for dr2, dc2, dn in ((-1, 0, "up"), (1, 0, "down"), (0, -1, "left"), (0, 1, "right")):
+                    nr, nc = rr + dr2, cc + dc2
+                    if 0 <= nr < 8 and 0 <= nc < 10 and (nr, nc) not in seen and grid[nr][nc] in ok_t:
+                        seen.add((nr, nc))
+                        q.append((nr, nc, p + [dn]))
+            assert path is not None and exit_btn is not None
+            for step_btn in path:
+                th.tap_asm(asm, step_btn, acceptable_states=(1,))
+                th.tap_c(c, det_layout, step_btn, acceptable_substates=(0,))
+            _sync_clocks(asm, c)
+            sa = fs.capture_action_stream(
+                asm, exit_btn, is_asm=True,
+                stop_predicate=fs.make_asm_dungeon_settled_predicate(),
+                max_frames=160, c_sound_play_addr=c_play_addr, onset_mode="first_change",
+            )
+            sc = fs.capture_action_stream(
+                c, exit_btn, is_asm=False,
+                stop_predicate=fs.make_c_anim_settled_predicate(det_layout, c_anim_addr),
+                max_frames=160, c_sound_play_addr=c_play_addr, onset_mode="first_change",
+            )
+            qmask = vdp._warp_ff_vram_9497_mask(asm, c)
+            saved_r2r = (sa, sc, qmask)
+            cmp = fs.compare_frame_streams(
+                sa, sc, case_name="v8_room_to_room_fade", max_local_lag=4,
+                ignore_pixel_mask=qmask, allow_asm_lyc_split_y=112,
+                failure_root=th.FAILURE_ROOT / SUITE_NAME,
+            )
+            pals_seen = {fr.bgp for fr in sc.active_frames}
+            rec.equiv(
+                "V8-2 Room-to-Room 30Hz white palette fade (E4->90->40->00->swap->40->90->E4): 0px frame stream matches ASM",
+                (cmp.ok, {0xE4, 0x90, 0x40, 0x00}.issubset(pals_seen)),
+                (True, True),
+                cmp.summary,
+            )
+
+        # 8-3a & 8-3b: Stairs Descent B1F -> B2F Banner (Avatar 0 0x3F & Avatar 1 0x53)
+        for av, exp_jingle in ((0, 0x3F), (1, 0x53)):
+            with th.RomSession(th.ASM_DET_ROM_PATH, f"v8_st_a_{av}") as asm, th.RomSession(
+                th.C_DET_ROM_PATH, f"v8_st_c_{av}"
+            ) as c:
+                s32.enter_asm_dungeon(asm, 1, 1, 0x1991, quest_level=1)
+                th.wait_asm_ready(asm, (1,), 180)
+                s32.enter_c_dungeon(c, det_layout, 1, 1, 0x1991, quest_level=1)
+                _clear_all_mons(asm, c)
+                asm.write_u8(0xC127, av)
+                c.write_u8(det_layout.addr("profile.avatar"), av)
+                ar = asm.read_u8(0xC500); pr = asm.read_u8(0xC503); pc = asm.read_u8(0xC504)
+                _set_tile(asm, c, ar, pr - 1, pc, 0x10)
+                _refresh_room(asm, c)
+                th.tap_asm(asm, "up", acceptable_states=(1,))
+                th.tap_c(c, det_layout, "up", acceptable_substates=(0,))
+                th.seed_asm_rng(asm, 0x2222, reason=f"V8 Stairs Av{av}")
+                th.seed_c_rng(c, det_layout, 0x2222, reason=f"V8 Stairs Av{av}")
+                _sync_clocks(asm, c)
+                sa = fs.capture_action_stream(
+                    asm, "a", is_asm=True,
+                    stop_predicate=lambda s, n: n >= 120 and s.read_u8(0xC008) == 8 and s.read_u8(0xC125) == 1 and s.read_u8(0xC104) == 2 and s.read_u8(0xFF47) == 0xE4,
+                    max_frames=260, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+                )
+                sc = fs.capture_action_stream(
+                    c, "a", is_asm=False,
+                    stop_predicate=lambda s, n: n >= 120 and s.read_u8(det_layout.addr("current_floor")) == 2 and s.read_u8(c_anim_addr) == 0 and s.read_u8(0xFF47) == 0xE4,
+                    max_frames=260, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+                )
+                qmask = vdp._warp_ff_vram_9497_mask(asm, c)
+                if av == 0:
+                    saved_stairs = (sa, sc, qmask)
+                cmp = fs.compare_frame_streams(
+                    sa, sc, case_name=f"v8_stairs_av{av}", max_local_lag=4,
+                    ignore_pixel_mask=qmask, failure_root=th.FAILURE_ROOT / SUITE_NAME,
+                )
+                rec.equiv(
+                    f"V8-3 Stairs B1F->B2F Banner Av{av} (0x{exp_jingle:02X}, 120f 'B 2F'): 0px frame stream matches ASM",
+                    (cmp.ok, [s for _, s in cmp.c_sounds]),
+                    (True, [exp_jingle]),
+                    cmp.summary,
+                )
+
+        # 8-4: Warp ($20) 30 Hz white palette fade (0x4A, natural warp on Q1 L1 F2 seed 0x0105)
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v8_wp_a") as asm, th.RomSession(
+            th.C_DET_ROM_PATH, "v8_wp_c"
+        ) as c:
+            s32.enter_asm_dungeon(asm, 1, 2, 0x0105, quest_level=1)
+            th.wait_asm_ready(asm, (1,), 180)
+            s32.enter_c_dungeon(c, det_layout, 1, 2, 0x0105, quest_level=1)
+            _clear_all_mons(asm, c)
+            ar = c.read_u8(det_layout.addr("dungeon.active_room"))
+            croom = det_layout.room_field_addr(ar - 1, "tiles")
+            grid = [[c.read_u8(croom + r * 10 + col) for col in range(10)] for r in range(8)]
+            pr = c.read_u8(det_layout.addr("dungeon.player_row"))
+            pc = c.read_u8(det_layout.addr("dungeon.player_col"))
+            wr, wc = next((r, col) for r in range(8) for col in range(10) if grid[r][col] == 0x20)
+            from collections import deque
+            q = deque([(pr, pc, [])])
+            seen = {(pr, pc)}
+            wpath = None
+            while q:
+                rr, cc, p = q.popleft()
+                if (rr, cc) == (wr, wc):
+                    wpath = p
+                    break
+                for dr2, dc2, dn in ((-1, 0, "up"), (1, 0, "down"), (0, -1, "left"), (0, 1, "right")):
+                    nr, nc = rr + dr2, cc + dc2
+                    if 0 <= nr < 8 and 0 <= nc < 10 and (nr, nc) not in seen and grid[nr][nc] in (0x09, 0x20):
+                        seen.add((nr, nc))
+                        q.append((nr, nc, p + [dn]))
+            assert wpath is not None
+            for step_btn in wpath:
+                th.tap_asm(asm, step_btn, acceptable_states=(1,))
+                th.tap_c(c, det_layout, step_btn, acceptable_substates=(0,))
+            _sync_clocks(asm, c)
+            sa = fs.capture_action_stream(
+                asm, "a", is_asm=True,
+                stop_predicate=lambda s, n: n >= 40 and s.read_u8(0xC008) == 8 and s.read_u8(0xC125) == 1 and s.read_u8(0xC500) == 2 and s.read_u8(0xFF47) == 0xE4,
+                max_frames=160, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
+            sc = fs.capture_action_stream(
+                c, "a", is_asm=False,
+                stop_predicate=lambda s, n: n >= 40 and s.read_u8(det_layout.addr("dungeon.active_room")) == 2 and s.read_u8(c_anim_addr) == 0 and s.read_u8(0xFF47) == 0xE4,
+                max_frames=160, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
+            qmask = vdp._warp_ff_vram_9497_mask(asm, c)
+            cmp = fs.compare_frame_streams(
+                sa, sc, case_name="v8_warp_fade", max_local_lag=4,
+                ignore_pixel_mask=qmask, allow_asm_lyc_split_y=112,
+                failure_root=th.FAILURE_ROOT / SUITE_NAME,
+            )
+            rec.equiv(
+                "V8-4 Warp ($20) 30Hz white palette fade (0x4A): 0px frame stream matches ASM",
+                (cmp.ok, [s for _, s in cmp.c_sounds]),
+                (True, [0x4A]),
+                cmp.summary,
+            )
+
+        # 8-5a & 8-5b: Hole ($0E) non-lethal (HP 10->6) & lethal (HP 4->0 -> Floor 2 death)
+        for label_suf, start_hp, expect_go, exp_snds in (
+            ("non_lethal", 10, False, [0x42, 0x5C]),
+            ("lethal", 4, True, [0x42, 0x5C, 0x00, 0x3C, 0x25]),
+        ):
+            with th.RomSession(th.ASM_DET_ROM_PATH, f"v8_hl_{label_suf}_a") as asm, th.RomSession(
+                th.C_DET_ROM_PATH, f"v8_hl_{label_suf}_c"
+            ) as c:
+                s32.enter_asm_dungeon(asm, 1, 1, 0x1991, quest_level=1)
+                th.wait_asm_ready(asm, (1,), 180)
+                s32.enter_c_dungeon(c, det_layout, 1, 1, 0x1991, quest_level=1)
+                _clear_all_mons(asm, c)
+                asm.write_u8(0xC120, _to_bcd(start_hp))
+                c.write_u8(det_layout.addr("stats.hp"), start_hp)
+                ar = asm.read_u8(0xC500); pr = asm.read_u8(0xC503); pc = asm.read_u8(0xC504)
+                _set_tile(asm, c, ar, pr - 1, pc, 0x0E)
+                _refresh_room(asm, c)
+                th.seed_asm_rng(asm, 0x3333, reason=f"V8 Hole {label_suf}")
+                th.seed_c_rng(c, det_layout, 0x3333, reason=f"V8 Hole {label_suf}")
+                _sync_clocks(asm, c)
+                sa = fs.capture_action_stream(
+                    asm, "up", is_asm=True,
+                    stop_predicate=(
+                        fs.make_asm_dungeon_settled_predicate(expect_game_over=True)
+                        if expect_go
+                        else (lambda s, n: n >= 260 and s.read_u8(0xC008) == 8 and s.read_u8(0xC125) == 1 and s.read_u8(0xC104) == 2)
+                    ),
+                    max_frames=700, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+                )
+                sc = fs.capture_action_stream(
+                    c, "up", is_asm=False,
+                    stop_predicate=(
+                        fs.make_c_anim_settled_predicate(det_layout, c_anim_addr, expect_game_over=True)
+                        if expect_go
+                        else (lambda s, n: n >= 260 and s.read_u8(det_layout.addr("current_floor")) == 2 and s.read_u8(c_anim_addr) == 0)
+                    ),
+                    max_frames=700, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+                )
+                qmask = vdp._warp_ff_vram_9497_mask(asm, c)
+                gmask = vdp._game_over_vram_936f_mask(asm, c) if expect_go else None
+                eff = qmask | gmask if (qmask is not None and gmask is not None) else (qmask if qmask is not None else gmask)
+                cmp = fs.compare_frame_streams(
+                    sa, sc, case_name=f"v8_hole_{label_suf}", max_local_lag=4,
+                    ignore_pixel_mask=eff, allow_asm_lyc_split_y=112 if expect_go else None,
+                    failure_root=th.FAILURE_ROOT / SUITE_NAME,
+                )
+                pause_ok = abs(sa.onset_idx - sc.onset_idx) <= 2
+                rec.equiv(
+                    f"V8-5 Hole ($0E) {label_suf} ({[hex(x) for x in exp_snds]}, pause ASM={sa.onset_idx}f/C={sc.onset_idx}f): 0px frame stream matches ASM",
+                    (cmp.ok, pause_ok, [s for _, s in cmp.c_sounds]),
+                    (True, True, exp_snds),
+                    cmp.summary,
+                )
+
+        # 8-6a & 8-6b: Lava ($19) burn -> sink -> hidden-player death -> Game Over, then Game Over -> Guild fade
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v8_lv_a") as asm, th.RomSession(
+            th.C_DET_ROM_PATH, "v8_lv_c"
+        ) as c:
+            s32.enter_asm_dungeon(asm, 1, 1, 0x1991, quest_level=1)
+            th.wait_asm_ready(asm, (1,), 180)
+            s32.enter_c_dungeon(c, det_layout, 1, 1, 0x1991, quest_level=1)
+            _clear_all_mons(asm, c)
+            ar = asm.read_u8(0xC500); pr = asm.read_u8(0xC503); pc = asm.read_u8(0xC504)
+            _set_tile(asm, c, ar, pr - 1, pc, 0x19)
+            _refresh_room(asm, c)
+            _sync_clocks(asm, c)
+            sa = fs.capture_action_stream(
+                asm, "up", is_asm=True,
+                stop_predicate=fs.make_asm_dungeon_settled_predicate(expect_game_over=True),
+                max_frames=360, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
+            sc = fs.capture_action_stream(
+                c, "up", is_asm=False,
+                stop_predicate=fs.make_c_anim_settled_predicate(det_layout, c_anim_addr, expect_game_over=True),
+                max_frames=360, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
+            qmask = vdp._warp_ff_vram_9497_mask(asm, c)
+            gmask = vdp._game_over_vram_936f_mask(asm, c)
+            eff = qmask | gmask if (qmask is not None and gmask is not None) else (qmask if qmask is not None else gmask)
+            cmp = fs.compare_frame_streams(
+                sa, sc, case_name="v8_lava_burn_death", max_local_lag=4,
+                ignore_pixel_mask=eff, allow_asm_lyc_split_y=112,
+                failure_root=th.FAILURE_ROOT / SUITE_NAME,
+            )
+            rec.equiv(
+                "V8-6a Lava ($19) burn (0x00->0x49->96f sink->hidden-player collapse->0x25): 0px frame stream matches ASM",
+                (cmp.ok, [s for _, s in cmp.c_sounds]),
+                (True, [0x00, 0x49, 0x00, 0x3C, 0x25]),
+                cmp.summary,
+            )
+
+            asm.tick(8)
+            c.tick(8)
+            sa_g = fs.capture_action_stream(
+                asm, "a", is_asm=True,
+                stop_predicate=lambda s, n: n >= 10 and s.read_u8(0xC008) == 4 and s.read_u8(0xC009) == 2 and s.read_u8(0xFF47) == 0xE4,
+                max_frames=120, c_sound_play_addr=c_play_addr, onset_mode="first_change",
+            )
+            sc_g = fs.capture_action_stream(
+                c, "a", is_asm=False,
+                stop_predicate=lambda s, n: n >= 10 and s.read_u8(det_layout.addr("scene")) == 1 and s.read_u8(c_anim_addr) == 0 and s.read_u8(0xFF47) == 0xE4,
+                max_frames=120, c_sound_play_addr=c_play_addr, onset_mode="first_change",
+            )
+            cmp_g = fs.compare_frame_streams(
+                sa_g, sc_g, case_name="v8_game_over_to_guild_fade", max_local_lag=4,
+                ignore_pixel_mask=gmask, allow_asm_lyc_split_y=112,
+                failure_root=th.FAILURE_ROOT / SUITE_NAME,
+            )
+            rec.equiv(
+                "V8-6b Game Over -> Guild C=6 white fade (0x0F Guild BGM): 0px frame stream matches ASM",
+                (cmp_g.ok, [s for _, s in cmp_g.c_sounds]),
+                (True, [0x0F]),
+                cmp_g.summary,
+            )
+
+        # 8-7a: Stat Popup Heal ($01, +4 HP 5->9) 1-pt/16f roll-up + settled 0px + A-blocked check
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v8_sph_a") as asm, th.RomSession(
+            th.C_DET_ROM_PATH, "v8_sph_c"
+        ) as c:
+            s32.enter_asm_dungeon(asm, 1, 1, 0x1991, quest_level=1)
+            th.wait_asm_ready(asm, (1,), 180)
+            s32.enter_c_dungeon(c, det_layout, 1, 1, 0x1991, quest_level=1)
+            _clear_all_mons(asm, c)
+            asm.write_u8(0xC120, _to_bcd(5))
+            c.write_u8(det_layout.addr("stats.hp"), 5)
+            asm.write_u8(0xC140, 0x01)
+            c.write_u8(det_layout.addr("inventory"), 0x01)
+            th.tap_asm(asm, "a", acceptable_states=(2,))
+            th.tap_asm(asm, "a", acceptable_states=(3,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(2,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(5,))
+            asm.tick(8); c.tick(8)
+            sa = fs.capture_action_stream(
+                asm, "a", is_asm=True,
+                stop_predicate=lambda s, n: n >= 80 and s.read_u8(0xC125) == 0x0E and s.read_u8(0xC51A) == s.read_u8(0xC120),
+                max_frames=220, c_sound_play_addr=c_play_addr, onset_mode="first_change",
+            )
+            sc = fs.capture_action_stream(
+                c, "a", is_asm=False,
+                stop_predicate=lambda s, n: n >= 80 and s.read_u8(det_layout.addr("combat.substate")) == 6 and s.read_u8(c_anim_addr) == 0,
+                max_frames=220, c_sound_play_addr=c_play_addr, onset_mode="first_change",
+            )
+            saved_heal = (sa, sc)
+            cmp = fs.compare_frame_streams(
+                sa, sc, case_name="v8_stat_popup_heal", max_local_lag=4,
+                failure_root=th.FAILURE_ROOT / SUITE_NAME,
+            )
+            rec.equiv(
+                "V8-7a Stat Popup Heal ($01, 5->9, 1-pt/16f roll-up, 0x63x4): 0px frame stream matches ASM",
+                (cmp.ok, [s for _, s in cmp.c_sounds]),
+                (True, [0x63, 0x63, 0x63, 0x63]),
+                cmp.summary,
+            )
+            _assert_fb_zero(rec, "V8-7a Stat Popup Heal settled framebuffer", asm, c, phase="v8_stat_heal_settled")
+
+        # 8-7a2: Verify A/B dismiss is strictly blocked during Stat Popup roll-up & succeeds once settled
+        with th.RomSession(th.C_DET_ROM_PATH, "v8_sph_blk") as c:
+            s32.enter_c_dungeon(c, det_layout, 1, 1, 0x1991, quest_level=1)
+            c.write_bytes(det_layout.monster_field_addr(0, "class_id"), bytes(36 * det_layout.monster_stride))
+            c.write_u8(det_layout.addr("stats.hp"), 5)
+            c.write_u8(det_layout.addr("inventory"), 0x01)
+            th.tap_c(c, det_layout, "a", acceptable_substates=(2,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(5,))
+            c.tap("a", 5, 35)  # mid-rollup (~40f < 120f)
+            still_anim = c.read_u8(c_anim_addr) != 0 and c.read_u8(det_layout.addr("combat.substate")) == 6
+            c.tap("a", 5, 10)  # attempt premature dismiss at ~45f
+            blocked_mid = c.read_u8(det_layout.addr("combat.substate")) == 6 and c.read_u8(c_anim_addr) != 0
+            c.tick(90)  # settle roll-up
+            settled_ok = c.read_u8(c_anim_addr) == 0 and c.read_u8(det_layout.addr("combat.substate")) == 6
+            th.tap_c(c, det_layout, "a", acceptable_substates=(0,))
+            dismissed_ok = c.read_u8(det_layout.addr("combat.substate")) == 0
+            rec.exact(
+                "V8-7a2 Stat Popup roll-up blocks premature A dismiss until settled, then dismisses cleanly",
+                (still_anim, blocked_mid, settled_ok, dismissed_ok),
+                (True, True, True, True),
+            )
+
+        # 8-7b: Stat Popup Attack ($08, +4 ATK) 1-pt/16f roll-up + settled 0px
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v8_spa_a") as asm, th.RomSession(
+            th.C_DET_ROM_PATH, "v8_spa_c"
+        ) as c:
+            s32.enter_asm_dungeon(asm, 1, 1, 0x1991, quest_level=1)
+            th.wait_asm_ready(asm, (1,), 180)
+            s32.enter_c_dungeon(c, det_layout, 1, 1, 0x1991, quest_level=1)
+            _clear_all_mons(asm, c)
+            asm.write_u8(0xC140, 0x08)
+            c.write_u8(det_layout.addr("inventory"), 0x08)
+            th.seed_asm_rng(asm, 0x0103, reason="V8 Stat Attack")
+            th.seed_c_rng(c, det_layout, 0x0103, reason="V8 Stat Attack")
+            th.tap_asm(asm, "a", acceptable_states=(2,))
+            th.tap_asm(asm, "a", acceptable_states=(3,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(2,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(5,))
+            asm.tick(8); c.tick(8)
+            sa = fs.capture_action_stream(
+                asm, "a", is_asm=True,
+                stop_predicate=lambda s, n: n >= 80 and s.read_u8(0xC125) == 0x0E and s.read_u8(0xC51A) == s.read_u8(0xC129),
+                max_frames=220, c_sound_play_addr=c_play_addr, onset_mode="first_change",
+            )
+            sc = fs.capture_action_stream(
+                c, "a", is_asm=False,
+                stop_predicate=lambda s, n: n >= 80 and s.read_u8(det_layout.addr("combat.substate")) == 6 and s.read_u8(c_anim_addr) == 0,
+                max_frames=220, c_sound_play_addr=c_play_addr, onset_mode="first_change",
+            )
+            cmp = fs.compare_frame_streams(
+                sa, sc, case_name="v8_stat_popup_attack", max_local_lag=4,
+                failure_root=th.FAILURE_ROOT / SUITE_NAME,
+            )
+            rec.equiv(
+                "V8-7b Stat Popup Attack ($08, +4 ATK 1-pt/16f roll-up, 0x63x4): 0px frame stream matches ASM",
+                (cmp.ok, [s for _, s in cmp.c_sounds]),
+                (True, [0x63, 0x63, 0x63, 0x63]),
+                cmp.summary,
+            )
+            _assert_fb_zero(rec, "V8-7b Stat Popup Attack settled framebuffer", asm, c, phase="v8_stat_atk_settled")
+
+        # 8-7c: Stat Popup Drop Sword ($18, -1 ATK decrement 0x39->0x64) + settled 0px
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v8_spd_a") as asm, th.RomSession(
+            th.C_DET_ROM_PATH, "v8_spd_c"
+        ) as c:
+            s32.enter_asm_dungeon(asm, 1, 1, 0x1991, quest_level=1)
+            th.wait_asm_ready(asm, (1,), 180)
+            s32.enter_c_dungeon(c, det_layout, 1, 1, 0x1991, quest_level=1)
+            _clear_all_mons(asm, c)
+            base_atk = c.read_u8(det_layout.addr("stats.attack"))
+            asm.write_u8(0xC140, 0x18); asm.write_u8(0xC12D, 1); asm.write_u8(0xC129, _to_bcd(base_atk + 1))
+            c.write_u8(det_layout.addr("inventory"), 0x18); c.write_u8(det_layout.addr("combat.sword_bonus"), 1)
+            th.tap_asm(asm, "a", acceptable_states=(2,))
+            th.tap_asm(asm, "right", acceptable_states=(2,))
+            th.tap_asm(asm, "a", acceptable_states=(3,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(2,))
+            th.tap_c(c, det_layout, "right", acceptable_substates=(2,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(5,))
+            asm.tick(8); c.tick(8)
+            sa = fs.capture_action_stream(
+                asm, "a", is_asm=True,
+                stop_predicate=lambda s, n: n >= 70 and s.read_u8(0xC125) == 0x0E and s.read_u8(0xC51A) == s.read_u8(0xC129),
+                max_frames=220, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
+            sc = fs.capture_action_stream(
+                c, "a", is_asm=False,
+                stop_predicate=lambda s, n: n >= 65 and s.read_u8(det_layout.addr("combat.substate")) == 6 and s.read_u8(c_anim_addr) == 0,
+                max_frames=220, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
+            cmp = fs.compare_frame_streams(
+                sa, sc, case_name="v8_stat_popup_drop_sword", max_local_lag=4,
+                failure_root=th.FAILURE_ROOT / SUITE_NAME,
+            )
+            rec.equiv(
+                "V8-7c Stat Popup Drop Sword ($18, -1 ATK decrement, 0x39->0x64): 0px frame stream matches ASM",
+                (cmp.ok, [s for _, s in cmp.c_sounds]),
+                (True, [0x39, 0x64]),
+                cmp.summary,
+            )
+            _assert_fb_zero(rec, "V8-7c Stat Popup Drop Sword settled framebuffer", asm, c, phase="v8_stat_drop_settled")
+
+        # 8-8: Antidote ($02) ~64f poison-icon cure countdown ($1A/$1C -> $16/$18, 0x63) + settled 0px + A-blocked check
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v8_an_a") as asm, th.RomSession(
+            th.C_DET_ROM_PATH, "v8_an_c"
+        ) as c:
+            s32.enter_asm_dungeon(asm, 1, 1, 0x1991, quest_level=1)
+            th.wait_asm_ready(asm, (1,), 180)
+            s32.enter_c_dungeon(c, det_layout, 1, 1, 0x1991, quest_level=1)
+            _clear_all_mons(asm, c)
+            asm.write_u8(0xC131, 5); asm.write_u8(0xC12B, 1); asm.write_u8(0xC140, 0x02)
+            c.write_u8(det_layout.addr("combat.poison_turns"), 5); c.write_u8(det_layout.addr("inventory"), 0x02)
+            th.tap_asm(asm, "a", acceptable_states=(2,))
+            th.tap_asm(asm, "a", acceptable_states=(3,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(2,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(5,))
+            asm.tick(8); c.tick(8)
+            sa = fs.capture_action_stream(
+                asm, "a", is_asm=True,
+                stop_predicate=lambda s, n: n >= 65 and s.read_u8(0xC125) == 0x0E and s.read_u8(0xC12B) == 0,
+                max_frames=180, c_sound_play_addr=c_play_addr, onset_mode="first_change",
+            )
+            sc = fs.capture_action_stream(
+                c, "a", is_asm=False,
+                stop_predicate=lambda s, n: n >= 60 and s.read_u8(det_layout.addr("combat.substate")) == 6 and s.read_u8(c_anim_addr) == 0,
+                max_frames=180, c_sound_play_addr=c_play_addr, onset_mode="first_change",
+            )
+            saved_antidote = (sa, sc)
+            cmp = fs.compare_frame_streams(
+                sa, sc, case_name="v8_antidote_cure_countdown", max_local_lag=4,
+                failure_root=th.FAILURE_ROOT / SUITE_NAME,
+            )
+            rec.equiv(
+                "V8-8 Antidote ($02) ~64f poison-icon cure countdown (0x63): 0px frame stream matches ASM",
+                (cmp.ok, [s for _, s in cmp.c_sounds]),
+                (True, [0x63]),
+                cmp.summary,
+            )
+            _assert_fb_zero(rec, "V8-8 Antidote settled framebuffer", asm, c, phase="v8_antidote_settled")
+
+        # 8-8b: Verify A/B dismiss is strictly blocked during Antidote cure countdown & succeeds once settled
+        with th.RomSession(th.C_DET_ROM_PATH, "v8_an_blk") as c:
+            s32.enter_c_dungeon(c, det_layout, 1, 1, 0x1991, quest_level=1)
+            c.write_bytes(det_layout.monster_field_addr(0, "class_id"), bytes(36 * det_layout.monster_stride))
+            c.write_u8(det_layout.addr("combat.poison_turns"), 5)
+            c.write_u8(det_layout.addr("inventory"), 0x02)
+            th.tap_c(c, det_layout, "a", acceptable_substates=(2,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(5,))
+            c.tap("a", 5, 25)  # mid-countdown (~30f < 70f)
+            blocked_mid = c.read_u8(c_anim_addr) != 0 and c.read_u8(det_layout.addr("combat.substate")) == 6
+            c.tap("b", 5, 10)  # premature B dismiss attempt
+            still_blocked = c.read_u8(c_anim_addr) != 0 and c.read_u8(det_layout.addr("combat.substate")) == 6
+            c.tick(60)  # settle cure countdown
+            settled_ok = c.read_u8(c_anim_addr) == 0 and c.read_u8(det_layout.addr("combat.substate")) == 6
+            th.tap_c(c, det_layout, "b", acceptable_substates=(0,))
+            dismissed_ok = c.read_u8(det_layout.addr("combat.substate")) == 0
+            rec.exact(
+                "V8-8b Antidote cure countdown blocks premature B dismiss until settled, then dismisses cleanly",
+                (blocked_mid, still_blocked, settled_ok, dismissed_ok),
+                (True, True, True, True),
+            )
+
+        # 8-9a: Hole fall into real Dark Floor (Q1 L3 F3->F4 with monsters -> 0 crash, 0x42->0x5C->0x10)
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v8_dh_a") as asm, th.RomSession(th.C_DET_ROM_PATH, "v8_dh_c") as c:
+            s32.enter_asm_dungeon(asm, 1, 3, 0x1991, quest_level=3)
+            th.wait_asm_ready(asm, (1,), 180)
+            s32.enter_c_dungeon(c, det_layout, 1, 3, 0x1991, quest_level=3)
+            _clear_all_mons(asm, c)
+            ar = asm.read_u8(0xC500); pr = asm.read_u8(0xC503); pc = asm.read_u8(0xC504)
+            _set_tile(asm, c, ar, pr, pc + 1, 0x0E)
+            _refresh_room(asm, c)
+            th.seed_asm_rng(asm, 0x3333, reason="V8 dark hole")
+            th.seed_c_rng(c, det_layout, 0x3333, reason="V8 dark hole")
+            _sync_clocks(asm, c)
+            sa = fs.capture_action_stream(
+                asm, "right", is_asm=True,
+                stop_predicate=lambda s, n: n >= 300 and s.read_u8(0xC008) == 8 and s.read_u8(0xC125) == 1 and s.read_u8(0xC100) == 1 and s.read_u8(0xC104) == 4,
+                max_frames=500, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
+            sc = fs.capture_action_stream(
+                c, "right", is_asm=False,
+                stop_predicate=fs.make_c_anim_settled_predicate(det_layout, c_anim_addr),
+                max_frames=500, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
+            qmask = vdp._warp_ff_vram_9497_mask(asm, c)
+            cmp = fs.compare_frame_streams(sa, sc, case_name="v8_dark_hole", max_local_lag=4, ignore_pixel_mask=qmask, failure_root=th.FAILURE_ROOT / SUITE_NAME)
+            rec.equiv(
+                "V8-9a Hole ($0E) into real Dark Floor (Q1 L3 F3->F4, 0x42->0x5C->0x10): 0 crash & 0px frame stream match ASM",
+                (cmp.ok, [s for _, s in cmp.c_sounds]),
+                (True, [0x42, 0x5C, 0x10]),
+                cmp.summary,
+            )
+
+        # 8-9b: Crumble collapse under waiting player ($0F->$0E on B) -> Hole fall (0x41->0x42->0x5C)
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v8_cb_a") as asm, th.RomSession(th.C_DET_ROM_PATH, "v8_cb_c") as c:
+            s32.enter_asm_dungeon(asm, 1, 1, 0x1991, quest_level=1)
+            th.wait_asm_ready(asm, (1,), 180)
+            s32.enter_c_dungeon(c, det_layout, 1, 1, 0x1991, quest_level=1)
+            _clear_all_mons(asm, c)
+            ar = asm.read_u8(0xC500); pr = asm.read_u8(0xC503); pc = asm.read_u8(0xC504)
+            _set_tile(asm, c, ar, pr, pc + 1, 0x1F)
+            _refresh_room(asm, c)
+            th.tap_asm(asm, "right", acceptable_states=(1,))
+            th.tap_c(c, det_layout, "right", acceptable_substates=(0,))
+            th.seed_asm_rng(asm, 0x2222, reason="V8 crumble B hole")
+            th.seed_c_rng(c, det_layout, 0x2222, reason="V8 crumble B hole")
+            _sync_clocks(asm, c)
+            sa = fs.capture_action_stream(
+                asm, "b", is_asm=True,
+                stop_predicate=lambda s, n: n >= 340 and s.read_u8(0xC008) == 8 and s.read_u8(0xC125) == 1 and s.read_u8(0xC100) == 1 and s.read_u8(0xC104) == 2,
+                max_frames=520, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
+            sc = fs.capture_action_stream(
+                c, "b", is_asm=False,
+                stop_predicate=fs.make_c_anim_settled_predicate(det_layout, c_anim_addr),
+                max_frames=520, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
+            qmask = vdp._warp_ff_vram_9497_mask(asm, c)
+            cmp = fs.compare_frame_streams(sa, sc, case_name="v8_crumble_b_hole", max_local_lag=4, ignore_pixel_mask=qmask, failure_root=th.FAILURE_ROOT / SUITE_NAME)
+            rec.equiv(
+                "V8-9b Crumble collapse under waiting player ($0F->$0E on B -> Hole, 0x41->0x42->0x5C): 0px frame stream matches ASM",
+                (cmp.ok, [s for _, s in cmp.c_sounds]),
+                (True, [0x41, 0x42, 0x5C]),
+                cmp.summary,
+            )
+
+        # 8-9c: Lethal poison on Stairs (HP=1, poison=2 -> dies on Floor 1, 0x00->0x3C->0x25)
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v8_sp_a") as asm, th.RomSession(th.C_DET_ROM_PATH, "v8_sp_c") as c:
+            s32.enter_asm_dungeon(asm, 1, 1, 0x1991, quest_level=1)
+            th.wait_asm_ready(asm, (1,), 180)
+            s32.enter_c_dungeon(c, det_layout, 1, 1, 0x1991, quest_level=1)
+            _clear_all_mons(asm, c)
+            ar = asm.read_u8(0xC500); pr = asm.read_u8(0xC503); pc = asm.read_u8(0xC504)
+            _set_tile(asm, c, ar, pr, pc, 0x10)
+            asm.write_u8(0xC120, 1); asm.write_u8(0xC131, 2); asm.write_u8(0xC12B, 1)
+            c.write_u8(det_layout.addr("stats.hp"), 1); c.write_u8(det_layout.addr("combat.poison_turns"), 2)
+            _refresh_room(asm, c)
+            _sync_clocks(asm, c)
+            sa = fs.capture_action_stream(
+                asm, "a", is_asm=True,
+                stop_predicate=fs.make_asm_dungeon_settled_predicate(expect_game_over=True),
+                max_frames=260, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
+            sc = fs.capture_action_stream(
+                c, "a", is_asm=False,
+                stop_predicate=fs.make_c_anim_settled_predicate(det_layout, c_anim_addr, expect_game_over=True),
+                max_frames=260, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
+            gm = vdp._game_over_vram_936f_mask(asm, c)
+            cmp = fs.compare_frame_streams(sa, sc, case_name="v8_stairs_lethal_poison", max_local_lag=4, ignore_pixel_mask=gm, allow_asm_lyc_split_y=112, failure_root=th.FAILURE_ROOT / SUITE_NAME)
+            rec.equiv(
+                "V8-9c Lethal poison on Stairs ($10, HP=1, poison=2 -> dies on Floor 1, 0x00->0x3C->0x25): 0px frame stream matches ASM",
+                (cmp.ok, c.read_u8(det_layout.addr("current_floor")), [s for _, s in cmp.c_sounds]),
+                (True, 1, [0x00, 0x3C, 0x25]),
+                cmp.summary,
+            )
+
+        # 8-9d & 8-9e: Flight ($0C) -> Hole ($0E) non-lethal & lethal
+        for lethal, hp_v, exp_snds in (
+            (False, 10, [0x4F, 0x42, 0x5C]),
+            (True, 4, [0x4F, 0x42, 0x5C, 0x00, 0x3C, 0x25]),
+        ):
+            with th.RomSession(th.ASM_DET_ROM_PATH, f"v8_fh{int(lethal)}_a") as asm, th.RomSession(th.C_DET_ROM_PATH, f"v8_fh{int(lethal)}_c") as c:
+                s32.enter_asm_dungeon(asm, 1, 1, 0x1991, quest_level=1)
+                th.wait_asm_ready(asm, (1,), 180)
+                s32.enter_c_dungeon(c, det_layout, 1, 1, 0x1991, quest_level=1)
+                _clear_all_mons(asm, c)
+                ar = asm.read_u8(0xC500); pr = asm.read_u8(0xC503); pc = asm.read_u8(0xC504)
+                _set_tile(asm, c, ar, pr, pc + 2, 0x0E)
+                asm.write_u8(0xC140, 0x0C); c.write_u8(det_layout.addr("inventory"), 0x0C)
+                asm.write_u8(0xC120, ((hp_v // 10) << 4) | (hp_v % 10)); c.write_u8(det_layout.addr("stats.hp"), hp_v)
+                _refresh_room(asm, c)
+                for b, ast, cst in (("a", 2, 2), ("a", 3, 5), ("a", 8, 3), ("right", 8, 3), ("right", 8, 3)):
+                    th.tap_asm(asm, b, acceptable_states=(ast,))
+                    th.tap_c(c, det_layout, b, acceptable_substates=(cst,))
+                th.seed_asm_rng(asm, 0x2222, reason=f"V8 flight hole L{int(lethal)}")
+                th.seed_c_rng(c, det_layout, 0x2222, reason=f"V8 flight hole L{int(lethal)}")
+                _sync_clocks(asm, c)
+                sa = fs.capture_action_stream(
+                    asm, "a", is_asm=True,
+                    stop_predicate=fs.make_asm_dungeon_settled_predicate(expect_game_over=True) if lethal else (lambda s, n: n >= 320 and s.read_u8(0xC008) == 8 and s.read_u8(0xC125) == 1 and s.read_u8(0xC100) == 1 and s.read_u8(0xC104) == 2),
+                    max_frames=650, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+                )
+                sc = fs.capture_action_stream(
+                    c, "a", is_asm=False,
+                    stop_predicate=fs.make_c_anim_settled_predicate(det_layout, c_anim_addr, expect_game_over=lethal),
+                    max_frames=650, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+                )
+                qm = vdp._warp_ff_vram_9497_mask(asm, c)
+                if lethal:
+                    gm = vdp._game_over_vram_936f_mask(asm, c)
+                    qm = (qm | gm) if (qm is not None and gm is not None) else (qm if qm is not None else gm)
+                cmp = fs.compare_frame_streams(sa, sc, case_name=f"v8_flight_hole_L{int(lethal)}", max_local_lag=4, ignore_pixel_mask=qm, allow_asm_lyc_split_y=112 if lethal else None, failure_root=th.FAILURE_ROOT / SUITE_NAME)
+                rec.equiv(
+                    f"V8-9{'e' if lethal else 'd'} Flight ($0C) -> Hole ($0E) {'lethal' if lethal else 'non-lethal'} ({[hex(x) for x in exp_snds]}): 0px frame stream matches ASM",
+                    (cmp.ok, [s for _, s in cmp.c_sounds]),
+                    (True, exp_snds),
+                    cmp.summary,
+                )
+
+        # 8-9f & 8-9g: Room-to-Room fade while poisoned+buffed & lethal poison on Room-to-Room exit
+        for lethal in (False, True):
+            with th.RomSession(th.ASM_DET_ROM_PATH, f"v8_rp{int(lethal)}_a") as asm, th.RomSession(th.C_DET_ROM_PATH, f"v8_rp{int(lethal)}_c") as c:
+                s32.enter_asm_dungeon(asm, 1, 2, 0x0C00, quest_level=1)
+                th.wait_asm_ready(asm, (1,), 180)
+                s32.enter_c_dungeon(c, det_layout, 1, 2, 0x0C00, quest_level=1)
+                _clear_all_mons(asm, c)
+                ar = c.read_u8(det_layout.addr("dungeon.active_room"))
+                croom = det_layout.room_field_addr(ar - 1, "tiles")
+                grid = [[c.read_u8(croom + r * 10 + col) for col in range(10)] for r in range(8)]
+                pr, pc = c.read_u8(det_layout.addr("dungeon.player_row")), c.read_u8(det_layout.addr("dungeon.player_col"))
+                ok_t = (0x09, 0x13, 0x15, 0x16, 0x17, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29)
+                goals_p: dict[tuple[int, int], str] = {}
+                for col in range(10):
+                    if grid[0][col] in ok_t: goals_p[(0, col)] = "up"
+                    if grid[7][col] in ok_t: goals_p[(7, col)] = "down"
+                for r in range(8):
+                    if grid[r][0] in ok_t: goals_p[(r, 0)] = "left"
+                    if grid[r][9] in ok_t: goals_p[(r, 9)] = "right"
+                from collections import deque as _dq
+                qp = _dq([(pr, pc, [])]); seen_p = {(pr, pc)}; path_p, exit_p = None, None
+                while qp:
+                    rr, cc2, pp = qp.popleft()
+                    if (rr, cc2) in goals_p: path_p, exit_p = pp, goals_p[(rr, cc2)]; break
+                    for dr2, dc2, dn in ((-1, 0, "up"), (1, 0, "down"), (0, -1, "left"), (0, 1, "right")):
+                        nr, nc = rr + dr2, cc2 + dc2
+                        if 0 <= nr < 8 and 0 <= nc < 10 and (nr, nc) not in seen_p and grid[nr][nc] in ok_t:
+                            seen_p.add((nr, nc)); qp.append((nr, nc, pp + [dn]))
+                assert path_p is not None and exit_p is not None
+                for sb in path_p:
+                    th.tap_asm(asm, sb, acceptable_states=(1,))
+                    th.tap_c(c, det_layout, sb, acceptable_substates=(0,))
+                hp_v = 1 if lethal else 10
+                asm.write_u8(0xC120, ((hp_v // 10) << 4) | (hp_v % 10)); asm.write_u8(0xC131, 5); asm.write_u8(0xC12B, 1)
+                c.write_u8(det_layout.addr("stats.hp"), hp_v); c.write_u8(det_layout.addr("combat.poison_turns"), 5)
+                if not lethal:
+                    asm.write_u8(0xC14B, 0x08); asm.write_u8(0xC14C, 6)
+                    c.write_u8(det_layout.addr("combat.active_buff"), 0x08); c.write_u8(det_layout.addr("combat.buff_turns"), 6)
+                _refresh_room(asm, c)
+                _sync_clocks(asm, c)
+                sa = fs.capture_action_stream(
+                    asm, exit_p, is_asm=True,
+                    stop_predicate=fs.make_asm_dungeon_settled_predicate(expect_game_over=lethal),
+                    max_frames=260, c_sound_play_addr=c_play_addr, onset_mode="first_sound" if lethal else "first_change",
+                )
+                sc = fs.capture_action_stream(
+                    c, exit_p, is_asm=False,
+                    stop_predicate=fs.make_c_anim_settled_predicate(det_layout, c_anim_addr, expect_game_over=lethal),
+                    max_frames=260, c_sound_play_addr=c_play_addr, onset_mode="first_sound" if lethal else "first_change",
+                )
+                qm = vdp._warp_ff_vram_9497_mask(asm, c)
+                if lethal:
+                    gm = vdp._game_over_vram_936f_mask(asm, c)
+                    qm = (qm | gm) if (qm is not None and gm is not None) else (qm if qm is not None else gm)
+                cmp = fs.compare_frame_streams(sa, sc, case_name=f"v8_r2r_pois_L{int(lethal)}", max_local_lag=4, ignore_pixel_mask=qm, allow_asm_lyc_split_y=112, failure_root=th.FAILURE_ROOT / SUITE_NAME)
+                rec.equiv(
+                    f"V8-9{'g' if lethal else 'f'} Room-to-Room {'lethal poison (dies in old room)' if lethal else 'poisoned+buffed HUD sync'}: 0px frame stream matches ASM",
+                    (cmp.ok, c.read_u8(det_layout.addr("dungeon.active_room")) == ar if lethal else True),
+                    (True, True),
+                    cmp.summary,
+                )
+
+        # 8-9h: Stairs into Dark Floor (Q1 L3 F3->F4, 0x3F->0x10)
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v8_ds_a") as asm, th.RomSession(th.C_DET_ROM_PATH, "v8_ds_c") as c:
+            s32.enter_asm_dungeon(asm, 1, 3, 0x1991, quest_level=3)
+            th.wait_asm_ready(asm, (1,), 180)
+            s32.enter_c_dungeon(c, det_layout, 1, 3, 0x1991, quest_level=3)
+            _clear_all_mons(asm, c)
+            ar = asm.read_u8(0xC500); pr = asm.read_u8(0xC503); pc = asm.read_u8(0xC504)
+            _set_tile(asm, c, ar, pr, pc, 0x10)
+            _refresh_room(asm, c)
+            th.seed_asm_rng(asm, 0x3333, reason="V8 dark stairs")
+            th.seed_c_rng(c, det_layout, 0x3333, reason="V8 dark stairs")
+            _sync_clocks(asm, c)
+            sa = fs.capture_action_stream(
+                asm, "a", is_asm=True,
+                stop_predicate=lambda s, n: n >= 120 and s.read_u8(0xC008) == 8 and s.read_u8(0xC125) == 1 and s.read_u8(0xC104) == 4 and s.read_u8(0xFF47) == 0xE4,
+                max_frames=240, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
+            sc = fs.capture_action_stream(
+                c, "a", is_asm=False,
+                stop_predicate=fs.make_c_anim_settled_predicate(det_layout, c_anim_addr),
+                max_frames=240, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
+            qm = vdp._warp_ff_vram_9497_mask(asm, c)
+            cmp = fs.compare_frame_streams(sa, sc, case_name="v8_dark_stairs", max_local_lag=4, ignore_pixel_mask=qm, failure_root=th.FAILURE_ROOT / SUITE_NAME)
+            rec.equiv(
+                "V8-9h Stairs into Dark Floor (Q1 L3 F3->F4, 0x3F->0x10): 0px frame stream matches ASM",
+                (cmp.ok, [s for _, s in cmp.c_sounds]),
+                (True, [0x3F, 0x10]),
+                cmp.summary,
+            )
+
+        # 8-9i: Blocked Warp ($20 dest occupied by monster -> 0x4A in-place white fade)
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v8_bw_a") as asm, th.RomSession(th.C_DET_ROM_PATH, "v8_bw_c") as c:
+            s32.enter_asm_dungeon(asm, 1, 2, 0x0C00, quest_level=1)
+            th.wait_asm_ready(asm, (1,), 180)
+            s32.enter_c_dungeon(c, det_layout, 1, 2, 0x0C00, quest_level=1)
+            _clear_all_mons(asm, c)
+            ar = asm.read_u8(0xC500); pr = asm.read_u8(0xC503); pc = asm.read_u8(0xC504)
+            wb = 2 if ar == 1 else 1
+            _set_tile(asm, c, ar, pr, pc, 0x20); _set_tile(asm, c, wb, 3, 4, 0x20)
+            asm.write_u8(0xC50D, ar); asm.write_u8(0xC50E, wb)
+            c.write_u8(det_layout.addr("dungeon.warp_a_room"), ar); c.write_u8(det_layout.addr("dungeon.warp_b_room"), wb)
+            scn_bw = de.TraceScenario(name="v8_bw", quest_type=1, quest_level=1, floor=2, seed=0x0C00, initial_monsters=((0, 2, wb, 3, 4),), actions=())
+            de._apply_asm_fixtures(asm, scn_bw); de._apply_gb_c_fixtures(c, det_layout, scn_bw)
+            _refresh_room(asm, c)
+            _sync_clocks(asm, c)
+            sa = fs.capture_action_stream(
+                asm, "a", is_asm=True,
+                stop_predicate=fs.make_asm_dungeon_settled_predicate(),
+                max_frames=160, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
+            sc = fs.capture_action_stream(
+                c, "a", is_asm=False,
+                stop_predicate=fs.make_c_anim_settled_predicate(det_layout, c_anim_addr),
+                max_frames=160, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
+            qm = vdp._warp_ff_vram_9497_mask(asm, c)
+            cmp = fs.compare_frame_streams(sa, sc, case_name="v8_blocked_warp", max_local_lag=4, ignore_pixel_mask=qm, allow_asm_lyc_split_y=112, failure_root=th.FAILURE_ROOT / SUITE_NAME)
+            rec.equiv(
+                "V8-9i Blocked Warp ($20 dest occupied -> 0x4A in-place white fade, stays in same room): 0px frame stream matches ASM",
+                (cmp.ok, c.read_u8(det_layout.addr("dungeon.active_room")), [s for _, s in cmp.c_sounds]),
+                (True, ar, [0x4A]),
+                cmp.summary,
+            )
+
+        # 8-9j: 0-Delta Stat Popups (Heal at full HP & unpoisoned Antidote: 2f resting eyes, ZERO SFX)
+        for nm_z, item_z in (("Heal_fullHP", 0x01), ("Antidote_unpoisoned", 0x02)):
+            with th.RomSession(th.ASM_DET_ROM_PATH, f"v8_z_{nm_z}_a") as asm, th.RomSession(th.C_DET_ROM_PATH, f"v8_z_{nm_z}_c") as c:
+                s32.enter_asm_dungeon(asm, 1, 1, 0x1991, quest_level=1)
+                th.wait_asm_ready(asm, (1,), 180)
+                s32.enter_c_dungeon(c, det_layout, 1, 1, 0x1991, quest_level=1)
+                _clear_all_mons(asm, c)
+                asm.write_u8(0xC140, item_z); c.write_u8(det_layout.addr("inventory"), item_z)
+                _refresh_room(asm, c)
+                for b, ast, cst in (("a", 2, 2), ("a", 3, 5)):
+                    th.tap_asm(asm, b, acceptable_states=(ast,))
+                    th.tap_c(c, det_layout, b, acceptable_substates=(cst,))
+                sa = fs.capture_action_stream(
+                    asm, "a", is_asm=True,
+                    stop_predicate=lambda s, n: n >= 12 and s.read_u8(0xC125) == 0x0E and s.read_u8(0xC518) >= 4,
+                    max_frames=60, c_sound_play_addr=c_play_addr, onset_mode="first_change",
+                )
+                sc = fs.capture_action_stream(
+                    c, "a", is_asm=False,
+                    stop_predicate=lambda s, n: n >= 12 and s.read_u8(det_layout.addr("combat.substate")) == 6 and s.read_u8(c_anim_addr) == 0,
+                    max_frames=60, c_sound_play_addr=c_play_addr, onset_mode="first_change",
+                )
+                cmp = fs.compare_frame_streams(sa, sc, case_name=f"v8_0delta_{nm_z}", max_local_lag=4, failure_root=th.FAILURE_ROOT / SUITE_NAME)
+                rec.equiv(
+                    f"V8-9j 0-Delta Stat Popup ({nm_z}, 2f resting eyes, ZERO SFX): 0px frame stream matches ASM",
+                    (cmp.ok, [s for _, s in cmp.c_sounds]),
+                    (True, []),
+                    cmp.summary,
+                )
+
+        # 8-9k: Ground/Chest Pickup Stat Popups (Sword_1 $18, MaxHP $12, Luck $06: ZERO spurious 0x36/0x37)
+        for nm_p, ov_id, exp_sfx, asm_chk in (
+            ("Sword_1", 0x18, 0x63, lambda a: a.read_u8(0xC129) == a.read_u8(0xC51A)),
+            ("MaxHP",   0x12, 0x65, lambda a: a.read_u8(0xC124) == a.read_u8(0xC51A)),
+            ("Luck",    0x06, 0x5A, lambda a: a.read_u8(0xC123) == a.read_u8(0xC51A)),
+        ):
+            with th.RomSession(th.ASM_DET_ROM_PATH, f"v8_pk_{nm_p}_a") as asm, th.RomSession(th.C_DET_ROM_PATH, f"v8_pk_{nm_p}_c") as c:
+                s32.enter_asm_dungeon(asm, 1, 1, 0x1991, quest_level=1)
+                th.wait_asm_ready(asm, (1,), 180)
+                s32.enter_c_dungeon(c, det_layout, 1, 1, 0x1991, quest_level=1)
+                ar = asm.read_u8(0xC500); pr = asm.read_u8(0xC503); pc = asm.read_u8(0xC504)
+                scn_pk = de.TraceScenario(name=f"v8_pk_{nm_p}", quest_type=1, quest_level=1, floor=1, seed=0x1991,
+                                          initial_clear_monsters=True, initial_overlays=((ar, pr, pc, 0, ov_id, 0x09),), actions=())
+                de._apply_asm_fixtures(asm, scn_pk); de._apply_gb_c_fixtures(c, det_layout, scn_pk)
+                _refresh_room(asm, c)
+                th.tap_asm(asm, "a", acceptable_states=(5,))
+                th.tap_c(c, det_layout, "a", acceptable_substates=(6,))
+                sa = fs.capture_action_stream(
+                    asm, "a", is_asm=True,
+                    stop_predicate=lambda s, n, chk=asm_chk: n >= 30 and s.read_u8(0xC125) == 0x0E and chk(s),
+                    max_frames=140, c_sound_play_addr=c_play_addr, onset_mode="first_change",
+                )
+                sc = fs.capture_action_stream(
+                    c, "a", is_asm=False,
+                    stop_predicate=lambda s, n: n >= 30 and s.read_u8(det_layout.addr("combat.substate")) == 6 and s.read_u8(c_anim_addr) == 0,
+                    max_frames=140, c_sound_play_addr=c_play_addr, onset_mode="first_change",
+                )
+                cmp = fs.compare_frame_streams(sa, sc, case_name=f"v8_pickup_{nm_p}", max_local_lag=4, failure_root=th.FAILURE_ROOT / SUITE_NAME)
+                rec.equiv(
+                    f"V8-9k Pickup Stat Popup ({nm_p} -> 0x{exp_sfx:02X}, zero spurious 0x36/0x37): 0px frame stream matches ASM",
+                    (cmp.ok, [s for _, s in cmp.c_sounds]),
+                    (True, [exp_sfx]),
+                    cmp.summary,
+                )
+
+        # 8-NC1..NC4: Mandatory P3 Frame-Stream Negative Controls
+        assert saved_r2r is not None and saved_stairs is not None and saved_heal is not None and saved_antidote is not None
+
+        # NC1: Skip Room-to-Room palette fade steps (snap directly to settled destination room)
+        sa_r, sc_r, qm_r = saved_r2r
+        settled_r_fr = sc_r.active_frames[-1]
+        no_fade_frames = [
+            fs.FrameRecord(
+                frame_idx=fr.frame_idx,
+                fb=settled_r_fr.fb.copy() if (sc_r.onset_idx <= i < sc_r.end_idx) else fr.fb,
+                oam=settled_r_fr.oam if (sc_r.onset_idx <= i < sc_r.end_idx) else fr.oam,
+                lcdc=settled_r_fr.lcdc, bgp=0xE4, obp0=0xE4, obp1=0xD0, sound_events=fr.sound_events,
+            )
+            for i, fr in enumerate(sc_r.frames)
+        ]
+        sc_no_fade = fs.FrameStream(
+            sc_r.label, sc_r.action, sc_r.baseline, no_fade_frames,
+            sc_r.onset_idx, sc_r.end_idx, sc_r.settled, list(sc_r.sound_timeline),
+        )
+        nc_fade = fs.compare_frame_streams(sa_r, sc_no_fade, max_local_lag=4, ignore_pixel_mask=qm_r, allow_asm_lyc_split_y=112)
+        rec.exact(
+            "V8-NC1 Negative Control (skipping Room-to-Room palette fade steps): FAILS frame-stream comparator",
+            (not nc_fade.ok, nc_fade.worst_diff_px > 0),
+            (True, True),
+            nc_fade.summary,
+        )
+
+        # NC2: Omit "B 2F" floor-entry banner from Stairs descent (cut banner frames)
+        sa_s, sc_s, qm_s = saved_stairs
+        cut_s = sc_s.onset_idx + 115
+        no_ban_frames = sc_s.frames[:sc_s.onset_idx] + sc_s.frames[cut_s:]
+        sc_no_ban = fs.FrameStream(
+            sc_s.label, sc_s.action, sc_s.baseline, no_ban_frames,
+            sc_s.onset_idx, max(sc_s.onset_idx, sc_s.end_idx - 115), sc_s.settled, list(sc_s.sound_timeline),
+        )
+        nc_ban = fs.compare_frame_streams(sa_s, sc_no_ban, max_local_lag=4, ignore_pixel_mask=qm_s)
+        rec.exact(
+            "V8-NC2 Negative Control (omitting 'B 2F' Stairs floor banner): FAILS frame-stream comparator",
+            (not nc_ban.ok, nc_ban.duration_delta >= 100),
+            (True, True),
+            nc_ban.summary,
+        )
+
+        # NC3: Snap Stat Popup Heal (5->9) immediately to settled HP=9 (skipping 1-pt/16f roll-up)
+        sa_h, sc_h = saved_heal
+        settled_h_fr = sc_h.active_frames[-1]
+        snap_h_frames = [
+            fs.FrameRecord(
+                frame_idx=fr.frame_idx,
+                fb=settled_h_fr.fb.copy() if (sc_h.onset_idx + 10 <= i < sc_h.end_idx) else fr.fb,
+                oam=settled_h_fr.oam if (sc_h.onset_idx + 10 <= i < sc_h.end_idx) else fr.oam,
+                lcdc=fr.lcdc, bgp=fr.bgp, obp0=fr.obp0, obp1=fr.obp1, sound_events=fr.sound_events,
+            )
+            for i, fr in enumerate(sc_h.frames)
+        ]
+        sc_snap_h = fs.FrameStream(
+            sc_h.label, sc_h.action, sc_h.baseline, snap_h_frames,
+            sc_h.onset_idx, sc_h.end_idx, sc_h.settled, list(sc_h.sound_timeline),
+        )
+        nc_heal = fs.compare_frame_streams(sa_h, sc_snap_h, max_local_lag=4)
+        rec.exact(
+            "V8-NC3 Negative Control (snapping Stat Popup Heal to final HP=9, skipping 1-pt/16f roll-up): FAILS frame-stream comparator",
+            (not nc_heal.ok, nc_heal.worst_diff_px > 0),
+            (True, True),
+            nc_heal.summary,
+        )
+
+        # NC4: Skip Antidote's ~64f poison-icon cure countdown (snap immediately to cured footer icon)
+        sa_an, sc_an = saved_antidote
+        settled_an_fr = sc_an.active_frames[-1]
+        snap_an_frames = [
+            fs.FrameRecord(
+                frame_idx=fr.frame_idx,
+                fb=settled_an_fr.fb.copy() if (sc_an.onset_idx + 10 <= i < sc_an.end_idx) else fr.fb,
+                oam=settled_an_fr.oam if (sc_an.onset_idx + 10 <= i < sc_an.end_idx) else fr.oam,
+                lcdc=fr.lcdc, bgp=fr.bgp, obp0=fr.obp0, obp1=fr.obp1, sound_events=fr.sound_events,
+            )
+            for i, fr in enumerate(sc_an.frames)
+        ]
+        sc_snap_an = fs.FrameStream(
+            sc_an.label, sc_an.action, sc_an.baseline, snap_an_frames,
+            sc_an.onset_idx, sc_an.end_idx, sc_an.settled, list(sc_an.sound_timeline),
+        )
+        nc_anti = fs.compare_frame_streams(sa_an, sc_snap_an, max_local_lag=4)
+        rec.exact(
+            "V8-NC4 Negative Control (skipping Antidote ~64f poison-icon cure countdown): FAILS frame-stream comparator",
+            (not nc_anti.ok, nc_anti.worst_diff_px > 0),
+            (True, True),
+            nc_anti.summary,
+        )
+
+
 def main() -> int:
     layout = th.GameModelLayout.load()
     rec = th.CheckRecorder(SUITE_NAME)
@@ -2288,6 +3381,7 @@ def main() -> int:
     scenario_v5_negative_controls(layout, rec)
     scenario_v6_p1_combat_and_death_streams(rec)
     scenario_v7_p2_spell_item_and_fairy_streams(rec)
+    scenario_v8_p3_transitions_and_ui_streams(rec)
     return rec.finish()
 
 

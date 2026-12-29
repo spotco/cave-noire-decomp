@@ -63,29 +63,36 @@
 #define SND_SFX_MONSTER_SWING    0x3Bu /* Monster attack windup swing ($5A21, CH4) */
 #define SND_SFX_DEFEAT           0x3Cu /* Pre-death cutscene jingle (prio 0x90, ch 3..6) */
 #define SND_SFX_LOADOUT_ITEM     0x3Du
+#define SND_SFX_BANNER_AV0       0x3Fu /* Pentaro floor-entry / stairs jingle ($08FE/$0B7F) */
 #define SND_SFX_WATER            0x40u
-#define SND_SFX_CRUMBLE          0x41u
-#define SND_SFX_STAIRS           0x42u
+#define SND_SFX_CRUMBLE          0x41u /* Crumble collapse $0F->$0E ($0CF3) */
+#define SND_SFX_STAIRS           0x42u /* Legacy alias; true ASM role is Hole fall ($697B) */
+#define SND_SFX_HOLE_FALL        0x42u /* Hole fall whoosh (Bank 1 $697B) */
 #define SND_SFX_SECRET_OPEN      0x43u
 #define SND_SFX_FIRE             0x44u
-#define SND_SFX_HOLE             0x45u
+#define SND_SFX_HOLE             0x45u /* Crumble crack $1F->$0F (Bank 1 $6937) */
 #define SND_SFX_STAIRS_ITEM      0x46u
 #define SND_SFX_BOULDER          0x47u
 #define SND_SFX_GOLD             0x48u
+#define SND_SFX_LAVA_BURN        0x49u /* Lava burn hazard ($0CD6) */
 #define SND_SFX_WARP             0x4Au
 #define SND_SFX_BLOCKED          0x4Bu
 #define SND_SFX_CHEST_OPEN       0x4Cu
+#define SND_SFX_BANNER_BELL      0x4Eu /* B1F floor-entry banner chime ($08EB) */
 #define SND_SFX_FLIGHT           0x4Fu
 #define SND_SFX_PLAYER_POISON    0x50u /* Monster applies poison ($5B2F) */
+#define SND_SFX_BANNER_AV1       0x53u /* Hinako floor-entry / stairs jingle ($0902/$0B83) */
 #define SND_SFX_CLOAK            0x54u
 #define SND_SFX_LAMPLIT          0x55u
 #define SND_SFX_LOW_HP_1         0x57u
 #define SND_SFX_MENU_OK          0x59u /* Quest/Level/Confirm/CharSheet/Config OK */
 #define SND_SFX_LUCK_UP          0x5Au
 #define SND_SFX_PLAYER_HIT_0     0x5Bu /* Player-hits-Monster 0 dmg ($5B11) */
+#define SND_SFX_HOLE_CRASH       0x5Cu /* Hole landing crash ($3540) */
 #define SND_SFX_PLAYER_HIT_MD    0x5Du /* Player-hits-Monster 5..11 dmg ($5B1D) */
 #define SND_SFX_CHANGE           0x5Eu
 #define SND_SFX_STAT_UP          0x63u /* Heal / Heal_B / Antidote / Attack / Defense */
+#define SND_SFX_STAT_DOWN        0x64u /* Equip drop stat decrement (Bank 1 $5DE3) */
 #define SND_SFX_HP_UP            0x65u /* MaxHP up ($12) */
 #define SND_SFX_VICTORY          0x66u
 #define SND_SFX_FAIRY_VANISH     0x67u /* Fairy vanishes active-room monsters ($425D) */
@@ -124,6 +131,7 @@ void    sound_driver_update(void);
 void    sound_play_player_hit_sfx(uint8_t dmg);
 void    sound_play_monster_hit_sfx(uint8_t dmg);
 void    sound_play_low_hp_sfx(uint8_t hp);
+void    sound_play_dungeon_bgm(const GameModel *m, uint8_t resume);
 uint8_t sound_dispatch_step(
     const GameModel     *m,
     const CnStepResult  *res,
@@ -141,6 +149,7 @@ void gb_sound_play_pcm_bank2(void);
 void gb_sound_play_player_hit(uint8_t dmg);
 void gb_sound_play_monster_hit(uint8_t dmg);
 void gb_sound_play_low_hp(uint8_t hp);
+void gb_sound_play_dungeon_bgm(const GameModel *m, uint8_t resume);
 void gb_sound_dispatch_step(
     const GameModel     *m,
     const CnStepResult  *res,

@@ -39,11 +39,11 @@
     "audio_compared": false
   },
   "provenance": {
-    "origin_commit": "0287dff25e533dcb3470fff1fafd77024253c011",
+    "origin_commit": "5d74ac755a661db2cd63c9391d889731f18f6aba",
     "rom_identities": {
       "asm_det_sha256": "43ada72c4ebb6e020c9030784c5acf39144cd2561bd0a04488a31db08e44f251",
-      "c_det_sha256": "e7a299706c0c846dbbe1964532ca6b2607dfe308e8146f63ca8a0f27b3a28ab2",
-      "c_det_noi_sha256": "c061c1dce7e845626c087d8252b115046b87085cfe26c672d74499ed506fbb3d",
+      "c_det_sha256": "8b1e34263e021703344592bd0feff28f0a5d13555f761729be724e28d2c9cb50",
+      "c_det_noi_sha256": "ed0ade17fde63a05c69d58337c9e94fbd20de497c5a602488eaa54009f5cba47",
       "layout_version": 9,
       "layout_struct_size": 2018
     },

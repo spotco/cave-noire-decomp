@@ -163,7 +163,7 @@ def enter_c_dungeon(
         acceptable_scenes=(10,),
         acceptable_substates=(0,),
         min_ticks=2,
-        max_frames=240,
+        max_frames=320,
         settle_frames=2,
         label=f"enter_c_dungeon(q={quest_type},lvl={quest_level},f={floor})",
     )

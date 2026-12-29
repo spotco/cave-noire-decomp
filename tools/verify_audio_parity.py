@@ -830,7 +830,7 @@ def _build_mutated_attack_rom(work_dir: Path) -> tuple[Path, int]:
         "main.o", "core.o", "gfx_loader.o", "gfx_screens.o", "menu_logic.o", "menu_view.o",
         "dungeon_engine.o", "combat_monsters.o", "items_sram.o", "player_world.o",
         "game_turn.o", "cn_data.o", "cn_core.o", "sram_io.o", "dungeon_view.o",
-        "dungeon_overlay.o", "anim_gb.o", "anim_items_gb.o", "sound_gb.o", "model_layout.o",
+        "dungeon_overlay.o", "anim_gb.o", "anim_items_gb.o", "anim_trans_gb.o", "sound_gb.o", "model_layout.o",
         "assets_bank1.o", "assets_bank2.o", "assets_bank3.o", "assets_bank4.o",
         "assets_bank5.o", "assets_bank6.o", "assets_bank7.o",
     ]
@@ -1253,8 +1253,8 @@ def main() -> int:
     # -----------------------------------------------------------------------
     # A3. Isolated SFX Event Signature & Waveform Parity (BGM muted, 14 cats)
     # -----------------------------------------------------------------------
-    print("\n=== A3: Isolated SFX Event Signature & Waveform Parity (BGM Muted, 14 Categories) ===")
-    with rec.scenario("a3_isolated_sfx_parity", mandatory=True, min_assertions=18):
+    print("\n=== A3: Isolated SFX Event Signature & Waveform Parity (BGM Muted, 21 Categories) ===")
+    with rec.scenario("a3_isolated_sfx_parity", mandatory=True, min_assertions=25):
         # Helper for muted dungeon SFX capture
         def _muted_dungeon_sfx(
             label: str,
@@ -1678,6 +1678,101 @@ def main() -> int:
             True,
             str(m_or),
         )
+
+        # 15. P3 B1F Floor-Entry Banner Chime (0x4E) on Loadout -> B1F (preceded by 0x2C BGM stop)
+        def _cap_loadout_sfx(rom_path: Path, is_asm: bool, target_id: int, avatar: int = 0, cap_f: int = 45) -> AudioTrace:
+            with th.RomSession(rom_path, f"p3_ld_{target_id:02X}_{avatar}") as sess:
+                if is_asm:
+                    th.boot_asm_to_guild(sess)
+                    if avatar != 0:
+                        sess.write_u8(0xC127, avatar)
+                    sess.tap("a", 6, 40)
+                    sess.replay(s32.QUEST_MAP_STEPS[1])
+                    sess.replay([("a", 6, 25), ("a", 6, 35), ("a", 6, 45), ("a", 6, 45), ("wait", 260)])
+                else:
+                    th.boot_c_to_guild(sess, layout)
+                    if avatar != 0:
+                        sess.write_u8(layout.addr("profile.avatar"), avatar)
+                    sess.tap("a", 6, 25)
+                    sess.replay(s32.QUEST_MAP_STEPS[1])
+                    sess.replay([("a", 6, 20), ("a", 6, 25), ("a", 6, 25), ("a", 6, 25), ("wait", 240)])
+                buf = io.BytesIO()
+                sess.pb.save_state(buf)
+                st = buf.getvalue()
+            pb = _open_audio_pb(rom_path)
+            try:
+                pb.load_state(io.BytesIO(st))
+                hits = _register_sound_trigger_hook(pb, is_asm, c_play_addr, {target_id})
+                pb.button_press("a")
+                rel = False
+                for f in range(200):
+                    if f == 5:
+                        pb.button_release("a")
+                        rel = True
+                    pb.tick(1, False)
+                    if hits:
+                        break
+                if not rel:
+                    pb.button_release("a")
+                if not hits:
+                    raise RuntimeError(f"Did not observe P3 banner sound 0x{target_id:02X} on {rom_path.name}")
+                _deregister_sound_trigger_hook(pb, is_asm, c_play_addr)
+                return capture_audio_trace(pb, cap_f)
+            finally:
+                pb.stop(save=False)
+
+        a_b1f_4e = _cap_loadout_sfx(th.ASM_ROM_PATH, True, 0x4E, avatar=0, cap_f=45)
+        c_b1f_4e = _cap_loadout_sfx(th.C_ROM_PATH, False, 0x4E, avatar=0, cap_f=45)
+        ok_4e, m_4e = compare_sfx_traces(a_b1f_4e, c_b1f_4e)
+        rec.equiv("A3 P3 B1F Banner Chime (0x4E): channel, duration, reg-sig & waveform match", ok_4e, True, str(m_4e))
+
+        # 16 & 17. P3 Avatar-Specific Floor Descent Jingles: Pentaro (0x3F) & Hinako (0x53)
+        for av_idx, sid_av, av_label in ((0, 0x3F, "Pentaro Descent Jingle (0x3F)"), (1, 0x53, "Hinako Descent Jingle (0x53)")):
+            a_av = _cap_loadout_sfx(th.ASM_ROM_PATH, True, sid_av, avatar=av_idx, cap_f=75)
+            c_av = _cap_loadout_sfx(th.C_ROM_PATH, False, sid_av, avatar=av_idx, cap_f=75)
+            ok_av, m_av = compare_sfx_traces(a_av, c_av)
+            rec.equiv(f"A3 P3 {av_label}: channel, duration, reg-sig & waveform match", ok_av, True, str(m_av))
+
+        # 18. P3 Lava Burn SFX (0x49, BGM muted so CH3 wave doesn't leak on trigger frame)
+        _muted_dungeon_sfx("P3 Lava Burn (0x49)", {0x49}, _setup_lava_asm, _setup_lava_c, "up", 55, max_wait=120)
+
+        # 19 & 20. P3 Hole Fall Whoosh (0x42) & Hole Landing Crash (0x5C)
+        def _hole_asm(pb: PyBoy) -> None:
+            _clear_monsters(pb, None, True)
+            pr, pc = pb.memory[0xC503], pb.memory[0xC504]
+            tbase = pb.memory[0x2047 + 2] | (pb.memory[0x2047 + 3] << 8)
+            pb.memory[tbase + (pr - 1) * 32 + pc] = 0x0E
+
+        def _hole_c(pb: PyBoy) -> None:
+            _clear_monsters(pb, layout, False)
+            pr = pb.memory[layout.addr("dungeon.player_row")]
+            pc = pb.memory[layout.addr("dungeon.player_col")]
+            croom0 = layout.room_field_addr(0, "tiles")
+            pb.memory[croom0 + (pr - 1) * 10 + pc] = 0x0E
+
+        _muted_dungeon_sfx("P3 Hole Fall Whoosh (0x42)", {0x42}, _hole_asm, _hole_c, "up", 50, max_wait=120)
+        _muted_dungeon_sfx("P3 Hole Landing Crash (0x5C)", {0x5C}, _hole_asm, _hole_c, "up", 50, max_wait=320)
+
+        # 21. P3 Stat Popup Decrement SFX (0x64) on Drop Wood Sword ($18)
+        def _drop_sw_asm(pb: PyBoy) -> None:
+            _clear_monsters(pb, None, True)
+            base_a = pb.memory[0xC121]
+            pb.memory[0xC140] = 0x18
+            pb.memory[0xC12D] = 1
+            pb.memory[0xC129] = base_a + 1
+            _tap_pb(pb, "a", 6, 20)
+            _tap_pb(pb, "right", 6, 14)
+            _tap_pb(pb, "a", 6, 20)
+
+        def _drop_sw_c(pb: PyBoy) -> None:
+            _clear_monsters(pb, layout, False)
+            pb.memory[layout.addr("inventory")] = 0x18
+            pb.memory[layout.addr("combat.sword_bonus")] = 1
+            _tap_pb(pb, "a", 6, 18)
+            _tap_pb(pb, "right", 6, 12)
+            _tap_pb(pb, "a", 6, 18)
+
+        _muted_dungeon_sfx("P3 Stat Decrement (0x64)", {0x64}, _drop_sw_asm, _drop_sw_c, "a", 35, max_wait=160)
 
     # -----------------------------------------------------------------------
     # A4. Bank 2 1-Bit PCM Exact Duration & Waveform Parity

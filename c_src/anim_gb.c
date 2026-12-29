@@ -62,6 +62,7 @@ uint8_t         g_anim_ev_cnt;
 AnimOamEntry    g_oam_next[40];
 AnimSharedState g_anim_sh;
 AnimItemState   g_item_anim;
+AnimTransState  g_trans_anim;
 
 static uint8_t    g_phase;
 static uint8_t    g_vbl_sub;       /* 0/1 sub-frame counter for 30 Hz ASM tick rate */
@@ -639,8 +640,11 @@ static void render_anim_frame(
 
     g_oam_buf_mode = 1u;
 
-    /* Slots 0..1: Player sprite (or player damage digits / death collapse) */
-    if (p_mode == 2u) {
+    /* Slots 0..1: Player sprite (or player damage digits / death collapse / hidden) */
+    if (p_mode == 4u) {
+        hide_oam(0u);
+        hide_oam(1u);
+    } else if (p_mode == 2u) {
         (void)draw_damage_oam(0u, py, px, p_dmg);
     } else if (p_mode == 3u) {
         set_oam(0u, py, px, 0x64u, 0x00u);
@@ -760,10 +764,15 @@ static uint8_t advance_next_event(const GameModel *m) {
         }
         g_vis_hp = 0u;
         g_phase = APHASE_DEATH_HOLD;
-        g_timer = 0x40u; /* Exact ASM $0C2A: ld a, $40; ld [$c149], a */
+        /* Exact ASM $0C2A: $40 for normal/poison/hole/R2R death; $41 for Lava (already hidden, no APHASE_DEATH_PRE) */
+        g_timer = (g_anim_sh.hide_player_on_death == 1u) ? 0x41u : 0x40u;
         gb_sound_play(SND_STOP_ALL);
         gb_sound_play(SND_SFX_DEFEAT);
-        render_anim_frame(m, 3u, 0, 0u, 0u, 0u, 0u, 0u, 0u, 0xFFu, 0u);
+        render_anim_frame(
+            m,
+            (g_anim_sh.hide_player_on_death != 0u) ? 4u : 3u,
+            0, 0u, 0u, 0u, 0u, 0u, 0u, 0xFFu, 0u
+        );
         return ANIM_TICK_RUNNING;
     }
 
@@ -833,12 +842,13 @@ static uint16_t compute_dark_xor(const GameModel *m) {
     return x;
 }
 
-void anim_begin_step(const GameModel *m) {
+void anim_begin_step(const GameModel *m, uint8_t input) {
     g_anim_ev_cnt              = 0u;
     g_item_anim.used_menu_item = ITEM_NONE;
     g_item_anim.spell_ev_cnt   = 0u;
     g_item_anim.post_change_cnt = 0u;
     g_item_anim.in_step        = 1u;
+    g_anim_sh.pre_vbl          = sys_time;
     if (m->scene != SCENE_DUNGEON || m->dungeon.run_outcome != RUN_ACTIVE) {
         g_pre_active_room = 0u;
         return;
@@ -846,9 +856,20 @@ void anim_begin_step(const GameModel *m) {
     g_pre_active_room          = m->dungeon.active_room;
     g_anim_sh.pre_floor        = m->current_floor;
     g_pre_hp                   = m->stats.hp;
+    if (m->combat.substate != SUBSTATE_EXPLORE ||
+        (input & (INPUT_RIGHT | INPUT_LEFT | INPUT_UP | INPUT_DOWN)) != 0u) {
+        uint8_t a = (uint8_t)(m->stats.attack + m->combat.sword_bonus + m->combat.temp_atk_bonus);
+        uint8_t d = (uint8_t)(m->stats.defense + m->combat.shield_bonus + m->combat.temp_def_bonus);
+        g_anim_sh.pre_max_hp  = m->stats.max_hp;
+        g_anim_sh.pre_eff_atk = (a > 99u) ? 99u : a;
+        g_anim_sh.pre_eff_def = (d > 99u) ? 99u : d;
+        g_anim_sh.pre_lucky   = m->stats.lucky;
+    }
     g_pre_poison               = m->combat.poison_turns;
     g_pre_progress             = m->dungeon.quest_progress;
     g_pre_complete             = m->dungeon.quest_complete;
+    g_anim_sh.pre_is_dark      = m->dungeon.is_dark_floor;
+    g_anim_sh.hide_player_on_death = 0u;
     g_anim_sh.pre_substate     = m->combat.substate;
     g_anim_sh.pre_pending_item = m->combat.pending_item_id;
     g_anim_sh.pre_cursor_r     = m->combat.cursor_row;
@@ -863,6 +884,38 @@ void anim_begin_step(const GameModel *m) {
         const DungeonRoom *rm = &m->dungeon.rooms[g_pre_active_room - 1u];
         memcpy(g_pre_room_tiles, rm->tiles, sizeof(g_pre_room_tiles));
         memcpy(g_anim_sh.pre_dark_rows, rm->dark_rows, sizeof(g_anim_sh.pre_dark_rows));
+        /* Pre-step Hole OAM move BEFORE cn_step() spends ~12f generating floor N+1
+         * so player visually steps onto the hole at f=4 matching ASM!
+         */
+        if (m->combat.substate == SUBSTATE_EXPLORE &&
+            (input & (INPUT_RIGHT | INPUT_LEFT | INPUT_UP | INPUT_DOWN)) != 0u) {
+            uint8_t hr = g_anim_sh.pre_pr;
+            uint8_t hc = g_anim_sh.pre_pc;
+            uint8_t hf = g_anim_sh.pre_pf;
+            uint8_t inb = 1u;
+            if ((input & INPUT_RIGHT) != 0u) { hf = FACING_RIGHT; if (hc + 1u < DUNGEON_ROOM_COLS) hc++; else inb = 0u; }
+            else if ((input & INPUT_LEFT) != 0u) { hf = FACING_LEFT; if (hc > 0u) hc--; else inb = 0u; }
+            else if ((input & INPUT_UP) != 0u) { hf = FACING_UP; if (hr > 0u) hr--; else inb = 0u; }
+            else if ((input & INPUT_DOWN) != 0u) { hf = FACING_DOWN; if (hr + 1u < DUNGEON_ROOM_ROWS) hr++; else inb = 0u; }
+            if (inb != 0u) {
+                uint8_t t = rm->tiles[hr][hc];
+                if (t == TILE_HOLE || t == TILE_PILLAR_BODY) {
+                    uint8_t py = (uint8_t)(hr * 16u + 16u);
+                    uint8_t px = (uint8_t)(hc * 16u + 8u);
+                    uint8_t pt = (uint8_t)((hf & 3u) << 2);
+                    if (g_anim_sh.pre_buff == BUFF_CLOAK) pt = (uint8_t)(pt + 0x30u);
+                    /* Pre-step Hole OAM move (DMA applies at next VBlank f=1 so f=0 stays
+                     * at pre-step pose and floor-gen finishes by f=19 <= ASM f=16+4).
+                     */
+                    move_sprite(0u, px, py);
+                    set_sprite_tile(0u, pt);
+                    set_sprite_prop(0u, 0x00u);
+                    move_sprite(1u, (uint8_t)(px + 8u), py);
+                    set_sprite_tile(1u, (uint8_t)(pt + 2u));
+                    set_sprite_prop(1u, 0x00u);
+                }
+            }
+        }
     }
     snapshot_vis_monsters(m, g_pre_active_room);
 }
@@ -996,6 +1049,18 @@ uint8_t anim_try_start(
     g_anim_active   = 1u;
     g_anim_started  = 0u;
     g_anim_last_vbl = sys_time;
+    /* Exact ASM Bank 0 $34C5 Call_000_32a3 -> $0B46 -> $0C13: when walking out a
+     * room-exit border cell dies to lethal poison before room fade, player OAM
+     * slots 0..1 were already hidden by $32A3!
+     */
+    if (g_pending_death != 0u && g_anim_ev_cnt == 0u &&
+        m->dungeon.last_world_event == WORLD_EVENT_PLAYER_DIED &&
+        ((g_anim_sh.pre_pr == 0u && m->dungeon.player_facing == FACING_UP) ||
+         (g_anim_sh.pre_pr == (DUNGEON_ROOM_ROWS - 1u) && m->dungeon.player_facing == FACING_DOWN) ||
+         (g_anim_sh.pre_pc == 0u && m->dungeon.player_facing == FACING_LEFT) ||
+         (g_anim_sh.pre_pc == (DUNGEON_ROOM_COLS - 1u) && m->dungeon.player_facing == FACING_RIGHT))) {
+        g_anim_sh.hide_player_on_death = 2u;
+    }
     g_vis_fl_tens   = divmod10_u8(m->current_floor, &g_vis_fl_ones);
     g_oam_hi_water = 40u;
     memcpy(g_oam_next, (const void *)shadow_OAM, sizeof(g_oam_next));
@@ -1010,7 +1075,7 @@ uint8_t anim_try_start(
         g_oam_hi_water = hi;
     }
     (void)advance_next_event(m);
-    if (g_vbl_sub == 1u) {
+    if (g_vbl_sub == 1u || (uint8_t)(sys_time - g_anim_sh.pre_vbl) >= 3u) {
         g_vbl_tile_defer = 1u;
         anim_step_room_tile_anim_once();
         g_vbl_tile_defer = 0u;
@@ -1332,7 +1397,11 @@ static uint8_t step_anim_30hz(const GameModel *m) {
         /* Exact Bank 0 $0D0F: 64 ticks (128 VBlanks) holding $64/$66 collapse pose */
         g_timer--;
         if (g_timer == 0x40u) {
-            render_anim_frame(m, 3u, 0, 0u, 0u, 0u, 0u, 0u, 0u, 0xFFu, 0u);
+            render_anim_frame(
+                m,
+                (g_anim_sh.hide_player_on_death != 0u) ? 4u : 3u,
+                0, 0u, 0u, 0u, 0u, 0u, 0u, 0xFFu, 0u
+            );
             return ANIM_TICK_RUNNING;
         }
         if (g_timer > 0u) {
@@ -1370,11 +1439,10 @@ static uint8_t anim_tick_one_vbl(const GameModel *m) {
             g_vbl_tile_defer = 0u;
         }
         g_timer--;
-        /* End 2f early on the all-white (0x00) tail to compensate for C's ~2f longer
-         * bank-switched LCD-off (all-white) Game Over screen load, locking 0x25 BGM
-         * onset and total duration tightly to ASM across V6-6/V6-9/V6-10/V7-5d.
+        /* With verbatim SM83 RLE, Game Over loads at exact ASM speed (~2f),
+         * so run the full 24-VBlank 4-step white fade ($3105) to completion.
          */
-        if (g_timer <= 2u) {
+        if (g_timer == 0u) {
             g_vbl_pal_dirty = 0u;
             g_phase = APHASE_IDLE;
             return (uint8_t)(ANIM_TICK_DONE | ANIM_TICK_PLAY_GAME_OVER);

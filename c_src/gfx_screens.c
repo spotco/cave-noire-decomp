@@ -130,7 +130,6 @@ void gfx_load_name_entry_screen(void) {
 /* Character Sheet (Call_001_5d75 -> Call_000_1b5d_LoadVariantGraphics) */
 void gfx_load_character_sheet_screen(uint8_t avatar) {
     core_lcd_off();
-    core_clear_vram();
     core_clear_oam();
     core_set_scroll(0u, 0u, 7u, 0x90u);
     core_set_palettes(0xE4u, 0xE4u, 0xD0u);

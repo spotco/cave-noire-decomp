@@ -109,16 +109,20 @@ void main(void) {
             if (g_anim_active != 0u) {
                 uint8_t af = gb_anim_tick(&g_game);
                 if ((af & ANIM_TICK_DONE) != 0u) {
-                    if ((af & ANIM_TICK_NEED_ROOM_REDRAW) != 0u ||
+                    if ((af & ANIM_TICK_ENTER_GUILD) != 0u) {
+                        gb_menu_view_enter_scene(&g_game);
+                        last_bg_scene = g_game.scene;
+                    } else if ((af & ANIM_TICK_STAT_SETTLED) != 0u) {
+                        g_game.dungeon.view_dirty = VIEW_DIRTY_NONE;
+                    } else if ((af & ANIM_TICK_NEED_ROOM_REDRAW) != 0u ||
                         g_game.dungeon.run_outcome != RUN_ACTIVE ||
-                        g_game.combat.substate != SUBSTATE_EXPLORE ||
-                        (g_game.dungeon.view_dirty & VIEW_DIRTY_FLOOR) != 0u) {
+                        g_game.combat.substate != SUBSTATE_EXPLORE) {
                         if ((af & ANIM_TICK_NEED_ROOM_REDRAW) != 0u) {
                             g_game.dungeon.view_dirty |= VIEW_DIRTY_ROOM;
                         }
                         dungeon_view_sync(&g_game);
                     } else {
-                        /* Normal settled combat end: HUD/drops/buffs already updated in VBlank;
+                        /* Normal settled animation end: room/HUD/floor already loaded;
                          * avoid LCD-off white flash by refreshing OAM directly!
                          */
                         g_game.dungeon.view_dirty = VIEW_DIRTY_NONE;
@@ -211,7 +215,7 @@ void main(void) {
                     : 0u;
             }
             if (g_game.scene == SCENE_DUNGEON && input != INPUT_NONE) {
-                gb_anim_begin_step(&g_game);
+                gb_anim_begin_step(&g_game, input);
             }
             gb_core_event_buffer_clear(&g_event_buf);
             (void)gb_core_step(&g_cn_game, input, &g_event_buf, &res);
@@ -233,10 +237,15 @@ void main(void) {
                 if (res.prev_scene == SCENE_DUNGEON) {
                     if (res.scene != SCENE_DUNGEON) {
                         gb_anim_reset();
-                        gb_menu_view_enter_scene(&g_game);
-                        last_bg_scene = res.scene;
+                        if (prev_run_outcome == RUN_GAME_OVER &&
+                            gb_anim_try_start_scene(&g_game, &res) != 0u) {
+                            sprev.anim_active = 1u;
+                        } else {
+                            gb_menu_view_enter_scene(&g_game);
+                            last_bg_scene = res.scene;
+                        }
                     } else if (input != INPUT_NONE &&
-                               gb_anim_try_start(&g_game, &res, &g_event_buf, prev_run_outcome) != 0u) {
+                               gb_anim_try_start(&g_game, &res, &g_event_buf, input, prev_run_outcome) != 0u) {
                         sprev.anim_active = 1u;
                     } else {
                         dungeon_view_sync(&g_game);
@@ -248,9 +257,13 @@ void main(void) {
                 }
 
                 if (res.scene == SCENE_DUNGEON) {
-                    dungeon_view_enter(&g_game);
                     gb_core_clear_view_dirty(&g_cn_game, VIEW_DIRTY_ALL);
                     last_bg_scene = res.scene;
+                    if (gb_anim_try_start_scene(&g_game, &res) != 0u) {
+                        sprev.anim_active = 1u;
+                    } else {
+                        dungeon_view_enter(&g_game);
+                    }
                     if (do_snd != 0u) {
                         gb_sound_dispatch_step(&g_game, &res, &g_event_buf, input, &sprev);
                     }
