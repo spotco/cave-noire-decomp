@@ -40,11 +40,12 @@ import hashlib
 import json
 from pathlib import Path
 import time
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
 import numpy as np
 
 import diff_engine as de
+import frame_stream as fs
 import test_harness as th
 import verify_c_step3_5_visual as v35
 import verify_dual_parity as vdp
@@ -217,7 +218,7 @@ def _asm_semantic_scene(asm: th.RomSession) -> tuple[str, tuple[int, int]]:
     """Classify ASM's current settled top-level semantic scene."""
     c008 = asm.read_u8(0xC008)
     c009 = asm.read_u8(0xC009)
-    if c008 == 0:
+    if c008 == 0 or (c008 == 1 and c009 >= 2):
         return "TITLE", (c008, c009)
     if c008 == 4:
         if c009 == 2:
@@ -303,7 +304,7 @@ def _is_asm_settled_menu_or_dungeon(asm: th.RomSession) -> bool:
         return False
     c008 = asm.read_u8(0xC008)
     c009 = asm.read_u8(0xC009)
-    if c008 == 0 and c009 == 2:
+    if (c008 == 0 and c009 == 2) or (c008 == 1 and c009 >= 2):
         return True
     if c008 == 4 and c009 in (2, 3, 5, 6, 7, 8):
         return True
@@ -581,6 +582,7 @@ class PairedParitySession:
                 f"_g_det_rng_log missing from {self.c_noi_path}; rebuild deterministic C ROM via `cd c_src && make deterministic`"
             )
         self.det_log_addr = syms["_g_det_rng_log"]
+        self.anim_active_addr = syms.get("_g_anim_active")
 
         self.asm: th.RomSession | None = None
         self.c: th.RomSession | None = None
@@ -1380,10 +1382,20 @@ class PairedParitySession:
             best_c=vis.get("best_c"),
         )
 
-    def step(self, action: str) -> StepOutcome:
+    def step(
+        self,
+        action: str,
+        *,
+        on_frame_pair: Callable[[np.ndarray, np.ndarray], None] | None = None,
+    ) -> StepOutcome:
         """Send one semantic action to both ASM_DET and GB_C_DET, advance both to
         the next settled boundary, verify full state + RNG + visual parity, and
         halt immediately with a complete replayable bundle on any discrepancy.
+
+        When `on_frame_pair(c_fb, a_fb)` is supplied during a dungeon action,
+        captures per-VBlank frame streams on both ROMs and replays them in
+        lockstep via `on_frame_pair` so interactive GUI play renders live
+        combat/death animations rather than snapping to post-settle stills.
         """
         if not self.started:
             raise RuntimeError("PairedParitySession.start() must be called before step()")
@@ -1403,9 +1415,35 @@ class PairedParitySession:
         step_idx = self.step_count
         self.action_history.append(norm_act)
 
+        use_stream = (
+            on_frame_pair is not None
+            and prev_scene == "DUNGEON"
+            and self.anim_active_addr is not None
+        )
+        asm_stream: fs.FrameStream | None = None
+        c_stream: fs.FrameStream | None = None
+
         try:
             t_a0 = time.perf_counter()
-            self._advance_asm_for_action(prev_scene, norm_act)
+            if use_stream:
+                asm_stream = fs.capture_action_stream(
+                    self.asm,
+                    norm_act,
+                    is_asm=True,
+                    stop_predicate=fs.make_asm_dungeon_settled_predicate(
+                        min_frames=6, allow_exit_to_menu=True
+                    ),
+                    hold_frames=6,
+                    max_frames=1800,
+                    post_settle_frames=4,
+                    capture_sounds=False,
+                )
+                if not asm_stream.settled:
+                    raise th.ReadinessTimeoutError(
+                        f"ASM paired stream settle timeout after action={norm_act!r}"
+                    )
+            else:
+                self._advance_asm_for_action(prev_scene, norm_act)
             asm_ms = (time.perf_counter() - t_a0) * 1000.0
         except th.ReadinessTimeoutError as exc:
             outcome = self._halt_with_failure(
@@ -1421,7 +1459,26 @@ class PairedParitySession:
 
         try:
             t_c0 = time.perf_counter()
-            self._advance_c_for_action(prev_scene, norm_act)
+            if use_stream:
+                assert self.anim_active_addr is not None
+                c_stream = fs.capture_action_stream(
+                    self.c,
+                    norm_act,
+                    is_asm=False,
+                    stop_predicate=fs.make_c_anim_settled_predicate(
+                        self.layout, self.anim_active_addr, min_frames=6
+                    ),
+                    hold_frames=4,
+                    max_frames=900,
+                    post_settle_frames=2,
+                    capture_sounds=False,
+                )
+                if not c_stream.settled:
+                    raise th.ReadinessTimeoutError(
+                        f"C paired stream settle timeout after action={norm_act!r}"
+                    )
+            else:
+                self._advance_c_for_action(prev_scene, norm_act)
             c_ms = (time.perf_counter() - t_c0) * 1000.0
         except th.ReadinessTimeoutError as exc:
             outcome = self._halt_with_failure(
@@ -1437,6 +1494,16 @@ class PairedParitySession:
             )
             self.last_outcome = outcome
             return outcome
+
+        if use_stream and on_frame_pair is not None and asm_stream is not None and c_stream is not None:
+            a_act = asm_stream.active_frames
+            c_act = c_stream.active_frames
+            n_frames = max(len(a_act), len(c_act))
+            if n_frames > 6:
+                for fi in range(0, n_frames, 2):
+                    af = a_act[min(fi, len(a_act) - 1)].fb if a_act else v35._capture_fb(self.asm)
+                    cf = c_act[min(fi, len(c_act) - 1)].fb if c_act else v35._capture_fb(self.c)
+                    on_frame_pair(cf, af)
 
         cur_a_scene, _ = _asm_semantic_scene(self.asm)
         # Check full 512/512 SRAM low-nibbles on persistence boundaries

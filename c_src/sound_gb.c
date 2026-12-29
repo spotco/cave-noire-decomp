@@ -1012,6 +1012,45 @@ static uint8_t select_dungeon_bgm(const GameModel *m, uint8_t resume) {
         : DUNGEON_BGM_START[m->dungeon.theme_id & 3u];
 }
 
+/* Exact ASM Bank 1 $5B06/$5B0C player-hits-monster SFX tier lookup. */
+void sound_play_player_hit_sfx(uint8_t dmg) {
+    if (dmg == 0u) {
+        sound_driver_play(SND_SFX_PLAYER_HIT_0);
+    } else if (dmg < 5u) {
+        sound_driver_play(SND_SFX_ATTACK);
+    } else if (dmg < 12u) {
+        sound_driver_play(SND_SFX_PLAYER_HIT_MD);
+    } else {
+        sound_driver_play(SND_SFX_PLAYER_HIT_LG);
+    }
+}
+
+/* Exact ASM Bank 1 $5B23/$5B29 monster-hits-player SFX tier lookup. */
+void sound_play_monster_hit_sfx(uint8_t dmg) {
+    if (dmg == 0xFFu) {
+        sound_driver_play(SND_SFX_PLAYER_POISON);
+    } else if (dmg == 0u) {
+        sound_driver_play(SND_SFX_MON_HIT_0);
+    } else if (dmg < 6u) {
+        sound_driver_play(SND_SFX_MON_HIT_SM);
+    } else if (dmg < 12u) {
+        sound_driver_play(SND_SFX_MON_HIT_MD);
+    } else {
+        sound_driver_play(SND_SFX_MON_HIT_LG);
+    }
+}
+
+/* Exact ASM Bank 1 $5BBA-$5BC5 low-HP warning chimes (HP 1..3 -> 0x57/0x6E/0x6F). */
+void sound_play_low_hp_sfx(uint8_t hp) {
+    if (hp == 1u) {
+        sound_driver_play(SND_SFX_LOW_HP_1);
+    } else if (hp == 2u) {
+        sound_driver_play(SND_SFX_LOW_HP_2);
+    } else if (hp == 3u) {
+        sound_driver_play(SND_SFX_LOW_HP_3);
+    }
+}
+
 /* Returns 1 if Bank-0 caller must run Bank-2 PCM + Quest Clear BGM. */
 uint8_t sound_dispatch_step(
     const GameModel     *m,
@@ -1143,14 +1182,23 @@ uint8_t sound_dispatch_step(
         const CnEvent *ev = &ebuf->items[i];
         switch (ev->type) {
             case CN_EV_PLAYER_DIED:
-                /* Stop all and start authentic Game Over BGM $25 directly */
-                sound_driver_play(SND_STOP_ALL);
-                sound_driver_play(SND_BGM_GAME_OVER);
+                /* When anim_gb runs the 64-tick ($C149=$40) death sequence, it plays
+                 * 0x00 + 0x3C before the 24f fade and 0x25 upon entering Game Over.
+                 */
+                if (prev->anim_active == 0u) {
+                    sound_driver_play(SND_STOP_ALL);
+                    sound_driver_play(SND_BGM_GAME_OVER);
+                }
                 break;
             case CN_EV_QUEST_COMPLETED:
-                sound_driver_play(SND_SFX_EXIT_APPEAR);
-                if (m->ui.bgm_muted == 0u) {
-                    sound_driver_play(SND_BGM_EXIT_DOOR);
+                /* When combat animation is active (e.g. Monster Quest final melee kill),
+                 * anim_gb defers 0x2D + 0x12 until combat finishes (matching ASM $0B28).
+                 */
+                if (prev->anim_active == 0u) {
+                    sound_driver_play(SND_SFX_EXIT_APPEAR);
+                    if (m->ui.bgm_muted == 0u) {
+                        sound_driver_play(SND_BGM_EXIT_DOOR);
+                    }
                 }
                 break;
             case CN_EV_FLOOR_ENTERED:
@@ -1177,8 +1225,11 @@ uint8_t sound_dispatch_step(
                 sound_driver_play(SND_SFX_BLOCKED);
                 break;
             case CN_EV_PLAYER_MOVED: {
-                uint8_t cur_tile = m->dungeon.rooms[m->dungeon.active_room]
-                    .tiles[m->dungeon.player_row][m->dungeon.player_col];
+                uint8_t cur_tile = (m->dungeon.active_room >= 1u &&
+                                    m->dungeon.active_room <= DUNGEON_MAX_ROOMS)
+                    ? m->dungeon.rooms[m->dungeon.active_room - 1u]
+                        .tiles[m->dungeon.player_row][m->dungeon.player_col]
+                    : 0u;
                 if (cur_tile == 0x13u) {
                     sound_driver_play(SND_SFX_WATER);
                 } else if (cur_tile == TILE_CRUMBLED && prev->prev_tile == TILE_CRUMBLE) {
@@ -1201,37 +1252,27 @@ uint8_t sound_dispatch_step(
                         g_delayed_sfx   = SND_SFX_MONSTER_KILL;
                         g_delayed_ticks = 36u;
                     }
-                } else if (ev->b != 0u) {
-                    sound_driver_play(SND_SFX_MONSTER_KILL);
-                } else if (ev->a == 0u) {
-                    sound_driver_play(SND_SFX_PLAYER_HIT_0);
-                } else if (ev->a < 5u) {
-                    sound_driver_play(SND_SFX_ATTACK);
-                } else if (ev->a < 12u) {
-                    sound_driver_play(SND_SFX_PLAYER_HIT_MD);
-                } else {
-                    sound_driver_play(SND_SFX_PLAYER_HIT_LG);
+                } else if (prev->anim_active == 0u) {
+                    if (ev->b != 0u) {
+                        sound_driver_play(SND_SFX_MONSTER_KILL);
+                    } else {
+                        sound_play_player_hit_sfx(ev->a);
+                    }
                 }
                 break;
             case CN_EV_MONSTER_ATTACKED:
-                if (has_player_died == 0u && res->turn_advanced != 0u) {
-                    uint8_t msfx;
-                    if (ev->a == 0xFFu) {
-                        msfx = SND_SFX_PLAYER_POISON;
-                    } else if (ev->a == 0u) {
-                        msfx = SND_SFX_MON_HIT_0;
-                    } else if (ev->a < 6u) {
-                        msfx = SND_SFX_MON_HIT_SM;
-                    } else if (ev->a < 12u) {
-                        msfx = SND_SFX_MON_HIT_MD;
-                    } else {
-                        msfx = SND_SFX_MON_HIT_LG;
-                    }
+                if (prev->anim_active == 0u && has_player_died == 0u && res->turn_advanced != 0u) {
                     if (has_player_attack != 0u) {
+                        uint8_t msfx;
+                        if (ev->a == 0xFFu)      msfx = SND_SFX_PLAYER_POISON;
+                        else if (ev->a == 0u)    msfx = SND_SFX_MON_HIT_0;
+                        else if (ev->a < 6u)     msfx = SND_SFX_MON_HIT_SM;
+                        else if (ev->a < 12u)    msfx = SND_SFX_MON_HIT_MD;
+                        else                     msfx = SND_SFX_MON_HIT_LG;
                         g_delayed_sfx   = msfx;
                         g_delayed_ticks = 36u;
                     } else {
-                        sound_driver_play(msfx);
+                        sound_play_monster_hit_sfx(ev->a);
                     }
                 }
                 break;

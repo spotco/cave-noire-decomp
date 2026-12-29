@@ -501,6 +501,33 @@ void gb_sound_fade_out(uint8_t rate) {
     g_snd_lock = 0u;
 }
 
+void gb_sound_play_player_hit(uint8_t dmg) {
+    uint8_t saved = CURRENT_BANK;
+    g_snd_lock = 1u;
+    SWITCH_ROM(CODE_BANK_SOUND);
+    sound_play_player_hit_sfx(dmg);
+    SWITCH_ROM(saved);
+    g_snd_lock = 0u;
+}
+
+void gb_sound_play_monster_hit(uint8_t dmg) {
+    uint8_t saved = CURRENT_BANK;
+    g_snd_lock = 1u;
+    SWITCH_ROM(CODE_BANK_SOUND);
+    sound_play_monster_hit_sfx(dmg);
+    SWITCH_ROM(saved);
+    g_snd_lock = 0u;
+}
+
+void gb_sound_play_low_hp(uint8_t hp) {
+    uint8_t saved = CURRENT_BANK;
+    g_snd_lock = 1u;
+    SWITCH_ROM(CODE_BANK_SOUND);
+    sound_play_low_hp_sfx(hp);
+    SWITCH_ROM(saved);
+    g_snd_lock = 0u;
+}
+
 /* 64.000 Hz Timer Overflow ISR (TMA=$00, TAC=$07, every 65,536 T-states),
  * mirroring src/bank_000.asm Jump_000_00b2_TimerInterruptHandler ($00B2).
  * Installed via add_low_priority_TIM so VBlank preempts cleanly; lock check is

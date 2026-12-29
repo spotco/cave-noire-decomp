@@ -42,7 +42,7 @@ Verified automatically by mandatory suite `audio_parity` ([verify_audio_parity.p
 | `0x12` | `0x13` | Exit Door Escape BGM | `quest_complete != 0` / `CN_EV_QUEST_COMPLETED` | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A1 |
 | `0x1D` | `0x1D` | Fairy Rescue BGM | `CN_EV_FAIRY_RESCUED` (unmuted) | `APU-EVENT-TIMELINE` | Dispatched in `sound_gb.c` |
 | `0x1E..0x21` | `0x1E..0x21` | Orb Scan Jingles (`None/Orb/Sword/Shield`) | `ITEM_ORB` use (`$C268`: `7->0x1F, 8->0x20, 9->0x21, else 0x1E`); resumes dungeon BGM (`$6600` -> `0x15`) or `0x2C` on popup dismiss | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A3 (scan + popup dismiss BGM restore) |
-| `0x25` | — | Game Over BGM | `CN_EV_PLAYER_DIED` (played directly after `0x00`, avoiding `0x3C` `prio=0x90` block) | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A1 |
+| `0x25` | — | Game Over BGM | `CN_EV_PLAYER_DIED` (played after `0x00` + `0x3C` 64-tick collapse & 24-VBlank white fade completes, matching ASM `$0C13` → `$70AE`) | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A1 & A3, `visual_parity` V6-6 |
 | `0x26` | — | Quest Clear BGM | `CN_EV_QUEST_CLEARED` (after `0x00` + Bank 2 PCM) | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A1 |
 | `0x2C` | — | Stop BGM (`SND_STOP_BGM`) | Pause Opt 2 Mute & Loadout -> Dungeon (stops `ch 3..6` only; SFX `ch 0..2` remain active) | `CYCLE/DURATION-EXACT` (`0.00` RMS) | `audio_parity` A2, `step3_5_1` S2 |
 | `0x00` | — | Stop All (`SND_STOP_ALL`) | Full silence before Quest Clear PCM & Game Over | `APU-EVENT-TIMELINE` | Exercised prior to PCM/Game Over (`audio_parity` A1 & A4; silence gated via `0x2C` in A2 & S2) |
@@ -67,16 +67,19 @@ Verified automatically by mandatory suite `audio_parity` ([verify_audio_parity.p
 ### 4.2 Combat & Monster Interaction
 | Sound ID | Channels | Prio | ASM Call Site | Trigger | Verified In |
 |---|---|---|---|---|---|
-| `0x5B` | `ch0, ch2` (CH1+CH4) | `0x80` | Bank 1 `$5B11` | Player hits monster: `0` dmg (`ev->b == 0`) | `sound_gb.c` |
-| `0x2E` | `ch2` (CH4) | `0x80` | Bank 1 `$5B17` | Player hits monster: `1..4` dmg (`SND_SFX_ATTACK`) | `audio_parity` A2, A3, A5; `step3_5_1` S2 |
+| `0x5B` | `ch0, ch2` (CH1+CH4) | `0x80` | Bank 1 `$5B11` | Player hits monster: `0` dmg (`ev->b == 0`) | `visual_parity` V6-1 |
+| `0x2E` | `ch2` (CH4) | `0x80` | Bank 1 `$5B17` | Player hits monster: `1..4` dmg (`SND_SFX_ATTACK`) | `audio_parity` A2, A3, A5; `visual_parity` V6-2; `step3_5_1` S2 |
 | `0x5D` | `ch2` (CH4) | `0x80` | Bank 1 `$5B1D` | Player hits monster: `5..11` dmg | `sound_gb.c` |
-| `0x71` | `ch0, ch2` (CH1+CH4) | `0x80` | Bank 1 `$5B20` | Player hits monster: `>=12` dmg | `sound_gb.c` |
-| `0x38` | `ch0, ch2` (CH1+CH4) | `0x80` | Bank 1 `$5B66` | Monster killed (`ev->b != 0`) | `audio_parity` A3, A5 |
-| `0x50` | `ch0, ch2` (CH1+CH4) | `0x80` | Bank 1 `$5B2F` | Monster applies poison (`ev->a == 0xFF`) | `sound_gb.c` |
-| `0x69` | `ch0, ch2` (CH1+CH4) | `0x80` | Bank 1 `$5B34` | Monster hits player: `0` dmg | `sound_gb.c` |
-| `0x6A` | `ch2` (CH4) | `0x80` | Bank 1 `$5B3A` | Monster hits player: `1..5` dmg | `audio_parity` A3 |
+| `0x71` | `ch0, ch2` (CH1+CH4) | `0x80` | Bank 1 `$5B20` | Player hits monster: `>=12` dmg | `visual_parity` V6-3 |
+| `0x38` | `ch0, ch2` (CH1+CH4) | `0x80` | Bank 1 `$5B66` | Monster killed (`ev->b != 0`) | `audio_parity` A3, A5; `visual_parity` V6-3 |
+| `0x3B` | `ch0, ch2` (CH1+CH4) | `0x80` | Bank 1 `$5A21` | Monster counterattack windup swing (start of 24-tick player reticule) | `audio_parity` A3; `visual_parity` V6-1..V6-6 |
+| `0x50` | `ch0, ch2` (CH1+CH4) | `0x80` | Bank 1 `$5B2F` | Monster applies poison (`ev->a == 0xFF`) | `visual_parity` V6-4 |
+| `0x69` | `ch0, ch2` (CH1+CH4) | `0x80` | Bank 1 `$5B34` | Monster hits player: `0` dmg | `visual_parity` V6-1 |
+| `0x6A` | `ch2` (CH4) | `0x80` | Bank 1 `$5B3A` | Monster hits player: `1..5` dmg | `audio_parity` A3; `visual_parity` V6-2, V6-5 |
 | `0x3A` | `ch0, ch2` (CH1+CH4) | `0x80` | Bank 1 `$5B40` | Monster hits player: `6..11` dmg | `audio_parity` A3 |
-| `0x6B` | `ch0, ch2` (CH1+CH4) | `0x80` | Bank 1 `$5B43` | Monster hits player: `>=12` dmg | `sound_gb.c` |
+| `0x6B` | `ch0, ch2` (CH1+CH4) | `0x80` | Bank 1 `$5B43` | Monster hits player: `>=12` dmg | `visual_parity` V6-6 |
+| `0x6F` / `0x6E` / `0x57` | `ch0` (CH1) | `0x80` | Bank 1 `$5BC5` | Low-HP warning chime after monster damage drops HP to `3` (`0x6F`), `2` (`0x6E`), or `1` (`0x57`) | `audio_parity` A3 (`0x6F`); `visual_parity` V6-5 (all 3) |
+| `0x3C` | `ch3..6` (BGM) | `0x90` | Bank 0 `$0C13` | Pre-Game-Over defeat jingle (played after `0x00` over the 64-tick `$C149=$40` collapse before `0x25` Game Over BGM) | `audio_parity` A3; `visual_parity` V6-6 |
 | `0x2F` | `ch0` (CH1) | `0x80` | Bank 0 `$3486/$3C11` | Adjacent target acquired (`TARGET_MONSTER` / `TARGET_CHEST`) | `sound_gb.c` |
 
 ### 4.3 Items, Pickups & Dungeon World
@@ -139,10 +142,7 @@ The following ASM audio elements are explicitly classified **`NOT-COMPARED`** (u
 | Item | Sound ID(s) | Reason / Status |
 |---|---|---|
 | **Live scene-transition fade-out waits** | `$C03D` fade calls | The 5-step `$C03D` fade engine is ported in `sound_gb.c` and verified at the driver level against ASM (`audio_parity` A2: step-1 CH4 perc stop, progressive mid-fade RMS attenuation, step-5 silence). Live C scene transitions currently omit ASM's multi-frame fade-to-black waits and cut directly to destination BGM (`gb_sound_fade_out` is uncalled from `main.c`). |
-| **Pre-death spin cutscene** | `0x3C` (`prio=0x90`, `ch 3..6`) | ASM plays `0x3C` during its 64-frame death animation before loading Game Over (`0x25`, `prio=0x40`). C transitions directly to settled Game Over (`0x25`) after `0x00`; playing `0x3C` immediately before `0x25` would silently drop `0x25` due to `0x90 > 0x40` priority. |
 | **Floor banner cutscene** | `0x4E`, `0x3F`, `0x53` | Unported animated floor-entry banner screen (`"B1F"` slide-in). |
 | **Quest Clear trophy-parade cutscene** | `0x4D`, `0x61`, `0x6C`, `0x62` | Unported multi-second trophy-counting cutscene between Bank 2 PCM voice and settled Quest Clear (`0x26`). |
 | **Master-Clear / Ending sequence** | `0x22`, `0x18` | Unported post-L10 ending credits sequence. |
-| **Low-HP warning chimes** | `0x57`, `0x6E`, `0x6F` | Triggered in ASM `$5BC5` after combat damage when HP drops to `1..3`; constants defined in `sound_gb.h`, not compared in `audio_parity`. |
-| **Monster attack windup swing** | `0x3B` (`$5A21`) | ASM plays `0x3B` at the start of a monster's 24-frame counterattack swing animation before playing `$5B29` damage SFX. C resolves turns without the 24-frame swing animation and plays the exact `$5B29` damage/poison SFX directly (deferred by 36 ticks when simultaneous with a player attack so neither clobbers the other). |
 | **ASM 52-frame post-PCM DC hum** | CH3 `NR32=$20` leftover | ASM leaves `NR32=$20` after `PlayPcmVoiceSample` returns; C intentionally clears `NR32_REG = 0x00u;` after `ei` for clean silence between PCM and Quest Clear BGM (`0x26`). |

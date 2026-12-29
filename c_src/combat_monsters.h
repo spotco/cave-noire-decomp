@@ -18,6 +18,24 @@
 
 #define MONSTER_SLOT_NONE 0xFFu
 
+/* Optional pure-C99 combat telemetry hook (NULL on native/TUI/AI -> zero overhead,
+ * zero static state; used by GBDK view layer for per-hit P1 combat animations).
+ */
+#define COMBAT_ANIM_ACTOR_PLAYER  1u
+#define COMBAT_ANIM_ACTOR_MONSTER 2u
+#define COMBAT_ANIM_FLAG_CRIT     0x01u /* Bank 1 $5BD0: (entry & 0x1F) >= 0x1E */
+#define COMBAT_ANIM_FLAG_KILLED   0x02u
+
+typedef struct {
+    uint8_t actor_kind;   /* COMBAT_ANIM_ACTOR_PLAYER or COMBAT_ANIM_ACTOR_MONSTER */
+    uint8_t monster_slot; /* 0..35 */
+    uint8_t damage;       /* 0..99 or COMBAT_DAMAGE_POISON (0xFF) */
+    uint8_t flags;        /* COMBAT_ANIM_FLAG_* */
+    uint8_t hp_after;     /* defender HP after hit */
+} CombatAnimEvent;
+
+typedef void (*CombatAnimHookFn)(const CombatAnimEvent *ev, void *ctx);
+
 /* Initialize one MonsterSlot from Bank 2 $5EA2 + drop table $5F48 + class init $7899. */
 void monster_init_slot(
     GameModel *m,
@@ -43,6 +61,14 @@ uint8_t monsters_find_at(const GameModel *m, uint8_t room_id, uint8_t row, uint8
 /* Exact port of Call_001_5c00_CalculateDamage (Bank 2 $615A combat table).
  * Returns damage (0..99) or COMBAT_DAMAGE_POISON (0xFF) for venom proc.
  */
+uint8_t combat_calculate_damage_ex(
+    GameModel *m,
+    bool attacker_is_player,
+    uint8_t monster_slot,
+    const DungeonRomSource *rom,
+    uint8_t *out_is_crit
+);
+
 uint8_t combat_calculate_damage(
     GameModel *m,
     bool attacker_is_player,
@@ -63,6 +89,14 @@ bool combat_damage_monster_slot(
 );
 
 /* Execute a player melee attack against `monsters[slot]` (Bank 1 $5A59). */
+WorldEvent combat_player_attack_slot_ex(
+    GameModel *m,
+    uint8_t slot,
+    const DungeonRomSource *rom,
+    CombatAnimHookFn hook,
+    void *ctx
+);
+
 WorldEvent combat_player_attack_slot(
     GameModel *m,
     uint8_t slot,
@@ -78,6 +112,13 @@ bool combat_check_quest_complete(GameModel *m, const DungeonRomSource *rom);
  * Handles adjacent monster attacks (including poison), invisibility cloak ($0A),
  * and class-specific movement AI. Returns true if any monster attacked the player.
  */
+bool monsters_run_turn_ex(
+    GameModel *m,
+    const DungeonRomSource *rom,
+    CombatAnimHookFn hook,
+    void *ctx
+);
+
 bool monsters_run_turn(GameModel *m, const DungeonRomSource *rom);
 
 /* Transform all monsters in `d->active_room` via Change ($13, Bank 1 $56D2).

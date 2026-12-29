@@ -452,14 +452,14 @@ def _build_mutated_gb_rom(
         "main.o", "core.o", "gfx_loader.o", "gfx_screens.o", "menu_logic.o", "menu_view.o",
         "dungeon_engine.o", "combat_monsters.o", "items_sram.o", "player_world.o",
         "game_turn.o", "cn_data.o", "cn_core.o", "sram_io.o", "dungeon_view.o",
-        "dungeon_overlay.o", "sound_gb.o", "model_layout.o",
+        "dungeon_overlay.o", "anim_gb.o", "sound_gb.o", "model_layout.o",
         "assets_bank1.o", "assets_bank2.o", "assets_bank3.o", "assets_bank4.o",
         "assets_bank5.o", "assets_bank6.o", "assets_bank7.o",
     ]
     out_rom = work_dir / "c_src" / "cave_noire_c.gb"
     lnk = subprocess.run(
         [
-            "lcc", "-Wm-yt0x1B", "-Wm-yo16", "-Wm-ya1", "-Wm-ynCAVENOIRE_C",
+            "lcc", "-Wm-yt0x1B", "-Wm-yo32", "-Wm-ya1", "-Wm-ynCAVENOIRE_C",
             "-o", str(out_rom),
             *[str(mut_build / o) for o in obj_order],
         ],
@@ -770,7 +770,8 @@ def scenario_s3_popups_outcomes_and_multiframe_anims(
             croom0 = layout.room_field_addr(0, "tiles")
             asm.write_u8(tbase1 + (pr - 1) * 32 + pc, 0x19)
             c.write_u8(croom0 + (pr - 1) * 10 + pc, 0x19)
-            asm.tap("up", 6, 270); c.tap("up", 6, 30)
+            asm.tap("up", 6, 270)
+            th.tap_c(c, layout, "up", hold=6, wait=2)
             af_go, cf_go = v35._capture_fb(asm), v35._capture_fb(c)
             go_mask = np.any(af_go != cf_go, axis=2)
             quirk_go = np.zeros_like(go_mask)
@@ -961,6 +962,7 @@ def scenario_s4_natural_e2e_quest_and_game_over(
                             borders = {(r, cc) for r in range(8) for cc in range(10) if (r in (0, 7) or cc in (0, 9)) and rm.tiles[r][cc] not in SOLID}
                             btn = bfs_dir(rm.tiles, pr, pc, borders, set()) or "b"
                 c.tap(btn, 4, 8)
+                th.wait_c_ready(c, layout, max_frames=720)
                 inputs.append(btn)
 
             rec.exact(
@@ -1023,6 +1025,7 @@ def scenario_s4_natural_e2e_quest_and_game_over(
                             elif m0.col > d.player_col:
                                 btn = "right"
                 c.tap(btn, 4, 8)
+                th.wait_c_ready(c, layout, max_frames=720)
             rec.exact("S4b natural combat death entered RUN_GAME_OVER (1)", c.read_u8(layout.addr("dungeon.run_outcome")), 1)
             rec.exact("S4b player HP is 0 on Game Over", c.read_u8(layout.addr("stats.hp")), 0)
             c.tap("a", 6, 20)

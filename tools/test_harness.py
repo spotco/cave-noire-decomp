@@ -780,7 +780,7 @@ def wait_c_ready(
     acceptable_scenes: Iterable[int] = (10,),
     acceptable_substates: Iterable[int] | None = None,
     min_ticks: int = 3,
-    max_frames: int = 240,
+    max_frames: int = 600,
     settle_frames: int = 2,
     label: str = "",
 ) -> tuple[int, int]:
@@ -879,7 +879,7 @@ def tap_c(
     acceptable_scenes: Iterable[int] = (10,),
     acceptable_substates: Iterable[int] | None = None,
     min_ticks: int = 3,
-    max_frames: int = 240,
+    max_frames: int = 600,
     label: str = "",
 ) -> tuple[int, int]:
     """Tap a button on C ROM and strictly wait for an acceptable terminal scene/substate."""

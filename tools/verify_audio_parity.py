@@ -830,14 +830,14 @@ def _build_mutated_attack_rom(work_dir: Path) -> tuple[Path, int]:
         "main.o", "core.o", "gfx_loader.o", "gfx_screens.o", "menu_logic.o", "menu_view.o",
         "dungeon_engine.o", "combat_monsters.o", "items_sram.o", "player_world.o",
         "game_turn.o", "cn_data.o", "cn_core.o", "sram_io.o", "dungeon_view.o",
-        "dungeon_overlay.o", "sound_gb.o", "model_layout.o",
+        "dungeon_overlay.o", "anim_gb.o", "sound_gb.o", "model_layout.o",
         "assets_bank1.o", "assets_bank2.o", "assets_bank3.o", "assets_bank4.o",
         "assets_bank5.o", "assets_bank6.o", "assets_bank7.o",
     ]
     out_rom = work_dir / "c_src" / "cave_noire_c.gb"
     lnk = subprocess.run(
         [
-            "lcc", "-Wm-yt0x1B", "-Wm-yo16", "-Wm-ya1", "-Wm-ynCAVENOIRE_C", "-Wl-j",
+            "lcc", "-Wm-yt0x1B", "-Wm-yo32", "-Wm-ya1", "-Wm-ynCAVENOIRE_C", "-Wl-j",
             "-o", str(out_rom),
             *[str(mut_build / o) for o in obj_order],
         ],
@@ -929,7 +929,7 @@ def main() -> int:
             _tap_pb(pb, "up", 6, 20)
 
         a_exit, _ = _capture_on_hook(th.ASM_ROM_PATH, asm_f1_st, True, c_play_addr, {0x12}, _setup_final_kill_asm, "a", 180, max_wait=360)
-        c_exit, _ = _capture_on_hook(th.C_ROM_PATH, c_f1_st, False, c_play_addr, {0x12}, _setup_final_kill_c, "a", 180, max_wait=120)
+        c_exit, _ = _capture_on_hook(th.C_ROM_PATH, c_f1_st, False, c_play_addr, {0x12}, _setup_final_kill_c, "a", 180, max_wait=240)
         ok, m = compare_bgm_traces(a_exit, c_exit)
         rec.equiv("A1 Exit Door Escape BGM (0x12): 64Hz tempo, channels & waveform match ASM", ok, True, str(m))
 
@@ -948,7 +948,7 @@ def main() -> int:
             pb.memory[croom0 + (pr - 1) * 10 + pc] = 0x19
 
         a_go, _ = _capture_on_hook(th.ASM_ROM_PATH, asm_f1_st, True, c_play_addr, {0x25}, _setup_lava_asm, "up", 180, max_wait=400)
-        c_go, _ = _capture_on_hook(th.C_ROM_PATH, c_f1_st, False, c_play_addr, {0x25}, _setup_lava_c, "up", 180, max_wait=120)
+        c_go, _ = _capture_on_hook(th.C_ROM_PATH, c_f1_st, False, c_play_addr, {0x25}, _setup_lava_c, "up", 180, max_wait=300)
         ok, m = compare_bgm_traces(a_go, c_go)
         rec.equiv("A1 Game Over BGM (0x25): 64Hz tempo, channels & waveform match ASM", ok, True, str(m))
 
@@ -1254,7 +1254,7 @@ def main() -> int:
     # A3. Isolated SFX Event Signature & Waveform Parity (BGM muted, 14 cats)
     # -----------------------------------------------------------------------
     print("\n=== A3: Isolated SFX Event Signature & Waveform Parity (BGM Muted, 14 Categories) ===")
-    with rec.scenario("a3_isolated_sfx_parity", mandatory=True, min_assertions=15):
+    with rec.scenario("a3_isolated_sfx_parity", mandatory=True, min_assertions=18):
         # Helper for muted dungeon SFX capture
         def _muted_dungeon_sfx(
             label: str,
@@ -1264,6 +1264,7 @@ def main() -> int:
             btn: str,
             cap_frames: int = 45,
             save_key: str | None = None,
+            max_wait: int = 240,
         ) -> None:
             def _sa(pb: PyBoy) -> None:
                 _mute_bgm_via_pause(pb)
@@ -1273,8 +1274,8 @@ def main() -> int:
                 _mute_bgm_via_pause(pb)
                 setup_c(pb)
 
-            ta, ida = _capture_on_hook(th.ASM_ROM_PATH, asm_f1_st, True, c_play_addr, target_ids, _sa, btn, cap_frames)
-            tc, idc = _capture_on_hook(th.C_ROM_PATH, c_f1_st, False, c_play_addr, target_ids, _sc, btn, cap_frames)
+            ta, ida = _capture_on_hook(th.ASM_ROM_PATH, asm_f1_st, True, c_play_addr, target_ids, _sa, btn, cap_frames, max_wait=max_wait)
+            tc, idc = _capture_on_hook(th.C_ROM_PATH, c_f1_st, False, c_play_addr, target_ids, _sc, btn, cap_frames, max_wait=max_wait)
             if save_key:
                 saved_traces[f"asm_{save_key}"] = ta
                 saved_traces[f"c_{save_key}"] = tc
@@ -1318,9 +1319,9 @@ def main() -> int:
 
         _muted_dungeon_sfx("Monster Kill (0x38)", {0x38}, _kill_asm, _kill_c, "a", 45, save_key="kill")
 
-        # 3a & 3b. Player Hit small (0x6A, 1..5 dmg) & medium (0x3A, 6..11 dmg)
-        # Strike tanky Goblin (HP=50) with A; Goblin counterattacks after Attack SFX finishes
-        # (T+106f in ASM, T+36t deferred in C), isolating pure 0x6A / 0x3A!
+        # 3a & 3b. Monster Swing (0x3B), Player Hit small (0x6A, 1..5 dmg), medium (0x3A, 6..11 dmg),
+        #          Low-HP warning chimes (0x57/0x6E/0x6F), & Pre-death jingle (0x3C)
+        # Strike tanky Tarantula (HP=50) with A; Tarantula swings (0x3B) then hits (0x6A / 0x3A)!
         def _make_mon_hit_setup(atk_val: int, is_asm: bool) -> Any:
             def _fn(pb: PyBoy) -> None:
                 if is_asm:
@@ -1335,7 +1336,8 @@ def main() -> int:
                         if pb.memory[base] != 0 and pb.memory[base + 1] == 1:
                             pb.memory[base + 6] = 0x50  # high HP so Tarantula survives & retaliates
                             pb.memory[base + 7] = atk_val
-                            pb.memory[base + 9] = 0x00  # non-poison combat table
+                            pb.memory[base + 8] = 0x00  # non-poison combat table
+                            pb.memory[base + 9] = 0x00
                     _tap_pb(pb, "up", 6, 25)
                     _tap_pb(pb, "up", 6, 25)
                 else:
@@ -1352,9 +1354,63 @@ def main() -> int:
                     _tap_pb(pb, "up", 6, 20)
             return _fn
 
+        _muted_dungeon_sfx("Monster Swing (0x3B)", {0x3B}, _make_mon_hit_setup(0x02, True), _make_mon_hit_setup(2, False), "a", 30)
         # BCD atk=2 vs DEF=1 -> 1..5 dmg (0x6A); BCD atk=6 vs DEF=1 -> 6..11 dmg (0x3A)
         _muted_dungeon_sfx("Player Hit Small (0x6A)", {0x6A}, _make_mon_hit_setup(0x02, True), _make_mon_hit_setup(2, False), "a", 40)
         _muted_dungeon_sfx("Player Hit Medium (0x3A)", {0x3A}, _make_mon_hit_setup(0x06, True), _make_mon_hit_setup(6, False), "a", 45)
+
+        # 3c. Low-HP Warning Chime (0x57 / 0x6E / 0x6F when HP drops to 1..3 after monster hit)
+        def _make_low_hp_setup(is_asm: bool) -> Any:
+            def _fn(pb: PyBoy) -> None:
+                if is_asm:
+                    pb.memory[0xC120] = 0x04
+                    pb.memory[0xC124] = 0x20
+                    pb.memory[0xC121] = 0x03
+                    pb.memory[0xC129] = 0x03
+                    pb.memory[0xC122] = 0x04
+                    pb.memory[0xC12A] = 0x04
+                    for slot in range(36):
+                        base = 0xC5C0 + slot * 16
+                        if pb.memory[base] != 0 and pb.memory[base + 1] == 1:
+                            pb.memory[base + 6] = 0x50
+                            pb.memory[base + 7] = 0x03
+                            pb.memory[base + 8] = 0x00
+                            pb.memory[base + 9] = 0x00
+                    _tap_pb(pb, "up", 6, 25)
+                    _tap_pb(pb, "up", 6, 25)
+                    _tap_pb(pb, "b", 6, 20)
+                    pb.memory[0xC118] = 0x03
+                    pb.memory[0xC119] = 0x01
+                else:
+                    pb.memory[layout.addr("stats.hp")] = 4
+                    pb.memory[layout.addr("stats.max_hp")] = 20
+                    pb.memory[layout.addr("stats.attack")] = 3
+                    pb.memory[layout.addr("stats.defense")] = 4
+                    for slot in range(36):
+                        if pb.memory[layout.monster_field_addr(slot, "class_id")] != 0 and pb.memory[layout.monster_field_addr(slot, "room_id")] == 1:
+                            pb.memory[layout.monster_field_addr(slot, "hp")] = 50
+                            pb.memory[layout.monster_field_addr(slot, "attack")] = 3
+                            pb.memory[layout.monster_field_addr(slot, "combat_table")] = 0x00
+                    _tap_pb(pb, "up", 6, 20)
+                    _tap_pb(pb, "up", 6, 20)
+                    _tap_pb(pb, "b", 6, 20)
+                    rng_a = layout.addr("rng_state")
+                    pb.memory[rng_a] = 0x03
+                    pb.memory[rng_a + 1] = 0x01
+            return _fn
+
+        _muted_dungeon_sfx("Low-HP Chime (0x57/0x6E/0x6F)", {0x57, 0x6E, 0x6F}, _make_low_hp_setup(True), _make_low_hp_setup(False), "b", 45, max_wait=240)
+
+        # 3d. Pre-Death Defeat Jingle (0x3C) during 64-tick collapse before Game Over (0x25)
+        a_defeat, id_da = _capture_on_hook(th.ASM_ROM_PATH, asm_f1_st, True, c_play_addr, {0x3C}, _setup_lava_asm, "up", 90, max_wait=320)
+        c_defeat, id_dc = _capture_on_hook(th.C_ROM_PATH, c_f1_st, False, c_play_addr, {0x3C}, _setup_lava_c, "up", 90, max_wait=200)
+        ok_df, m_df = compare_bgm_traces(a_defeat, c_defeat)
+        rec.equiv(
+            f"A3 Pre-Death Defeat Jingle (0x3C, ASM=0x{id_da:02X}, C=0x{id_dc:02X}): channels, timing & waveform match ASM",
+            ok_df and id_da == 0x3C and id_dc == 0x3C,
+            True,
+            str(m_df),
+        )
 
         # 4. Heal / Stat-Up (0x63) — HP=9 -> 10 (1 tick so ASM & C both emit single-shot 0x63)
         def _heal_asm(pb: PyBoy) -> None:

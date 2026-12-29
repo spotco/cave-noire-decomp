@@ -488,7 +488,7 @@ def test_pp5_default_and_diagnostic_modes_and_release_isolation(rec: th.CheckRec
 
 def test_pp6_extended_state_negative_controls(tmp_root: Path, rec: th.CheckRecorder) -> None:
     print("\n=== Paired Play PP6: Targeted Negative Controls for Newly Covered State Categories ===")
-    with rec.scenario("pp6_extended_state_negative_controls", mandatory=True, min_assertions=6):
+    with rec.scenario("pp6_extended_state_negative_controls", mandatory=True, min_assertions=8):
         import diff_engine as de
         import verify_dual_parity as vdp
 
@@ -669,6 +669,64 @@ def test_pp6_extended_state_negative_controls(tmp_root: Path, rec: th.CheckRecor
                 (drop64_ok, a_63, c_63, drop129_ok, items_after_a == items_before, items_after_c == items_before, (tile_after_c & 0x80) == 0),
                 (True, 0x01, 0x01, True, True, True, True),
                 f"slot63=(ASM:0x{a_63:02X}, C:0x{c_63:02X}), items_kept={len(items_after_c)}/{len(items_before)}, tile=0x{tile_after_c:02X}",
+            )
+
+        # 6g. Live on_frame_pair streaming parity regression:
+        #     (i) Dungeon melee combat streams live animated frames without stalling/mismatch,
+        #     (ii) Dungeon Pause -> Retire (start+a+b -> Title) settles cleanly with zero ASM_TIMEOUT!
+        with ps.PairedParitySession(
+            seed=0x1991,
+            policy=ps.ComparisonPolicy(visual_mode="fast"),
+            session_label="pp6_live_stream_retire",
+            failure_root=tmp_root,
+        ) as sess:
+            for act in ("a", "a", "a", "a", "a", "a"):
+                rec.require_fixture(sess.step(act).ok, f"pp6g_enter_{act}")
+            exp = vdp.ParityDungeonExplorer(1, exercise_drop=False, exercise_pause=False)
+            combat_ok = True
+            streamed_combat_frames = 0
+            did_melee = False
+            for i in range(1, 20):
+                assert sess.c is not None
+                snap = de.extract_gb_c_normalized(sess.c, sess.layout, i, "")
+                was_target = sess.c.read_u8(sess.layout.addr("combat.substate")) == 1
+                act = "a" if was_target else exp.choose_action(snap, i)
+                step_frames: list[int] = []
+                r = sess.step(act, on_frame_pair=lambda c_fb, a_fb: step_frames.append(1))
+                if not r.ok:
+                    combat_ok = False
+                    break
+                if was_target:
+                    did_melee = True
+                    streamed_combat_frames = len(step_frames)
+                    break
+            rec.equiv(
+                "PP6g(i) PairedParitySession on_frame_pair streams live dungeon combat frames cleanly",
+                (combat_ok, did_melee, streamed_combat_frames >= 40),
+                (True, True, True),
+                f"ok={combat_ok}, did_melee={did_melee}, streamed_frames={streamed_combat_frames}",
+            )
+
+            # Ensure we are in EXPLORE (cancel any auto-target reticule) before Pause -> Retire
+            assert sess.c is not None
+            if sess.c.read_u8(sess.layout.addr("combat.substate")) != 0:
+                rec.require_fixture(sess.step("b").ok, "pp6g_cancel_to_explore")
+            retire_frames: list[int] = []
+            retire_ok = True
+            final_scene = ""
+            retire_detail = ""
+            for act in ("start", "down", "down", "down", "start+a+b"):
+                r = sess.step(act, on_frame_pair=lambda c_fb, a_fb: retire_frames.append(1))
+                final_scene = r.scene
+                if not r.ok:
+                    retire_ok = False
+                    retire_detail = r.failure_detail
+                    break
+            rec.equiv(
+                "PP6g(ii) PairedParitySession on_frame_pair handles Dungeon Pause -> Retire (start+a+b -> TITLE) cleanly",
+                (retire_ok, final_scene, len(retire_frames) > 0),
+                (True, "TITLE", True),
+                f"ok={retire_ok}, scene={final_scene}, frames={len(retire_frames)}, detail={retire_detail}",
             )
 
 

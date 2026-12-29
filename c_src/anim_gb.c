@@ -1,0 +1,1281 @@
+/*
+ * Cave Noire — GBDK Bank 16 Animation & Sprite Renderer (c_src/anim_gb.c)
+ *
+ * Compiled into ROM Bank 16 (-Wf-bo16). Calls ONLY Bank-0 primitives
+ * (GBDK OAM/vmemcpy, gfx_loader.c Bank-0 ROM/sound helpers, dungeon_view.c
+ * dv_vram_draw_cell) — NEVER calls another banked ROM bank directly.
+ *
+ * ASM Provenance (verified against src/bank_000.asm, src/bank_001.asm & live PyBoy):
+ *   - Player melee slash & damage digits : Bank 1 $5A59-$5BD8, $58D5-$59EA, Bank 0 $3960
+ *   - Monster windup reticule & shake    : Bank 1 $59F1-$5A58, $581D-$58D4, $58EE-$5917
+ *   - Low-HP warning chimes (1..3 HP)    : Bank 1 $5BBA-$5BC5 (0x57 / 0x6E / 0x6F)
+ *   - Pre-Game-Over 64-tick collapse     : Bank 0 $0C13-$0C38, $0D0F-$0D1F ($C149=$40, $64/$66, 0x3C)
+ *   - Game Over 4-step fade-to-white     : Bank 1 $70AE-$70CC / Bank 0 $3105 (6f x 4 = 24f)
+ */
+
+#include <gb/gb.h>
+#include <stdint.h>
+#include <string.h>
+#include "dungeon_common.h"
+#include "gfx_loader.h"
+#include "sound_gb.h"
+#include "anim_gb.h"
+#include "gen/assets_en.h"
+
+/* Exact Bank 1 $4CEE-$4D11 dark-floor glowing-eye OAM table */
+static const uint8_t DARK_EYE_OAM_0[1][4] = {
+    { 0x8Cu, 0x10u, 0x8Cu, 0x30u }
+};
+static const uint8_t DARK_EYE_OAM_1[2][4] = {
+    { 0x4Au, 0x10u, 0x4Au, 0x30u },
+    { 0x48u, 0x10u, 0x48u, 0x30u }
+};
+static const uint8_t DARK_EYE_OAM_2[2][4] = {
+    { 0x8Cu, 0x30u, 0x46u, 0x00u },
+    { 0x46u, 0x00u, 0x8Cu, 0x10u }
+};
+static const uint8_t DARK_EYE_OAM_3[4][4] = {
+    { 0x4Au, 0x30u, 0x46u, 0x00u },
+    { 0x46u, 0x00u, 0x4Au, 0x10u },
+    { 0x48u, 0x30u, 0x46u, 0x00u },
+    { 0x46u, 0x00u, 0x48u, 0x10u }
+};
+
+/* Compact active-room monster visual snapshot (max 4 spawned per room; 8 gives 2x margin). */
+#define ANIM_MAX_VIS_MONSTERS 8u
+
+typedef struct {
+    uint8_t slot;
+    uint8_t class_id;
+    uint8_t row;
+    uint8_t col;
+    uint8_t anim_state;
+    uint8_t anim_mask;
+} VisMonster;
+
+/* Animation state machine phases */
+enum {
+    APHASE_IDLE           = 0u,
+    APHASE_PLAYER_MELEE   = 1u, /* Bank 1 $5A91 / $58D5 (40 or 56 ticks) */
+    APHASE_MON_SWING_INIT = 2u, /* Bank 1 $59F1 (1 tick: 0x3B swing SFX) */
+    APHASE_MON_WINDUP     = 3u, /* Bank 1 $5A26 (24 ticks: player 4-corner reticule) */
+    APHASE_MON_HIT        = 4u, /* Bank 1 $58E7-$5917 (40 or 56 ticks: shake + digits) */
+    APHASE_MON_COMMIT     = 5u, /* Bank 1 $5A49 (1 tick: HUD HP update + low-HP chime) */
+    APHASE_DEATH_PRE      = 6u, /* 1-tick $0B33 transition before $0C13 death trigger */
+    APHASE_DEATH_HOLD     = 7u, /* Bank 0 $0C13/$0D0F (64 ticks = 128 VBlanks, $64/$66) */
+    APHASE_DEATH_FADE     = 8u, /* Bank 1 $70BF / $3105 (24 VBlanks 4-step white fade) */
+    APHASE_SETTLE_FLUSH   = 9u  /* 1-tick OAM pipeline flush after melee-only combat */
+};
+
+typedef struct {
+    uint8_t y;
+    uint8_t x;
+    uint8_t tile;
+    uint8_t attr;
+} AnimOamEntry;
+
+/* Bank-0 accessible queue populated by gb_anim_record_combat_event() */
+uint8_t         g_anim_active;
+CombatAnimEvent g_anim_ev_buf[ANIM_MAX_EVENTS];
+uint8_t         g_anim_ev_cnt;
+
+/* Transient animation WRAM state (lives strictly in view-layer WRAM, NOT GameModel).
+ * `g_oam_next` mirrors Konami's exact 1-tick OAM pipeline ($DA00 -> $C000 -> $FE00)
+ * and eliminates 40+ per-tick GBDK sprite function calls so 30 Hz combat ticks
+ * never overrun a VBlank even with the 64 Hz Timer ISR active.
+ */
+static AnimOamEntry g_oam_next[40];
+static uint8_t    g_phase;
+static uint8_t    g_vbl_sub;       /* 0/1 sub-frame counter for 30 Hz ASM tick rate */
+static uint8_t    g_timer;         /* ASM $c530 / $c033 / $c149 countdown or counter */
+static uint8_t    g_ev_idx;        /* Current event index in g_anim_ev_buf */
+static uint8_t    g_pending_death; /* 1 if RUN_GAME_OVER must play after combat events */
+static uint8_t    g_pending_exit;  /* 1 if CN_EV_QUEST_COMPLETED deferred until combat end */
+static uint8_t    g_need_redraw;   /* 1 if room dark_rows changed on kill */
+static uint8_t    g_hud_mon_turn;  /* 1 while $C108=1 (HUD portrait $92..$95) */
+static uint8_t    g_mon_idle_cnt;  /* 30 Hz counter for Call_001_4946 every 16 ticks */
+static uint8_t    g_seq_mon_first; /* 1 on first windup tick of a sequential 2nd+ monster */
+static uint8_t    g_drop_pending;  /* 1 if kill drop cell awaits next-VBlank flush ($D000) */
+static uint8_t    g_drop_r;
+static uint8_t    g_drop_c;
+static uint8_t    g_drop_fp;
+static uint8_t    g_oam_buf_mode;  /* 0=write shadow_OAM directly, 1=write g_oam_next */
+static uint8_t    g_oam_hi_water;  /* Highest OAM slot index used during active anim */
+static uint8_t    g_settle_flags;  /* Deferred return flags for APHASE_SETTLE_FLUSH */
+static uint8_t    g_vis_fl_tens;
+static uint8_t    g_vis_fl_ones;
+static uint8_t    g_anim_started;  /* 0 until first anim_tick() anchors g_anim_last_vbl */
+static uint16_t   g_anim_last_vbl; /* Hardware VBlank clock lock (prevents missed-VBlank drift) */
+
+/* Pre-turn visual snapshot */
+static uint8_t    g_pre_active_room;
+static uint8_t    g_pre_hp;
+static uint8_t    g_pre_poison;
+static uint8_t    g_pre_progress;
+static uint8_t    g_pre_complete;
+static uint16_t   g_pre_dark_xor;
+static uint8_t    g_vis_hp;
+static uint8_t    g_vis_poison;
+static uint8_t    g_vis_progress;
+static uint8_t    g_vis_pr;
+static uint8_t    g_vis_pc;
+static uint8_t    g_vis_pf;
+static uint8_t    g_vis_mon_cnt;
+static VisMonster g_vis_mons[ANIM_MAX_VIS_MONSTERS];
+static uint8_t    g_pre_room_tiles[DUNGEON_ROOM_ROWS][DUNGEON_ROOM_COLS];
+
+static void set_oam(uint8_t idx, uint8_t y, uint8_t x, uint8_t tile, uint8_t attr) {
+    if (g_oam_buf_mode != 0u) {
+        AnimOamEntry *e = &g_oam_next[idx];
+        e->y    = y;
+        e->x    = x;
+        e->tile = tile;
+        e->attr = attr;
+    } else {
+        set_sprite_tile(idx, tile);
+        set_sprite_prop(idx, attr);
+        move_sprite(idx, x, y);
+    }
+}
+
+static void hide_oam(uint8_t idx) {
+    if (g_oam_buf_mode != 0u) {
+        AnimOamEntry *e = &g_oam_next[idx];
+        e->y = 0u;
+        e->x = 0u;
+    } else {
+        move_sprite(idx, 0u, 0u);
+    }
+}
+
+static void commit_oam_pipeline(void) {
+    memcpy((void *)shadow_OAM, g_oam_next, (uint16_t)g_oam_hi_water << 2);
+}
+
+static uint8_t divmod10_u8(uint8_t val, uint8_t *out_ones) {
+    uint8_t tens = 0u;
+    while (val >= 10u) {
+        val = (uint8_t)(val - 10u);
+        tens++;
+    }
+    *out_ones = val;
+    return tens;
+}
+
+static void read_monster_metasprite_rec(uint8_t anim_idx, uint8_t part_count, uint8_t out_rec[20]) {
+    uint16_t rec_addr = gfx_read_bank_u16(ASSET_BANK_2, (uint16_t)(0x5FB2u + ((uint16_t)anim_idx << 1)));
+    gfx_read_bank_bytes(ASSET_BANK_2, rec_addr, out_rec, (uint16_t)(part_count * 5u));
+}
+
+/* -------------------------------------------------------------------------
+ * Shared 30 Hz BG Tile Animations (moved from Bank 0 dungeon_view.c)
+ * ------------------------------------------------------------------------- */
+
+void anim_step_room_tile_anim_once(void) {
+    uint8_t t = ++g_tile_anim_c259;
+
+    if ((t & 1u) != 0u) {
+        if ((t & 2u) != 0u) {
+            uint8_t idx = (uint8_t)(((t >> 2) & 3u) << 4);
+            vmemcpy((uint8_t *)0x95F0u, &g_tile_anim_d800[idx], 16u);
+        }
+        return;
+    }
+
+    switch (g_tile_anim_mode) {
+        case 1u: {
+            uint8_t off = (uint8_t)(((--g_tile_anim_c25c) & 7u) << 1);
+            vmemcpy((uint8_t *)0x9310u, &g_tile_anim_d700[off], 16u);
+            vmemcpy((uint8_t *)0x9320u, &g_tile_anim_d700[0x20u + off], 16u);
+            break;
+        }
+        case 2u: {
+            uint8_t off = (uint8_t)(((--g_tile_anim_c25c) & 7u) << 1);
+            vmemcpy((uint8_t *)0x9290u, &g_tile_anim_d700[off], 16u);
+            vmemcpy((uint8_t *)0x92A0u, &g_tile_anim_d700[0x20u + off], 16u);
+            break;
+        }
+        case 3u: {
+            uint8_t s = (uint8_t)((--g_tile_anim_c25c) & 3u);
+            if (s == 1u) {
+                uint8_t idx = (uint8_t)(((++g_tile_anim_c25d) & 3u) << 4);
+                vmemcpy((uint8_t *)0x93F0u, &g_tile_anim_d700[idx], 16u);
+            } else if (s == 0u) {
+                uint8_t tmp[16];
+                uint8_t k;
+                vmemcpy(tmp, (uint8_t *)0x9400u, 16u);
+                for (k = 0u; k < 16u; k++) {
+                    tmp[k] = (uint8_t)((tmp[k] << 1) | (tmp[k] >> 7));
+                }
+                vmemcpy((uint8_t *)0x9400u, tmp, 16u);
+            }
+            break;
+        }
+        case 4u: {
+            uint8_t s = --g_tile_anim_c25c;
+            if ((s & 1u) == 0u) {
+                uint8_t idx = (uint8_t)(((s >> 1) & 3u) << 4);
+                vmemcpy((uint8_t *)0x93F0u, &g_tile_anim_d700[idx], 16u);
+            }
+            break;
+        }
+        case 5u: {
+            uint8_t s = ++g_tile_anim_c25c;
+            uint8_t idx = (uint8_t)(((s >> 1) & 7u) << 4);
+            if ((s & 1u) == 0u) {
+                vmemcpy((uint8_t *)0x9400u, &g_tile_anim_d700[idx], 16u);
+            } else {
+                vmemcpy((uint8_t *)0x9410u, &g_tile_anim_d700[0x80u + idx], 16u);
+            }
+            break;
+        }
+        case 6u:
+        case 7u:
+        case 8u:
+        case 9u: {
+            static const uint8_t PULSE_OFF[8] = {
+                0x00u, 0x10u, 0x00u, 0x10u, 0x00u, 0x10u, 0x20u, 0x10u
+            };
+            static const uint16_t PULSE_DST[4] = {
+                0x9480u, 0x9310u, 0x94F0u, 0x9500u
+            };
+            uint8_t off = PULSE_OFF[((++g_tile_anim_c25c) >> 2) & 7u];
+            vmemcpy((uint8_t *)PULSE_DST[g_tile_anim_mode - 6u], &g_tile_anim_d700[off], 16u);
+            break;
+        }
+        case 10u: {
+            uint8_t s = ++g_tile_anim_c25c;
+            uint8_t off = ((s & 8u) != 0u) ? 0x10u : 0x00u;
+            if ((s & 1u) != 0u) {
+                vmemcpy((uint8_t *)0x9330u, &g_tile_anim_d700[0x20u + off], 16u);
+            } else {
+                vmemcpy((uint8_t *)0x9320u, &g_tile_anim_d700[off], 16u);
+            }
+            break;
+        }
+        default:
+            break;
+    }
+}
+
+void anim_step_room_tile_animations(void) {
+    uint16_t now = sys_time;
+    uint8_t steps = (uint8_t)((uint16_t)(now - g_tile_anim_last_vbl) >> 1);
+    if (steps == 0u) {
+        return;
+    }
+    g_tile_anim_last_vbl = (uint16_t)(g_tile_anim_last_vbl + ((uint16_t)steps << 1));
+    if (steps > 4u) {
+        steps = 4u;
+    }
+    while (steps--) {
+        anim_step_room_tile_anim_once();
+    }
+}
+
+/* -------------------------------------------------------------------------
+ * Shared Dungeon Sprite Renderer (moved from Bank 0 dungeon_view.c)
+ * ------------------------------------------------------------------------- */
+
+static uint8_t draw_single_monster_oam(
+    const DungeonRoom *rm,
+    uint8_t            cid,
+    uint8_t            row,
+    uint8_t            col,
+    uint8_t            anim_idx,
+    uint8_t            oam_idx
+) {
+    uint8_t base_tile  = g_monster_vram_base[cid];
+    uint8_t part_count = (uint8_t)(cn_monster_size_tier(cid) >> 1);
+    uint8_t rec[20];
+    uint8_t p;
+
+    if (part_count == 0u || part_count > 4u || (uint8_t)(oam_idx + (uint8_t)(part_count << 1)) > 40u) {
+        return oam_idx;
+    }
+    read_monster_metasprite_rec(anim_idx, part_count, rec);
+
+    for (p = 0u; p < part_count; p++) {
+        uint8_t cr = (uint8_t)(row + rec[p * 5u + 0u]);
+        uint8_t cc = (uint8_t)(col + rec[p * 5u + 1u]);
+        uint8_t sy = (uint8_t)(cr * 16u + 16u);
+        uint8_t sx = (uint8_t)(cc * 16u + 8u);
+        bool dark  = (cr < DUNGEON_ROOM_ROWS && cc < DUNGEON_ROOM_COLS &&
+                      ((rm->dark_rows[cr] & (uint16_t)(1u << cc)) != 0u));
+        uint8_t lt, la, rt, ra;
+
+        if (dark) {
+            uint8_t grp = (uint8_t)((anim_idx >> 3) & 3u);
+            uint8_t rev = (uint8_t)(part_count - 1u - p);
+            const uint8_t *e;
+            if (grp == 0u)      e = DARK_EYE_OAM_0[0];
+            else if (grp == 1u) e = DARK_EYE_OAM_1[rev & 1u];
+            else if (grp == 2u) e = DARK_EYE_OAM_2[rev & 1u];
+            else                e = DARK_EYE_OAM_3[rev & 3u];
+            lt = e[0]; la = e[1]; rt = e[2]; ra = e[3];
+        } else {
+            lt = (uint8_t)(base_tile + rec[p * 5u + 2u]);
+            rt = (uint8_t)(base_tile + rec[p * 5u + 3u]);
+            la = rec[p * 5u + 4u];
+            ra = la;
+        }
+        set_oam(oam_idx++, sy, sx, lt, la);
+        set_oam(oam_idx++, sy, (uint8_t)(sx + 8u), rt, ra);
+    }
+    return oam_idx;
+}
+
+void anim_dungeon_update_sprites(const GameModel *m) {
+    const DungeonState *d = &m->dungeon;
+    uint8_t py = (uint8_t)(d->player_row * 16u + 16u);
+    uint8_t px = (uint8_t)(d->player_col * 16u + 8u);
+    uint8_t p_tile = (uint8_t)((d->player_facing & 3u) << 2);
+    uint8_t fl_tens = (uint8_t)(m->current_floor / 10u);
+    uint8_t fl_ones = (uint8_t)(m->current_floor % 10u);
+    uint8_t oam_idx = 6u;
+    uint8_t i;
+
+    {
+        uint16_t now = sys_time;
+        uint8_t dt = (uint8_t)(now - g_sprite_last_vbl);
+        g_sprite_last_vbl = now;
+        g_dungeon_anim_tick = (uint8_t)now;
+        if (m->combat.substate == SUBSTATE_EXPLORE) {
+            g_monster_anim_tick = (uint8_t)(g_monster_anim_tick + dt);
+        }
+    }
+
+    if (m->combat.active_buff == BUFF_CLOAK) {
+        p_tile = (uint8_t)(p_tile + 0x30u);
+    }
+    set_oam(0u, py, px, p_tile, 0x00u);
+    set_oam(1u, py, (uint8_t)(px + 8u), (uint8_t)(p_tile + 2u), 0x00u);
+
+    if (fl_tens > 0u) {
+        set_oam(2u, 0x90u, 0x90u, (uint8_t)(0x10u + (fl_tens << 1)), 0x10u);
+    } else {
+        move_sprite(2u, 0u, 0u);
+    }
+    set_oam(3u, 0x90u, 0x98u, (uint8_t)(0x10u + (fl_ones << 1)), 0x10u);
+
+    if (m->combat.substate == SUBSTATE_POPUP && m->combat.popup_kind == POPUP_ORB_SCAN && py >= 16u) {
+        uint8_t otile = 0u;
+        if (m->combat.last_orb_scan_result == 7u)      otile = 0x70u;
+        else if (m->combat.last_orb_scan_result == 8u) otile = 0x74u;
+        else if (m->combat.last_orb_scan_result == 9u) otile = 0x78u;
+        if (otile != 0u) {
+            uint8_t wy = (uint8_t)(py - 16u);
+            set_oam(4u, wy, px, otile, 0x10u);
+            set_oam(5u, wy, (uint8_t)(px + 8u), (uint8_t)(otile + 2u), 0x10u);
+        } else {
+            move_sprite(4u, 0u, 0u);
+            move_sprite(5u, 0u, 0u);
+        }
+    } else if (m->combat.substate == SUBSTATE_EXPLORE &&
+               (d->warning_flags != WORLD_WARN_NONE) && py >= 16u) {
+        uint8_t wy = (uint8_t)(py - 16u);
+        uint8_t wtile = 0x42u;
+        if (d->warning_flags & WORLD_WARN_CRACK_AHEAD) {
+            wtile = 0x5Au;
+        } else if (d->warning_flags & WORLD_WARN_TRAP_FLOOR) {
+            wtile = 0x56u;
+        } else if (d->warning_flags & WORLD_WARN_SECRET_NEAR) {
+            wtile = 0x42u;
+        }
+        set_oam(4u, wy, px, wtile, 0x10u);
+        set_oam(5u, wy, (uint8_t)(px + 8u), (uint8_t)(wtile + 2u), 0x10u);
+    } else {
+        move_sprite(4u, 0u, 0u);
+        move_sprite(5u, 0u, 0u);
+    }
+
+    if (m->combat.substate == SUBSTATE_TARGET_ADJ ||
+        m->combat.substate == SUBSTATE_AIM_CURSOR ||
+        m->combat.substate == SUBSTATE_ADJ_ITEM) {
+        uint8_t row = m->combat.cursor_row;
+        uint8_t col = m->combat.cursor_col;
+        uint8_t fp  = 1u;
+        uint8_t by, bx, dx_r, dy_b, ctile, cpal;
+
+        if (m->combat.substate == SUBSTATE_TARGET_ADJ &&
+            m->combat.target_kind == TARGET_MONSTER &&
+            m->combat.target_slot < DUNGEON_MAX_MONSTERS) {
+            const MonsterSlot *tms = &m->combat.monsters[m->combat.target_slot];
+            if (tms->class_id >= 2u && tms->class_id < 28u) {
+                row = tms->row;
+                col = tms->col;
+                fp  = cn_monster_footprint(tms->class_id);
+            }
+        } else if (m->combat.substate == SUBSTATE_AIM_CURSOR &&
+                   m->combat.pending_item_id == ITEM_FAIGAA) {
+            fp = 4u;
+        }
+
+        by   = (uint8_t)(row * 16u + 16u);
+        bx   = (uint8_t)(col * 16u + 8u);
+        dx_r = (fp == 2u || fp == 4u) ? 24u : 8u;
+        dy_b = (fp == 3u || fp == 4u) ? 24u : 8u;
+        if ((g_dungeon_anim_tick & 0x10u) != 0u) {
+            ctile = 0x2Eu;
+            cpal  = 0x10u;
+        } else {
+            ctile = 0x2Cu;
+            cpal  = 0x00u;
+        }
+        set_oam(oam_idx++, (uint8_t)(by - 8u),   bx,                   ctile, (uint8_t)(cpal | 0x00u));
+        set_oam(oam_idx++, (uint8_t)(by - 8u),   (uint8_t)(bx + dx_r), ctile, (uint8_t)(cpal | 0x20u));
+        set_oam(oam_idx++, (uint8_t)(by + dy_b), bx,                   ctile, (uint8_t)(cpal | 0x40u));
+        set_oam(oam_idx++, (uint8_t)(by + dy_b), (uint8_t)(bx + dx_r), ctile, (uint8_t)(cpal | 0x60u));
+    }
+
+    if (d->active_room >= 1u && d->active_room <= d->room_count) {
+        const DungeonRoom *rm = &d->rooms[d->active_room - 1u];
+        for (i = 0u; i < DUNGEON_MAX_MONSTERS; i++) {
+            const MonsterSlot *ms = &m->combat.monsters[i];
+            uint8_t cid = ms->class_id;
+            uint8_t anim_idx;
+
+            if (cid < 2u || cid >= 28u || ms->room_id != d->active_room) {
+                continue;
+            }
+            anim_idx = (uint8_t)(ms->anim_state & 0x7Fu);
+            if ((g_monster_anim_tick & 0x20u) != 0u) {
+                anim_idx = (uint8_t)(anim_idx ^ ms->anim_mask);
+            }
+            oam_idx = draw_single_monster_oam(rm, cid, ms->row, ms->col, anim_idx, oam_idx);
+        }
+    }
+
+    if (oam_idx < 40u) {
+        memset((void *)&shadow_OAM[oam_idx], 0, (uint16_t)(40u - oam_idx) << 2);
+    }
+}
+
+/* -------------------------------------------------------------------------
+ * P1 Combat & Pre-Game-Over Animation Helpers (VBlank-safe HUD & OAM)
+ * ------------------------------------------------------------------------- */
+
+static void hud_vram_write_two_digits(uint16_t addr, uint8_t val) {
+    uint8_t buf[2];
+    uint8_t ones;
+    uint8_t tens = divmod10_u8(val, &ones);
+    buf[0] = (tens > 0u) ? (uint8_t)(0x9Eu + tens) : 0x00u;
+    buf[1] = (uint8_t)(0x9Eu + ones);
+    vmemcpy((uint8_t *)addr, buf, 2u);
+}
+
+/* Exact Call_000_2bc2_DrawStatTiles VBlank HUD face/poison update (LCD stays ON!). */
+static void hud_vram_write_face_and_poison(uint8_t mon_turn, uint8_t poison_turns) {
+    uint8_t top[2];
+    uint8_t bot[3];
+    uint8_t base;
+
+    if (mon_turn != 0u) {
+        base = 0x92u;
+    } else if (poison_turns > 0u) {
+        base = 0x96u;
+    } else {
+        base = 0x8Eu;
+    }
+    top[0] = base;
+    top[1] = (uint8_t)(base + 2u);
+    bot[0] = (uint8_t)(base + 1u);
+    bot[1] = (uint8_t)(base + 3u);
+    bot[2] = (poison_turns > 0u) ? (uint8_t)(0x9Eu + poison_turns) : 0x00u;
+    vmemcpy((uint8_t *)0x9A0Au, top, 2u);
+    vmemcpy((uint8_t *)0x9A2Au, bot, 3u);
+}
+
+static uint8_t find_vis_monster(uint8_t slot) {
+    uint8_t i;
+    for (i = 0u; i < g_vis_mon_cnt; i++) {
+        if (g_vis_mons[i].slot == slot && g_vis_mons[i].class_id != 0u) {
+            return i;
+        }
+    }
+    return 0xFFu;
+}
+
+static void snapshot_vis_monsters(const GameModel *m, uint8_t room_id) {
+    uint8_t i;
+    g_vis_mon_cnt = 0u;
+    for (i = 0u; i < DUNGEON_MAX_MONSTERS && g_vis_mon_cnt < ANIM_MAX_VIS_MONSTERS; i++) {
+        const MonsterSlot *ms = &m->combat.monsters[i];
+        if (ms->class_id >= 2u && ms->class_id < 28u && ms->room_id == room_id) {
+            VisMonster *vm = &g_vis_mons[g_vis_mon_cnt++];
+            vm->slot       = i;
+            vm->class_id   = ms->class_id;
+            vm->row        = ms->row;
+            vm->col        = ms->col;
+            vm->anim_state = ms->anim_state;
+            vm->anim_mask  = ms->anim_mask;
+        }
+    }
+}
+
+/* Update non-attacking monsters in slots < up_to_slot to their post-turn coords/wake state. */
+static void sync_vis_monsters_before_slot(const GameModel *m, uint8_t up_to_slot) {
+    uint8_t i;
+    for (i = 0u; i < g_vis_mon_cnt; i++) {
+        VisMonster *vm = &g_vis_mons[i];
+        if (vm->class_id == 0u || vm->slot >= up_to_slot) {
+            continue;
+        }
+        {
+            const MonsterSlot *ms = &m->combat.monsters[vm->slot];
+            if (ms->class_id == 0u || ms->room_id != m->dungeon.active_room) {
+                vm->class_id = 0u;
+            } else {
+                vm->row        = ms->row;
+                vm->col        = ms->col;
+                vm->anim_state = ms->anim_state;
+                vm->anim_mask  = ms->anim_mask;
+            }
+        }
+    }
+}
+
+/* Draw floor digits into OAM slots 2..3 (matching Call_000_2c52). */
+static void anim_draw_floor_digits(void) {
+    if (g_vis_fl_tens > 0u) {
+        set_oam(2u, 0x90u, 0x90u, (uint8_t)(0x10u + (g_vis_fl_tens << 1)), 0x10u);
+    } else {
+        hide_oam(2u);
+    }
+    set_oam(3u, 0x90u, 0x98u, (uint8_t)(0x10u + (g_vis_fl_ones << 1)), 0x10u);
+}
+
+/* Draw 1-digit (centered x+4) or 2-digit damage number (or poison $96/$98) at (y, x). */
+static uint8_t draw_damage_oam(uint8_t oam_idx, uint8_t y, uint8_t x, uint8_t dmg) {
+    if (dmg == COMBAT_DAMAGE_POISON) {
+        set_oam(oam_idx++, y, x, 0x96u, 0x10u);
+        set_oam(oam_idx++, y, (uint8_t)(x + 8u), 0x98u, 0x10u);
+        return oam_idx;
+    }
+    if (dmg >= 10u) {
+        uint8_t ones;
+        uint8_t tens = divmod10_u8(dmg, &ones);
+        set_oam(oam_idx++, y, x, (uint8_t)(0x10u + (tens << 1)), 0x10u);
+        set_oam(oam_idx++, y, (uint8_t)(x + 8u), (uint8_t)(0x10u + (ones << 1)), 0x10u);
+        return oam_idx;
+    }
+    /* Single digit 0..9: left slot hidden, right slot centered at x + 4 (ASM $3997: x1 - 4). */
+    hide_oam(oam_idx++);
+    set_oam(oam_idx++, y, (uint8_t)(x + 4u), (uint8_t)(0x10u + (dmg << 1)), 0x10u);
+    return oam_idx;
+}
+
+/* Render full animated combat frame:
+ *   p_mode: 0=normal, 1=shake(dx), 2=damage/poison digits, 3=death collapse ($64/$66)
+ *   show_reticule: 1 to draw 4-corner reticule around player (ret_alt: 0=$2C/OBP0, 1=$2E/OBP1)
+ *   slash_mode: 0=none, 1=normal($28/$2A, 0x10), 2=crit mirror($2A/$28, 0x30) at (slash_y, slash_x)
+ *   replace_mon_idx: vis_mons index replaced by damage digits (0xFF = none)
+ */
+static void render_anim_frame(
+    const GameModel *m,
+    uint8_t          p_mode,
+    int8_t           p_dx,
+    uint8_t          p_dmg,
+    uint8_t          show_reticule,
+    uint8_t          ret_alt,
+    uint8_t          slash_mode,
+    uint8_t          slash_y,
+    uint8_t          slash_x,
+    uint8_t          replace_mon_idx,
+    uint8_t          mon_dmg
+) {
+    uint8_t py = (uint8_t)(g_vis_pr * 16u + 16u);
+    uint8_t px = (uint8_t)(g_vis_pc * 16u + 8u);
+    uint8_t oam_idx = 4u;
+    uint8_t i;
+
+    g_oam_buf_mode = 1u;
+
+    /* Slots 0..1: Player sprite (or player damage digits / death collapse) */
+    if (p_mode == 2u) {
+        (void)draw_damage_oam(0u, py, px, p_dmg);
+    } else if (p_mode == 3u) {
+        set_oam(0u, py, px, 0x64u, 0x00u);
+        set_oam(1u, py, (uint8_t)(px + 8u), 0x66u, 0x00u);
+    } else {
+        uint8_t p_tile = (uint8_t)((g_vis_pf & 3u) << 2);
+        uint8_t sx = (p_mode == 1u) ? (uint8_t)((int16_t)px + (int16_t)p_dx) : px;
+        if (m->combat.active_buff == BUFF_CLOAK) {
+            p_tile = (uint8_t)(p_tile + 0x30u);
+        }
+        set_oam(0u, py, sx, p_tile, 0x00u);
+        set_oam(1u, py, (uint8_t)(sx + 8u), (uint8_t)(p_tile + 2u), 0x00u);
+    }
+
+    /* Slots 2..3: Floor digits */
+    anim_draw_floor_digits();
+
+    /* Slots 4..5: Melee slash overlay (higher OAM priority than monsters!) */
+    if (slash_mode == 2u) {
+        set_oam(oam_idx++, slash_y, slash_x, 0x2Au, 0x30u);
+        set_oam(oam_idx++, slash_y, (uint8_t)(slash_x + 8u), 0x28u, 0x30u);
+    } else if (slash_mode == 1u) {
+        set_oam(oam_idx++, slash_y, slash_x, 0x28u, 0x10u);
+        set_oam(oam_idx++, slash_y, (uint8_t)(slash_x + 8u), 0x2Au, 0x10u);
+    }
+
+    /* 4-corner player reticule during monster windup (Bank 1 $581D) */
+    if (show_reticule != 0u) {
+        uint8_t ctile = (ret_alt != 0u) ? 0x2Eu : 0x2Cu;
+        uint8_t cpal  = (ret_alt != 0u) ? 0x10u : 0x00u;
+        set_oam(oam_idx++, (uint8_t)(py - 8u), px,                  ctile, (uint8_t)(cpal | 0x00u));
+        set_oam(oam_idx++, (uint8_t)(py - 8u), (uint8_t)(px + 8u),  ctile, (uint8_t)(cpal | 0x20u));
+        set_oam(oam_idx++, (uint8_t)(py + 8u), px,                  ctile, (uint8_t)(cpal | 0x40u));
+        set_oam(oam_idx++, (uint8_t)(py + 8u), (uint8_t)(px + 8u),  ctile, (uint8_t)(cpal | 0x60u));
+    }
+
+    /* Active-room monsters (with optional in-place damage digit replacement) */
+    if (m->dungeon.active_room >= 1u && m->dungeon.active_room <= m->dungeon.room_count) {
+        const DungeonRoom *rm = &m->dungeon.rooms[m->dungeon.active_room - 1u];
+        for (i = 0u; i < g_vis_mon_cnt; i++) {
+            const VisMonster *vm = &g_vis_mons[i];
+            uint8_t cid = vm->class_id;
+            if (cid < 2u || cid >= 28u) {
+                continue;
+            }
+            if (i == replace_mon_idx) {
+                uint8_t fp = cn_monster_footprint(cid);
+                uint8_t dy = (fp == 3u || fp == 4u) ? 8u : 0u;
+                uint8_t dx = (fp == 2u || fp == 4u) ? 8u : 0u;
+                uint8_t my = (uint8_t)(vm->row * 16u + 16u + dy);
+                uint8_t mx = (uint8_t)(vm->col * 16u + 8u + dx);
+                oam_idx = draw_damage_oam(oam_idx, my, mx, mon_dmg);
+            } else {
+                uint8_t anim_idx = (uint8_t)(vm->anim_state & 0x7Fu);
+                if ((g_monster_anim_tick & 0x20u) != 0u) {
+                    anim_idx = (uint8_t)(anim_idx ^ vm->anim_mask);
+                }
+                oam_idx = draw_single_monster_oam(rm, cid, vm->row, vm->col, anim_idx, oam_idx);
+            }
+        }
+    }
+
+    if (oam_idx > g_oam_hi_water) {
+        g_oam_hi_water = oam_idx;
+    }
+    if (oam_idx < g_oam_hi_water) {
+        memset(&g_oam_next[oam_idx], 0, (uint16_t)(g_oam_hi_water - oam_idx) << 2);
+    }
+    g_oam_buf_mode = 0u;
+}
+
+/* Advance to the next queued combat event, or death sequence, or finish. */
+static uint8_t advance_next_event(const GameModel *m) {
+    while (g_ev_idx < g_anim_ev_cnt) {
+        const CombatAnimEvent *ev = &g_anim_ev_buf[g_ev_idx];
+        if (ev->actor_kind == COMBAT_ANIM_ACTOR_PLAYER) {
+            uint8_t is_crit = (uint8_t)(ev->flags & COMBAT_ANIM_FLAG_CRIT);
+            g_phase = APHASE_PLAYER_MELEE;
+            g_timer = is_crit ? 0x38u : 0x28u;
+            gb_sound_play_player_hit(ev->damage);
+            return ANIM_TICK_RUNNING;
+        }
+        if (ev->actor_kind == COMBAT_ANIM_ACTOR_MONSTER) {
+            /* Update any earlier non-attacking monsters and wake sleeping Mimics.
+             * When transitioning from a preceding player melee event (g_ev_idx > 0),
+             * switch HUD center portrait ($C108=1, $92..$95) immediately (matching
+             * ASM $0BBF-$0BD3 / $0BCB). For direct monster turns (g_ev_idx == 0),
+             * APHASE_MON_SWING_INIT switches it on frame 0 alongside 0x3B.
+             */
+            sync_vis_monsters_before_slot(m, (uint8_t)(ev->monster_slot + 1u));
+            if (g_ev_idx > 0u && g_hud_mon_turn == 0u) {
+                g_hud_mon_turn = 1u;
+                hud_vram_write_face_and_poison(1u, g_vis_poison);
+            }
+            g_phase = APHASE_MON_SWING_INIT;
+            g_timer = 0u;
+            return ANIM_TICK_RUNNING;
+        }
+        g_ev_idx++;
+    }
+
+    /* All combat events finished: sync remaining moved monsters */
+    sync_vis_monsters_before_slot(m, DUNGEON_MAX_MONSTERS);
+
+    /* If player died this turn, enter 1-tick $0B33 pre-trigger (or direct $0C13 if
+     * no combat events preceded death, e.g. poison/lava).
+     */
+    if (g_pending_death != 0u) {
+        if (g_hud_mon_turn != 0u) {
+            g_hud_mon_turn = 0u;
+            hud_vram_write_face_and_poison(0u, g_vis_poison);
+        }
+        g_pending_death = 0u;
+        if (g_anim_ev_cnt > 0u) {
+            g_phase = APHASE_DEATH_PRE;
+            return ANIM_TICK_RUNNING;
+        }
+        g_vis_hp = 0u;
+        hud_vram_write_two_digits(0x9A02u, 0u);
+        hud_vram_write_face_and_poison(0u, g_vis_poison);
+        g_phase = APHASE_DEATH_HOLD;
+        g_timer = 0x40u; /* Exact ASM $0C2A: ld a, $40; ld [$c149], a */
+        gb_sound_play(SND_STOP_ALL);
+        gb_sound_play(SND_SFX_DEFEAT);
+        render_anim_frame(m, 3u, 0, 0u, 0u, 0u, 0u, 0u, 0u, 0xFFu, 0u);
+        return ANIM_TICK_RUNNING;
+    }
+
+    /* Animation sequence completely finished! Sync buff HUD tiles (and any
+     * non-combat HUD deltas like pre-combat poison re-poisoning or Fairy Rescue)
+     * in VBlank so settled HUD is always 100% exact without an LCD-off flash.
+     */
+    if (g_vis_hp != m->stats.hp) {
+        g_vis_hp = m->stats.hp;
+        hud_vram_write_two_digits(0x9A02u, g_vis_hp);
+    }
+    if (g_vis_progress != m->dungeon.quest_progress) {
+        g_vis_progress = m->dungeon.quest_progress;
+        hud_vram_write_two_digits(0x9A25u, g_vis_progress);
+    }
+    if (g_vis_poison != m->combat.poison_turns) {
+        g_vis_poison = m->combat.poison_turns;
+    }
+    {
+        uint8_t top[3];
+        uint8_t bot[3];
+        if (m->combat.active_buff != 0u) {
+            top[0] = 0xA8u; top[1] = 0xAAu;
+            bot[0] = 0xA9u; bot[1] = 0xABu;
+        } else {
+            top[0] = 0x00u; top[1] = 0x00u;
+            bot[0] = 0x00u; bot[1] = 0x00u;
+        }
+        if (m->combat.buff_turns > 0u) {
+            uint8_t ones;
+            uint8_t tens = divmod10_u8(m->combat.buff_turns, &ones);
+            top[2] = (tens > 0u) ? (uint8_t)(0x9Eu + tens) : 0x00u;
+            bot[2] = (uint8_t)(0x9Eu + ones);
+        } else {
+            top[2] = 0x00u;
+            bot[2] = 0x00u;
+        }
+        vmemcpy((uint8_t *)0x9A0Du, top, 3u);
+        vmemcpy((uint8_t *)0x9A2Du, bot, 3u);
+    }
+    g_phase              = APHASE_IDLE;
+    g_sprite_last_vbl    = sys_time;
+    g_tile_anim_last_vbl = sys_time;
+    {
+        uint8_t ret = ANIM_TICK_DONE;
+        if (g_pending_exit != 0u) {
+            ret |= ANIM_TICK_PLAY_EXIT_DOOR;
+            g_pending_exit = 0u;
+        }
+        if (g_need_redraw != 0u) {
+            ret |= ANIM_TICK_NEED_ROOM_REDRAW;
+            g_need_redraw = 0u;
+        }
+        return ret;
+    }
+}
+
+static uint16_t compute_dark_xor(const GameModel *m) {
+    uint16_t x = 0u;
+    uint8_t r;
+    if (m->dungeon.active_room >= 1u && m->dungeon.active_room <= m->dungeon.room_count) {
+        const DungeonRoom *rm = &m->dungeon.rooms[m->dungeon.active_room - 1u];
+        for (r = 0u; r < DUNGEON_ROOM_ROWS; r++) {
+            x ^= (uint16_t)(rm->dark_rows[r] + (uint16_t)r);
+        }
+    }
+    return x;
+}
+
+void anim_begin_step(const GameModel *m) {
+    g_anim_ev_cnt = 0u;
+    if (m->scene != SCENE_DUNGEON || m->dungeon.run_outcome != RUN_ACTIVE) {
+        g_pre_active_room = 0u;
+        return;
+    }
+    g_pre_active_room = m->dungeon.active_room;
+    g_pre_hp          = m->stats.hp;
+    g_pre_poison      = m->combat.poison_turns;
+    g_pre_progress    = m->dungeon.quest_progress;
+    g_pre_complete    = m->dungeon.quest_complete;
+    g_pre_dark_xor    = compute_dark_xor(m);
+    if (g_pre_active_room >= 1u && g_pre_active_room <= m->dungeon.room_count) {
+        memcpy(g_pre_room_tiles, m->dungeon.rooms[g_pre_active_room - 1u].tiles, sizeof(g_pre_room_tiles));
+    }
+    snapshot_vis_monsters(m, g_pre_active_room);
+}
+
+static uint8_t is_deferred_kill_drop_cell(uint8_t r, uint8_t c) {
+    uint8_t i;
+    for (i = 0u; i < g_anim_ev_cnt; i++) {
+        const CombatAnimEvent *ev = &g_anim_ev_buf[i];
+        if (ev->actor_kind == COMBAT_ANIM_ACTOR_PLAYER &&
+            (ev->flags & COMBAT_ANIM_FLAG_KILLED) != 0u) {
+            uint8_t vidx = find_vis_monster(ev->monster_slot);
+            if (vidx != 0xFFu) {
+                uint8_t vr = g_vis_mons[vidx].row;
+                uint8_t vc = g_vis_mons[vidx].col;
+                uint8_t fp = cn_monster_footprint(g_vis_mons[vidx].class_id);
+                uint8_t h  = (fp == 3u || fp == 4u) ? 2u : 1u;
+                uint8_t w  = (fp == 2u || fp == 4u) ? 2u : 1u;
+                if (r >= vr && r < (uint8_t)(vr + h) &&
+                    c >= vc && c < (uint8_t)(vc + w)) {
+                    return 1u;
+                }
+            }
+        }
+    }
+    return 0u;
+}
+
+uint8_t anim_try_start(
+    const GameModel     *m,
+    const CnStepResult  *res,
+    const CnEventBuffer *ebuf,
+    uint8_t              prev_run_outcome
+) {
+    uint8_t died_now = (uint8_t)(prev_run_outcome == RUN_ACTIVE && m->dungeon.run_outcome == RUN_GAME_OVER);
+    uint8_t i;
+
+    if (res->prev_scene != SCENE_DUNGEON || res->scene != SCENE_DUNGEON) {
+        g_anim_ev_cnt = 0u;
+        return 0u;
+    }
+    if (g_anim_ev_cnt == 0u && died_now == 0u) {
+        return 0u;
+    }
+
+    /* If overlay was open (e.g. Item Menu / Stat Popup) or player entered a new room /
+     * floor and got ambushed, restore dungeon tileset, room BG & pre-hit HUD first!
+     */
+    dv_prepare_dungeon_for_anim(m, g_pre_active_room, g_pre_hp, g_pre_poison, g_pre_progress);
+    if (m->dungeon.active_room != g_pre_active_room) {
+        snapshot_vis_monsters(m, m->dungeon.active_room);
+    }
+
+    g_vis_pr        = m->dungeon.player_row;
+    g_vis_pc        = m->dungeon.player_col;
+    g_vis_pf        = m->dungeon.player_facing;
+    g_vis_hp        = g_pre_hp;
+    g_vis_poison    = g_pre_poison;
+    g_vis_progress  = g_pre_progress;
+    g_pending_death = died_now;
+    g_pending_exit  = (uint8_t)(g_pre_complete == 0u && m->dungeon.quest_complete != 0u);
+    g_need_redraw   = 0u;
+    g_hud_mon_turn  = 0u;
+    g_mon_idle_cnt  = 0u;
+    g_seq_mon_first = 0u;
+    g_drop_pending  = 0u;
+    g_ev_idx        = 0u;
+    /* Start at vbl_sub=1 for player melee (hit SFX already fired in anim_try_start,
+     * so tick 0 occupies a full 2 VBlanks before tick 1), or vbl_sub=0 for direct
+     * monster-turn start so 0x3B fires on the very next VBlank without an extra
+     * pre-onset tile-anim step (matching ASM a_on=2 and keeping $C259 locked!).
+     */
+    g_vbl_sub       = (g_anim_ev_cnt > 0u &&
+                       g_anim_ev_buf[0].actor_kind == COMBAT_ANIM_ACTOR_MONSTER) ? 0u : 1u;
+
+    /* If poison ticked down BEFORE monster turn (status_tick_turn), reflect pre-monster
+     * poison HP loss right away (including the case where a monster re-poisons back to 5
+     * on the same turn!).
+     */
+    if (g_anim_ev_cnt == 0u && died_now != 0u) {
+        g_vis_hp     = 0u;
+        g_vis_poison = m->combat.poison_turns;
+    } else if (g_pre_poison > 0u) {
+        uint8_t pre_p_after = (uint8_t)(g_pre_poison - 1u);
+        if (m->combat.poison_turns < g_pre_poison ||
+            (g_pre_poison > 1u && m->combat.poison_turns == COMBAT_POISON_DURATION)) {
+            g_vis_poison = pre_p_after;
+            if (g_vis_poison > 0u && g_vis_hp > 0u) {
+                g_vis_hp--;
+                hud_vram_write_two_digits(0x9A02u, g_vis_hp);
+            }
+            hud_vram_write_face_and_poison(0u, g_vis_poison);
+        }
+    }
+
+    /* Sync any non-drop terrain mutations (chest opened, crumble floor 0x1F->0x0F,
+     * secret wall, item drop/use) immediately in VBlank without LCD-off flash.
+     * Killed-monster drop cells stay deferred until the exact 0x38 kill boundary.
+     * Note: opening a chest mutates overlay_item[slot] while keeping tiles[r][c]==0x80|slot.
+     */
+    {
+        uint8_t has_chest_open = 0u;
+        for (i = 0u; i < ebuf->count; i++) {
+            uint8_t t = ebuf->items[i].type;
+            if (t == CN_EV_ITEM_USED || t == CN_EV_SECRET_OPENED) {
+                g_need_redraw = 1u;
+            } else if (t == CN_EV_CHEST_OPENED) {
+                has_chest_open = 1u;
+            }
+        }
+        if (m->dungeon.active_room == g_pre_active_room &&
+            g_pre_active_room >= 1u && g_pre_active_room <= m->dungeon.room_count) {
+            const DungeonRoom *rm = &m->dungeon.rooms[g_pre_active_room - 1u];
+            uint8_t r, c;
+            for (r = 0u; r < DUNGEON_ROOM_ROWS; r++) {
+                for (c = 0u; c < DUNGEON_ROOM_COLS; c++) {
+                    uint8_t nt = rm->tiles[r][c];
+                    uint8_t ov_dirty = (uint8_t)(has_chest_open != 0u && (nt & DUNGEON_OVERLAY_FLAG) != 0u);
+                    if ((nt != g_pre_room_tiles[r][c] || ov_dirty != 0u) &&
+                        !is_deferred_kill_drop_cell(r, c)) {
+                        dv_vram_draw_cell(m, r, c);
+                        g_pre_room_tiles[r][c] = nt;
+                    }
+                }
+            }
+            if (compute_dark_xor(m) != g_pre_dark_xor) {
+                g_need_redraw = 1u;
+            }
+        }
+    }
+
+    g_anim_active   = 1u;
+    g_anim_started  = 0u;
+    g_anim_last_vbl = sys_time;
+    g_vis_fl_tens   = divmod10_u8(m->current_floor, &g_vis_fl_ones);
+    g_oam_hi_water = 40u;
+    memcpy(g_oam_next, (const void *)shadow_OAM, sizeof(g_oam_next));
+    /* Shrink high-water mark to actual visible sprite slots + margin for fast DMA copy */
+    {
+        uint8_t hi = 12u;
+        for (i = 12u; i < 40u; i++) {
+            if (g_oam_next[i].y != 0u) {
+                hi = (uint8_t)(i + 1u);
+            }
+        }
+        g_oam_hi_water = hi;
+    }
+    (void)advance_next_event(m);
+    if (g_phase == APHASE_DEATH_HOLD) {
+        /* Direct death without preceding combat (lava/poison): show collapse immediately */
+        commit_oam_pipeline();
+    }
+    return 1u;
+}
+
+/* Execute one 30 Hz ASM animation tick (called every 2 VBlanks for combat/death hold). */
+static uint8_t step_anim_30hz(const GameModel *m) {
+    if (g_phase == APHASE_PLAYER_MELEE) {
+        const CombatAnimEvent *ev = &g_anim_ev_buf[g_ev_idx];
+        uint8_t vidx = find_vis_monster(ev->monster_slot);
+        uint8_t is_crit = (uint8_t)(ev->flags & COMBAT_ANIM_FLAG_CRIT);
+        uint8_t my = 64u, mx = 72u;
+
+        if (vidx != 0xFFu) {
+            uint8_t fp = cn_monster_footprint(g_vis_mons[vidx].class_id);
+            uint8_t dy = (fp == 3u || fp == 4u) ? 8u : 0u;
+            uint8_t dx = (fp == 2u || fp == 4u) ? 8u : 0u;
+            my = (uint8_t)(g_vis_mons[vidx].row * 16u + 16u + dy);
+            mx = (uint8_t)(g_vis_mons[vidx].col * 16u + 8u + dx);
+        }
+
+        g_timer--;
+        if (g_timer >= 0x18u) {
+            /* Slash phase (16 ticks normal, 32 ticks crit) */
+            uint8_t smode = 1u;
+            if (is_crit != 0u) {
+                if (g_timer == 0x28u) {
+                    /* Exact Bank 1 $5979: crit double-slash plays hit SFX a 2nd time! */
+                    gb_sound_play_player_hit(ev->damage);
+                }
+                if (g_timer >= 0x28u) {
+                    smode = 2u; /* Mirrored X-flip slash $2A/$28 attr 0x30 */
+                }
+            }
+            render_anim_frame(m, 0u, 0, 0u, 0u, 0u, smode, my, mx, 0xFFu, 0u);
+        } else {
+            /* Damage number phase (24 ticks: monster OAM replaced by damage digits) */
+            render_anim_frame(m, 0u, 0, 0u, 0u, 0u, 0u, 0u, 0u, vidx, ev->damage);
+        }
+
+        if (g_timer == 0u) {
+            /* Commit kill effects at exact ASM $5AA2-$5B8F boundary */
+            if ((ev->flags & COMBAT_ANIM_FLAG_KILLED) != 0u) {
+                gb_sound_play(SND_SFX_MONSTER_KILL);
+                if (vidx != 0xFFu) {
+                    g_drop_r       = g_vis_mons[vidx].row;
+                    g_drop_c       = g_vis_mons[vidx].col;
+                    g_drop_fp      = cn_monster_footprint(g_vis_mons[vidx].class_id);
+                    g_drop_pending = 1u;
+                    g_vis_mons[vidx].class_id = 0u;
+                    /* Light/dark death effects ($5F96) modify dark_rows across the room */
+                    if (compute_dark_xor(m) != g_pre_dark_xor) {
+                        g_need_redraw = 1u;
+                    }
+                }
+                if (m->quest.quest_type == QUEST_MONSTER && g_vis_progress < 99u) {
+                    g_vis_progress++;
+                    hud_vram_write_two_digits(0x9A25u, g_vis_progress);
+                }
+            }
+            g_ev_idx++;
+            {
+                uint8_t ret = advance_next_event(m);
+                if ((ret & ANIM_TICK_DONE) != 0u) {
+                    /* Keep final damage digit + updated HUD kill count visible for 1 more
+                     * 30 Hz tick via Konami's $DA00->$C000 pipeline before revealing drop tile.
+                     */
+                    g_settle_flags = ret;
+                    render_anim_frame(m, 0u, 0, 0u, 0u, 0u, 0u, 0u, 0u, 0xFFu, 0u);
+                    g_phase = APHASE_SETTLE_FLUSH;
+                    return ANIM_TICK_RUNNING;
+                }
+                return ret;
+            }
+        }
+        return ANIM_TICK_RUNNING;
+    }
+
+    if (g_phase == APHASE_SETTLE_FLUSH) {
+        if (g_hud_mon_turn != 0u) {
+            g_hud_mon_turn = 0u;
+            hud_vram_write_face_and_poison(0u, g_vis_poison);
+        }
+        if (g_drop_pending != 0u) {
+            dv_vram_draw_cell(m, g_drop_r, g_drop_c);
+            if (g_drop_fp == 2u || g_drop_fp == 4u) dv_vram_draw_cell(m, g_drop_r, (uint8_t)(g_drop_c + 1u));
+            if (g_drop_fp == 3u || g_drop_fp == 4u) dv_vram_draw_cell(m, (uint8_t)(g_drop_r + 1u), g_drop_c);
+            if (g_drop_fp == 4u)                    dv_vram_draw_cell(m, (uint8_t)(g_drop_r + 1u), (uint8_t)(g_drop_c + 1u));
+            g_drop_pending = 0u;
+        }
+        g_phase              = APHASE_IDLE;
+        g_sprite_last_vbl    = sys_time;
+        g_tile_anim_last_vbl = sys_time;
+        return g_settle_flags;
+    }
+
+    /* Monster idle animation continues every 16 30Hz ticks during monster turn ($4946:
+     * tests pre-increment value `(c23b++ & 0x0F) == 0`).
+     */
+    if (g_phase >= APHASE_MON_SWING_INIT && g_phase <= APHASE_MON_COMMIT) {
+        if ((g_mon_idle_cnt++ & 0x0Fu) == 0u) {
+            g_monster_anim_tick = (uint8_t)(g_monster_anim_tick ^ 0x20u);
+        }
+    }
+
+    if (g_phase == APHASE_MON_SWING_INIT) {
+        /* Exact Bank 1 $59F1: set $C108=1 HUD face ($92..$95) & play 0x3B swing SFX */
+        if (g_hud_mon_turn == 0u) {
+            g_hud_mon_turn = 1u;
+            hud_vram_write_face_and_poison(1u, g_vis_poison);
+        }
+        gb_sound_play(SND_SFX_MONSTER_SWING);
+        render_anim_frame(m, 0u, 0, 0u, 0u, 0u, 0u, 0u, 0u, 0xFFu, 0u);
+        g_phase = APHASE_MON_WINDUP;
+        g_timer = 0u;
+        return ANIM_TICK_RUNNING;
+    }
+
+    if (g_phase == APHASE_MON_WINDUP) {
+        /* Exact Bank 1 $5A26: $c033 counts 0 -> 24, reticule blinks on bit 3 */
+        uint8_t ret_alt = (uint8_t)((g_timer & 0x08u) != 0u ? 1u : 0u);
+        if (g_seq_mon_first != 0u) {
+            /* First tick after sequential monster commit: restore normal player
+             * pose before reticule appears on the following tick (matching ASM).
+             */
+            g_seq_mon_first = 0u;
+            g_timer++;
+            render_anim_frame(m, 0u, 0, 0u, 0u, 0u, 0u, 0u, 0u, 0xFFu, 0u);
+            return ANIM_TICK_RUNNING;
+        }
+        g_timer++;
+        if (g_timer < 0x18u) {
+            render_anim_frame(m, 0u, 0, 0u, 1u, ret_alt, 0u, 0u, 0u, 0xFFu, 0u);
+            return ANIM_TICK_RUNNING;
+        }
+        /* Tick 24 ($c033 == 0x18): play hit/poison SFX, start shake immediately
+         * while reticule shows 1 final tick (matching ASM f=132)!
+         */
+        {
+            const CombatAnimEvent *ev = &g_anim_ev_buf[g_ev_idx];
+            uint8_t is_crit = (uint8_t)(ev->flags & COMBAT_ANIM_FLAG_CRIT);
+            int8_t dx = 0;
+            gb_sound_play_monster_hit(ev->damage);
+            g_timer = is_crit ? 0x38u : 0x28u;
+            g_timer--; /* Immediate first UpdateEffectAnimation decrement on same tick */
+            if (ev->damage != 0u) {
+                dx = ((g_timer & 1u) != 0u) ? -1 : 1;
+            }
+            render_anim_frame(m, (ev->damage != 0u) ? 1u : 0u, dx, 0u, 1u, ret_alt, 0u, 0u, 0u, 0xFFu, 0u);
+            g_phase = APHASE_MON_HIT;
+            return ANIM_TICK_RUNNING;
+        }
+    }
+
+    if (g_phase == APHASE_MON_HIT) {
+        const CombatAnimEvent *ev = &g_anim_ev_buf[g_ev_idx];
+        g_timer--;
+        if (g_timer >= 0x18u) {
+            int8_t dx = 0;
+            if (ev->damage != 0u) {
+                dx = ((g_timer & 1u) != 0u) ? -1 : 1;
+            }
+            render_anim_frame(m, (ev->damage != 0u) ? 1u : 0u, dx, 0u, 0u, 0u, 0u, 0u, 0u, 0xFFu, 0u);
+        } else {
+            render_anim_frame(m, 2u, 0, ev->damage, 0u, 0u, 0u, 0u, 0u, 0xFFu, 0u);
+        }
+        if (g_timer == 0u) {
+            g_phase = APHASE_MON_COMMIT;
+        }
+        return ANIM_TICK_RUNNING;
+    }
+
+    if (g_phase == APHASE_MON_COMMIT) {
+        /* Exact Bank 1 $5A49 -> $5B57/$5B90: apply HP/poison to HUD & fire low-HP chime */
+        const CombatAnimEvent *ev = &g_anim_ev_buf[g_ev_idx];
+        if (ev->damage == COMBAT_DAMAGE_POISON) {
+            g_vis_poison = COMBAT_POISON_DURATION;
+            hud_vram_write_face_and_poison(g_hud_mon_turn, g_vis_poison);
+        } else if (ev->damage > 0u) {
+            g_vis_hp = ev->hp_after;
+            hud_vram_write_two_digits(0x9A02u, g_vis_hp);
+            if (g_vis_hp >= 1u && g_vis_hp <= 3u) {
+                gb_sound_play_low_hp(g_vis_hp);
+            }
+        }
+        /* Keep damage digit on screen for 1 VBlank with updated HUD HP & monster
+         * idle sprite (matching ASM $5A49/$5B57) before restoring normal player pose.
+         */
+        render_anim_frame(m, 2u, 0, ev->damage, 0u, 0u, 0u, 0u, 0u, 0xFFu, 0u);
+        g_ev_idx++;
+        {
+            uint8_t ret = advance_next_event(m);
+            if ((ret & ANIM_TICK_DONE) != 0u) {
+                g_settle_flags = ret;
+                g_phase = APHASE_SETTLE_FLUSH;
+                return ANIM_TICK_RUNNING;
+            }
+            if (g_phase == APHASE_MON_SWING_INIT) {
+                /* Sequential monster attack in the same turn: fire next monster's
+                 * 0x3B swing SFX immediately on commit tick (matching ASM 160f/208f)
+                 * while keeping M1's final digit staged for 1 tick before windup.
+                 */
+                gb_sound_play(SND_SFX_MONSTER_SWING);
+                g_phase         = APHASE_MON_WINDUP;
+                g_timer         = 0u;
+                g_seq_mon_first = 1u;
+            }
+            return ret;
+        }
+    }
+
+    if (g_phase == APHASE_DEATH_PRE) {
+        /* Exact Bank 0 $0C13 trigger on the tick after HP hits 0 ($0B33):
+         * normal player pose (0x0C/0x0E) is staged into g_oam_next for next tick
+         * (keeping final damage digit visible on LCD for this tick), while $0C13
+         * plays 0x00 + 0x3C and APHASE_DEATH_HOLD stages $64/$66 on the following tick.
+         */
+        g_vis_hp = 0u;
+        hud_vram_write_two_digits(0x9A02u, 0u);
+        hud_vram_write_face_and_poison(0u, g_vis_poison);
+        render_anim_frame(m, 0u, 0, 0u, 0u, 0u, 0u, 0u, 0u, 0xFFu, 0u);
+        g_phase = APHASE_DEATH_HOLD;
+        g_timer = 0x41u; /* 1 tick normal player ($0B33) + 64 ticks ($40) $64/$66 collapse */
+        gb_sound_play(SND_STOP_ALL);
+        gb_sound_play(SND_SFX_DEFEAT);
+        return ANIM_TICK_RUNNING;
+    }
+
+    if (g_phase == APHASE_DEATH_HOLD) {
+        /* Exact Bank 0 $0D0F: 64 ticks (128 VBlanks) holding $64/$66 collapse pose */
+        g_timer--;
+        if (g_timer == 0x40u) {
+            render_anim_frame(m, 3u, 0, 0u, 0u, 0u, 0u, 0u, 0u, 0xFFu, 0u);
+            return ANIM_TICK_RUNNING;
+        }
+        if (g_timer > 0u) {
+            return ANIM_TICK_RUNNING;
+        }
+        /* Transition to 24-VBlank 4-step white palette fade (Bank 1 $70BF / $3105) */
+        g_phase = APHASE_DEATH_FADE;
+        g_timer = 24u;
+        return ANIM_TICK_RUNNING;
+    }
+
+    return ANIM_TICK_DONE;
+}
+
+static uint8_t anim_tick_one_vbl(const GameModel *m) {
+    /* APHASE_DEATH_FADE runs at full 60 Hz (4 steps x 6 VBlanks = 24 VBlanks,
+     * matching ASM Bank 1 $70AE Call_000_0260_SetC001C002ToTwo + $3105).
+     * Palettes are staged into g_vbl_bgp/obp0/obp1 (ASM $C015/$C016/$C017) so
+     * hardware registers update atomically inside VBlank with zero mid-frame tearing,
+     * while 30 Hz BG tile animations continue running (matching ASM $C259/$9480).
+     */
+    if (g_phase == APHASE_DEATH_FADE) {
+        if (g_timer == 24u) {
+            g_vbl_bgp = 0xE4u; g_vbl_obp0 = 0xE4u; g_vbl_obp1 = 0xD0u; g_vbl_pal_dirty = 1u;
+        } else if (g_timer == 18u) {
+            g_vbl_bgp = 0x90u; g_vbl_obp0 = 0x90u; g_vbl_obp1 = 0x90u; g_vbl_pal_dirty = 1u;
+        } else if (g_timer == 12u) {
+            g_vbl_bgp = 0x40u; g_vbl_obp0 = 0x40u; g_vbl_obp1 = 0x40u; g_vbl_pal_dirty = 1u;
+        } else if (g_timer == 6u) {
+            g_vbl_bgp = 0x00u; g_vbl_obp0 = 0x00u; g_vbl_obp1 = 0x00u; g_vbl_pal_dirty = 1u;
+        }
+        if ((g_timer & 1u) == 0u) {
+            anim_step_room_tile_anim_once();
+        }
+        g_timer--;
+        if (g_timer == 0u) {
+            g_vbl_pal_dirty = 0u;
+            g_phase = APHASE_IDLE;
+            return (uint8_t)(ANIM_TICK_DONE | ANIM_TICK_PLAY_GAME_OVER);
+        }
+        return ANIM_TICK_RUNNING;
+    }
+
+    /* Active combat & death-hold phases run at exact ASM 30 Hz (2 VBlanks per tick):
+     *   vbl_sub == 0 : commit previous tick's OAM pipeline ($DA00->$C000) & run 30 Hz step
+     *   vbl_sub == 1 : flush pending kill drop ($D000) & step 30 Hz BG tile animations
+     */
+    if (g_vbl_sub == 0u) {
+        g_vbl_sub = 1u;
+        commit_oam_pipeline();
+        return step_anim_30hz(m);
+    }
+    g_vbl_sub = 0u;
+    if (g_drop_pending != 0u && g_phase != APHASE_SETTLE_FLUSH) {
+        dv_vram_draw_cell(m, g_drop_r, g_drop_c);
+        if (g_drop_fp == 2u || g_drop_fp == 4u) dv_vram_draw_cell(m, g_drop_r, (uint8_t)(g_drop_c + 1u));
+        if (g_drop_fp == 3u || g_drop_fp == 4u) dv_vram_draw_cell(m, (uint8_t)(g_drop_r + 1u), g_drop_c);
+        if (g_drop_fp == 4u)                    dv_vram_draw_cell(m, (uint8_t)(g_drop_r + 1u), (uint8_t)(g_drop_c + 1u));
+        g_drop_pending = 0u;
+    }
+    anim_step_room_tile_anim_once();
+    return ANIM_TICK_RUNNING;
+}
+
+uint8_t anim_tick(const GameModel *m) {
+    uint16_t now;
+    uint8_t dt;
+
+    if (g_anim_active == 0u) {
+        return ANIM_TICK_DONE;
+    }
+    now = sys_time;
+    if (g_anim_started == 0u) {
+        /* Anchor VBlank clock at exact animation onset so CPU time spent inside
+         * gb_core_step() / anim_try_start() never causes multi-tick burst on frame 0.
+         */
+        g_anim_started  = 1u;
+        g_anim_last_vbl = now;
+        return anim_tick_one_vbl(m);
+    }
+    dt  = (uint8_t)(now - g_anim_last_vbl);
+    if (dt == 0u) {
+        return ANIM_TICK_RUNNING;
+    }
+    if (dt > 4u) {
+        dt = 4u;
+    }
+    g_anim_last_vbl = now;
+    while (dt--) {
+        uint8_t r = anim_tick_one_vbl(m);
+        if ((r & ANIM_TICK_DONE) != 0u) {
+            return r;
+        }
+    }
+    return ANIM_TICK_RUNNING;
+}

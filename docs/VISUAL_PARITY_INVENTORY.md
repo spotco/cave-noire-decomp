@@ -11,6 +11,7 @@ Every classification below is enforced automatically by `tools/verify_visual_par
 | Classification | Exact Definition |
 | --- | --- |
 | **`PIXEL-EXACT`** | `0 / 23,040` differing pixels (`160×144` RGB framebuffer) on a single settled frame vs. ASM. |
+| **`FRAME-STREAM-EXACT`** | Frame-by-frame aligned comparison of every VBlank across an active animation lifecycle via `tools/frame_stream.py`: exact active duration (`<= 4f` loop-phase tolerance), `0 / 23,040` differing pixels on every aligned frame (outside explicitly documented hardware quirks), matching palette register sequences (`BGP/OBP0/OBP1`), and exact ordered sound ID sequences & timing. |
 | **`ANIM-CYCLE`** | `0 / 23,040` minimum differing pixels across a phase-aligned frame pair within the active animation/blink cycle vs. ASM. |
 | **`FRAME-LOCKED-CADENCE`** | Verified live VBlank-to-VBlank period/half-period parity between ASM and C (measured directly over consecutive PyBoy VBlanks), in addition to identical animated tile/sprite content sets. |
 | **`ANIM-FROZEN-PHASE`** | In dungeon substates where both ASM and C freeze monster idle frames on entry (`TARGET_ADJ`, `AIM_CURSOR`, `ADJ_ITEM`, `POPUP_ORB` when monsters are present): `0` differing pixels across ALL BG, HUD (`y >= 128`), player, and reticule/overhead pixels outside frozen monster cells, plus exact 4-corner reticule OAM parity. |
@@ -95,6 +96,18 @@ In ASM, the live dungeon main loop runs on a 2-VBlank split (`$C025` in `jr_000_
 
 ---
 
+## 4b. In-Dungeon P1 Combat & Pre-Game-Over Frame-Stream Parity (`FRAME-STREAM-EXACT`)
+
+Verified frame-by-frame across every active VBlank (`tools/frame_stream.py` + `verify_visual_parity.py` V6, 2,270+ active frames at `0 px` diff across `V6-1..V6-10` + 3 negative controls `V6-NC1..NC3`):
+
+| Sequence | ASM Provenance | C Implementation (`c_src/anim_gb.c`, Bank 16) | Classification | Verified Coverage |
+| --- | --- | --- | --- | --- |
+| **Player Melee Slash & Floating Damage Digits** | Bank 1 `$5A59–$5BD8`, `$58D5–$59EA`, Bank 0 `$3960` (`$28/$2A` OBP1 `0x10`; crit double-slash `$2A/$28` `0x30` + 2nd hit SFX at `$5979`; 40/56 ticks; in-place monster OAM replacement; single-digit centered `x+4`, multi-digit `>= 10`; `0x38` kill SFX + drop reveal + HUD kill count `$9A25`) | `APHASE_PLAYER_MELEE` + `APHASE_SETTLE_FLUSH` with Konami 1-tick OAM pipeline (`g_oam_next` → `shadow_OAM`, matching `$DA00 → $C000`) | **`FRAME-STREAM-EXACT`** | `V6-1` (0-dmg miss `0x5B`), `V6-2` (normal single-digit `0x2E`), `V6-3` (multi-digit `>= 10` `0x71` + kill `0x38` + drop reveal), `V6-7` (crit double-slash `0x3E` + 2nd hit SFX), `V6-9` (simultaneous kill + lethal retaliation), `V6-NC1/NC2` |
+| **Monster Counterattack Windup, Shake, Damage/Poison & Low-HP Chimes** | Bank 1 `$59F1–$5A58`, `$581D–$58D4`, `$58EE–$5917`, `$5BBA–$5BC5` (`$C108=1` HUD monster face `$92..$95`; `0x3B` swing SFX + 24-tick 4-corner player reticule `$2C/$2E` blinking on `$C033` bit 3; hit/poison SFX `0x69`/`0x6A`/`0x3A`/`0x6B`/`0x50`; `±1px` 30 Hz player shake when `dmg != 0`; in-place damage digits or poison `$96/$98`; HUD HP/poison update; low-HP chimes `0x6F`/`0x6E`/`0x57` for HP `3/2/1`) | `APHASE_MON_SWING_INIT` → `APHASE_MON_WINDUP` → `APHASE_MON_HIT` → `APHASE_MON_COMMIT` (continuing 30 Hz monster idle toggles via `g_mon_idle_cnt` & BG tile anims, plus seamless sequential multi-monster turns) | **`FRAME-STREAM-EXACT`** | `V6-1` (0-dmg no-shake `0x3B→0x69`), `V6-2` (shake + single-digit `0x3B→0x6A`), `V6-4` (poison `0x3B→0x50` + `$96/$98`), `V6-5` (all 3 low-HP chimes `0x6F`/`0x6E`/`0x57`), `V6-8` (2-monster sequential poison + hit with HUD `'5'`) |
+| **Pre-Game-Over 64-Tick Collapse & 24-VBlank White Fade** | Bank 0 `$0C13–$0C38`, `$0D0F–$0D1F` (`$C149=$40` = 64 ticks / 128 VBlanks holding fainted player OAM `$64/$66` OBP0 `0x00`, `0x00` + `0x3C` `prio=0x90` defeat jingle), followed by Bank 1 `$70AE–$70CC` / Bank 0 `$3105` (24-VBlank 4-step white palette fade `E4/E4/D0 → 90/90/90 → 40/40/40 → 00/00/00` with continuing 30 Hz BG tile anims) → Game Over (`0x25` BGM) | `APHASE_DEATH_PRE` → `APHASE_DEATH_HOLD` (`0x40` ticks) → `APHASE_DEATH_FADE` (24f atomic VBlank palette sync via `gb_vbl_sync_palettes` + 30 Hz BG tile anims) → `gfx_load_game_over_screen()` + `0x25` | **`FRAME-STREAM-EXACT`** (with documented ASM `rLYC=$70` 3-frame fade raster-split quirk below) | `V6-6` (289/289 frames `0 px`, `['0x3b','0x6b','0x0','0x3c','0x25']`), `V6-9` (kill + lethal retal, 372/372 frames `0 px`), `V6-10` (poison death `2→1`, 159/159 frames `0 px`), `V6-NC3` |
+
+---
+
 ## 5. Documented Original-ROM Quirks & Strictly Bounded Exceptions (`DOCUMENTED-EXCEPTION`)
 
 1. **Warp-Absent VRAM `$9497` Quirk (`Call_000_2a46` / `Call_000_2a6c`):**
@@ -119,12 +132,17 @@ In ASM, the live dungeon main loop runs on a 2-VBlank split (`$C025` in `jr_000_
      - **Q4 Fairy:** On a 0-kill clear (`$C16A == 0`), `Call_000_16b2` wraps 256 iterations × 2 bytes = exact 512 bytes (`$C800..$C9FF`), overwriting **Rooms 1–6** (`$2049..$2053`). Rooms `7..9` (`$CA00..$CAFD`), `dark_rows` (`$C460+`), and all 36 monster slots are untouched and remain compared.
    - Both `tools/diff_engine.py` and `tools/paired_session.py` restrict the post-`CLEARED` skip strictly to those exact clobbered buffers (also documented in `docs/STATE_PARITY_INVENTORY.md`).
 
+5. **Pre-Game-Over White Fade ASM `rLYC=$70` (`y=112`) Scanline-Split Quirk (`src/bank_000.asm:$0048, $0092–$00B1`):**
+   - **Condition:** The 3 single palette-step transition frames (`E4→90`, `90→40`, `40→00`) during the 24-VBlank Game Over fade-to-white (`Bank1_70AE`/`$3105`).
+   - **Root Cause:** ASM leaves `Jump_000_0092_ScanlineBgPaletteHandler` (`rLYC=$70`, `y=112`) enabled during the dungeon-to-Game-Over fade, which writes ONLY `rBGP` from `$C015` mid-frame at scanline `y=112` (leaving `y=0..111` and OBP1 floor-digit sprites at `y>=128, x>=136` on the pre-step palette until `LY=144` VBlank updates `rOBP0`/`rOBP1`). C intentionally updates `BGP/OBP0/OBP1` atomically in VBlank (`gb_vbl_sync_palettes` via `add_VBL`, zero mid-frame tearing).
+   - **Mathematical Verification:** `tools/frame_stream.py` (`allow_asm_lyc_split_y=112`, opt-in strictly for fade transitions) proves `0` unexplained pixels across all `23,040` pixels on those 3 frames (`y < 112` matches pre-step C frame `0 px`, `y >= 112` outside `[128:, 136:]` matches post-step C frame `0 px`, and every pixel in `[128:, 136:]` equals either pre-step OBP1 or post-step BGP).
+
 ---
 
 ## 6. Explicitly Non-Compared Transient Cutscenes (`NOT-COMPARED`)
 
-The following transient, non-interactive cutscenes are explicitly disclosed as `NOT-COMPARED` (C executes immediate state transitions or renders the settled interactive screen directly, preserving exact gameplay state and RNG call-stream parity):
+The following transient, non-interactive cutscenes remain explicitly disclosed as `NOT-COMPARED` (P1 melee/monster combat animations, floating damage numbers, and the 64-tick pre-Game-Over collapse + 24-VBlank white fade are now ported and verified `FRAME-STREAM-EXACT` in Section 4b; P2–P6 cutscenes remain on the roadmap):
 
 - **Konami Boot Logo & Pre-Title Crawl (`$C008=0, $C009=0..1` and `$C008=1, $C009=0..1`):** C boots directly to the settled Cave Noire Title Screen (`$C008=1, $C009=2..4`, which IS verified `0 / 23,040 px` `PIXEL-EXACT`).
-- **Synchronous In-Dungeon Action Cutscenes:** Per-turn melee slash/hit flash frames, Fire/Faigaa/Change spell particle animations, Fairy Cage unlock celebration animation, Staircase fade/wipe transitions, Stat Popup 1-pt/16f incremental number roll-up frames, and Antidote's `$C51C=$40` (~67f) poison-cure footer icon countdown animation (the settled Stat Popup screen with final stats, settled footer icon, and 6-sprite portrait reaction IS verified `0 / 23,040 px` `ANIM-CYCLE`).
-- **Quest Clear Pre-Settled Fly-In (`$C008=9, $C009=0..3`), Q1 Trophy-Parade Sub-Region (`[72:104, 16:152]`), and Post-Dismiss Certificate / Shrine Ending:** C transitions directly to the settled `$C008=9, $C009=4` Quest Clear celebration screen (verified `0 / 23,040 px` for Q2/Q3/Q4 and `0 / 18,688 px` outside the unported trophy-parade box for Q1) and returns to Guild on `A`.
+- **Remaining Synchronous In-Dungeon Action Cutscenes (P2–P4):** Fire/Faigaa/Change/Boulder/Flight/Cloak/Lamplit spell & item animations, pre-collapse lava/hole hazard cutscenes, Fairy Cage unlock celebration animation, Floor-entry banner & Staircase fade/wipe transitions, Stat Popup 1-pt/16f incremental number roll-up frames, and Antidote's `$C51C=$40` (~67f) poison-cure footer icon countdown animation (the settled Stat Popup screen with final stats, settled footer icon, and 6-sprite portrait reaction IS verified `0 / 23,040 px` `ANIM-CYCLE`).
+- **Quest Clear Pre-Settled Fly-In (`$C008=9, $C009=0..3`), Q1 Trophy-Parade Sub-Region (`[72:104, 16:152]`), and Post-Dismiss Certificate / Shrine Ending (P5–P6):** C transitions directly to the settled `$C008=9, $C009=4` Quest Clear celebration screen (verified `0 / 23,040 px` for Q2/Q3/Q4 and `0 / 18,688 px` outside the unported trophy-parade box for Q1) and returns to Guild on `A`.

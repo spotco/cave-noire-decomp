@@ -389,6 +389,16 @@ def _run_tk_interactive(sess: ps.PairedParitySession) -> int:
         "3": "start+a+b",
     }
 
+    def _render_anim_pair(c_fb: np.ndarray, a_fb: np.ndarray) -> None:
+        c_img = ImageTk.PhotoImage(Image.fromarray(c_fb, mode="RGB").resize((PANEL_W, PANEL_H), resample=0))
+        a_img = ImageTk.PhotoImage(Image.fromarray(a_fb, mode="RGB").resize((PANEL_W, PANEL_H), resample=0))
+        photo_refs["c"] = c_img
+        photo_refs["a"] = a_img
+        c_lbl.configure(image=c_img)
+        a_lbl.configure(image=a_img)
+        root.update_idletasks()
+        root.update()
+
     def _on_key(event: tk.Event) -> None:
         ks = event.keysym
         if ks in ("Escape", "q", "Q"):
@@ -416,7 +426,7 @@ def _run_tk_interactive(sess: ps.PairedParitySession) -> int:
             return
         busy[0] = True
         try:
-            out = sess.step(act)
+            out = sess.step(act, on_frame_pair=_render_anim_pair)
             _render_screens(out)
         finally:
             busy[0] = False

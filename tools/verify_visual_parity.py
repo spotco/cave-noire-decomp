@@ -62,6 +62,7 @@ from typing import Any, Callable
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import frame_stream as fs  # noqa: E402
 import test_harness as th  # noqa: E402
 import verify_c_step3_2 as s32  # noqa: E402
 import verify_c_step3_5_visual as v35  # noqa: E402
@@ -503,7 +504,8 @@ def scenario_v3_popups_outcomes(layout: th.GameModelLayout, rec: th.CheckRecorde
                 croom0 = layout.room_field_addr(0, "tiles")
                 asm.write_u8(tbase1 + (pr - 1) * 32 + pc, 0x19)
                 c.write_u8(croom0 + (pr - 1) * 10 + pc, 0x19)
-                asm.tap("up", 6, 270); c.tap("up", 6, 30)
+                asm.tap("up", 6, 270)
+                th.tap_c(c, layout, "up", hold=6, wait=2)
                 _assert_fb_zero(
                     rec, f"V3 Game Over ({av_name})", asm, c,
                     phase="GAME_OVER", allow_documented=(av == 0),
@@ -929,7 +931,8 @@ def scenario_v5_negative_controls(layout: th.GameModelLayout, rec: th.CheckRecor
             croom0 = layout.room_field_addr(0, "tiles")
             asm.write_u8(tbase1 + (pr - 1) * 32 + pc, 0x19)
             c.write_u8(croom0 + (pr - 1) * 10 + pc, 0x19)
-            asm.tap("up", 6, 270); c.tap("up", 6, 30)
+            asm.tap("up", 6, 270)
+            th.tap_c(c, layout, "up", hold=6, wait=2)
 
             # (a) Adjacent row y=126 ($936D is row 6 plane 1 of tile 0x36)
             orig_936d = c.read_u8(0x936D)
@@ -967,6 +970,537 @@ def scenario_v5_negative_controls(layout: th.GameModelLayout, rec: th.CheckRecor
         )
 
 
+# ---------------------------------------------------------------------------
+# V6: P1 Frame-Stream Dual Parity (Combat, Damage Numbers, Death Collapse & NCs)
+# ---------------------------------------------------------------------------
+def scenario_v6_p1_combat_and_death_streams(rec: th.CheckRecorder) -> None:
+    print("\n=== Visual Parity V6: P1 Combat Animations, Damage Digits, Death Collapse & NCs ===")
+    det_layout = th.GameModelLayout.load(th.C_DET_ROM_PATH, th.C_DET_NOI_PATH)
+    det_syms = th.load_noi_symbols(th.C_DET_NOI_PATH)
+    c_play_addr = det_syms["_sound_driver_play"]
+    c_anim_addr = det_syms["_g_anim_active"]
+    c_c259_addr = det_syms["_g_tile_anim_c259"]
+    c_c25c_addr = det_syms["_g_tile_anim_c25c"]
+    c_c25d_addr = det_syms["_g_tile_anim_c25d"]
+    c_mtick_addr = det_syms["_g_monster_anim_tick"]
+    c_systime_addr = det_syms["_sys_time"]
+    c_slast_addr = det_syms["_g_sprite_last_vbl"]
+    c_tlast_addr = det_syms["_g_tile_anim_last_vbl"]
+
+    def _sync_cosmetic_clocks(asm: th.RomSession, c: th.RomSession) -> np.ndarray | None:
+        # Match ASM's live monster idle phase ($C5C4 = slot 0 anim_state), reticule
+        # blink counter ($C033), and BG tile anim counters ($C259/$C25C/$C25D)
+        # identically on C so frame streams begin on the exact same cosmetic phase.
+        # Set $C23B=1 before the 2-frame settle tick so ASM does not toggle $C5C4
+        # during the settle tick, then reset $C23B=0 right before action capture!
+        asm.write_u8(0xC23B, 1)
+        asm.write_u8(0xC033, 0)
+        asm.write_u8(0xC259, 0)
+        asm.write_u8(0xC25C, 0)
+        for s_i in (0, 1):
+            c.write_u8(det_layout.monster_field_addr(s_i, "anim_state"), asm.read_u8(0xC5C0 + s_i * 16 + 4) & 0x7F)
+        c.write_u8(c_mtick_addr, 0)
+        c.write_u8(c_c259_addr, 0)
+        c.write_u8(c_c25c_addr, 0)
+        new_st = c.read_u16_le(c_systime_addr) & 0xFF00
+        c.write_bytes(c_systime_addr, bytes([new_st & 0xFF, (new_st >> 8) & 0xFF]))
+        c.write_bytes(c_slast_addr, bytes([new_st & 0xFF, (new_st >> 8) & 0xFF]))
+        c.write_bytes(c_tlast_addr, bytes([new_st & 0xFF, (new_st >> 8) & 0xFF]))
+        asm.tick(4)
+        c.tick(4)
+        if asm.read_u8(0xC025) != 0:
+            asm.tick(1)
+        asm.write_u8(0xC23B, 0)
+        asm.write_u8(0xC033, 0)
+        cur_st = c.read_u16_le(c_systime_addr)
+        c.write_bytes(c_slast_addr, bytes([cur_st & 0xFF, (cur_st >> 8) & 0xFF]))
+        c.write_bytes(c_tlast_addr, bytes([cur_st & 0xFF, (cur_st >> 8) & 0xFF]))
+        for s_i in (0, 1):
+            c.write_u8(det_layout.monster_field_addr(s_i, "anim_state"), asm.read_u8(0xC5C0 + s_i * 16 + 4) & 0x7F)
+        c.write_u8(c_mtick_addr, 0)
+        c.write_u8(c_c259_addr, asm.read_u8(0xC259))
+        c.write_u8(c_c25c_addr, asm.read_u8(0xC25C))
+        c.write_u8(c_c25d_addr, asm.read_u8(0xC25D))
+        for addr in (0x9310, 0x9320, 0x9480, 0x95F0):
+            c.write_bytes(addr, asm.read_bytes(addr, 16))
+        return vdp._warp_ff_vram_9497_mask(asm, c)
+
+    def _to_bcd(v: int) -> int:
+        return ((v // 10) << 4) | (v % 10)
+
+    def _sync_hud(asm: th.RomSession, c: th.RomSession) -> None:
+        th.tap_asm(asm, "start", acceptable_states=(0x0F,))
+        th.tap_asm(asm, "b", acceptable_states=(1,))
+        th.tap_c(c, det_layout, "start", acceptable_substates=(7,))
+        th.tap_c(c, det_layout, "b", acceptable_substates=(0,))
+
+    def _setup_p1_arena(
+        asm: th.RomSession, c: th.RomSession, *, seed: int = 0x1991
+    ) -> tuple[int, int, int, int, bytes, bytes]:
+        th.boot_asm_to_guild(asm)
+        s32.enter_asm_dungeon(asm, 1, 1, seed)
+        s32.enter_c_dungeon(c, det_layout, 1, 1, seed)
+        ar = asm.read_u8(0xC500)
+        pr, pc = asm.read_u8(0xC503), asm.read_u8(0xC504)
+        occ = asm.read_u16_le(0x2059 + ar * 2)
+        orig_m0 = asm.read_bytes(0xC5C0, 16)
+        orig_c0 = c.read_bytes(det_layout.monster_field_addr(0, "class_id"), det_layout.monster_stride)
+        for m in th.extract_asm_monsters(asm):
+            if m.room_id == ar:
+                asm.write_u8(occ + m.row * 32 + m.col, 0)
+                asm.write_u8(0xC5C0 + m.slot * 16, 0)
+        c.write_bytes(det_layout.monster_field_addr(0, "class_id"), bytes(36 * det_layout.monster_stride))
+        return ar, pr, pc, occ, orig_m0, orig_c0
+
+    def _place_mon(
+        asm: th.RomSession,
+        c: th.RomSession,
+        ar: int,
+        nr: int,
+        nc: int,
+        occ: int,
+        orig_m0: bytes,
+        orig_c0: bytes,
+        *,
+        slot: int = 0,
+        hp: int,
+        atk: int,
+        defn: int,
+        ctbl: int = 0,
+        drop: int = 0,
+    ) -> None:
+        a_rec = bytearray(orig_m0)
+        a_rec[1], a_rec[2], a_rec[3] = ar, nr, nc
+        a_rec[6], a_rec[7], a_rec[8], a_rec[9], a_rec[10] = _to_bcd(hp), _to_bcd(atk), ctbl, _to_bcd(defn), drop
+        asm.write_bytes(0xC5C0 + slot * 16, bytes(a_rec))
+        asm.write_u8(occ + nr * 32 + nc, slot + 2)
+        c_rec = bytearray(orig_c0)
+        c_rec[1], c_rec[2], c_rec[3] = ar, nr, nc
+        c_rec[6], c_rec[7], c_rec[8], c_rec[9], c_rec[10] = hp, atk, ctbl, defn, drop
+        c.write_bytes(det_layout.monster_field_addr(slot, "class_id"), bytes(c_rec))
+        asm.tick(4)
+        c.tick(4)
+
+    def _set_player_stats(
+        asm: th.RomSession, c: th.RomSession, *, hp: int, max_hp: int, atk: int, defn: int
+    ) -> None:
+        asm.write_u8(0xC120, _to_bcd(hp))
+        asm.write_u8(0xC124, _to_bcd(max_hp))
+        asm.write_u8(0xC121, _to_bcd(atk))
+        asm.write_u8(0xC129, _to_bcd(atk))
+        asm.write_u8(0xC122, _to_bcd(defn))
+        asm.write_u8(0xC12A, _to_bcd(defn))
+        c.write_u8(det_layout.addr("stats.hp"), hp)
+        c.write_u8(det_layout.addr("stats.max_hp"), max_hp)
+        c.write_u8(det_layout.addr("stats.attack"), atk)
+        c.write_u8(det_layout.addr("stats.defense"), defn)
+        _sync_hud(asm, c)
+
+    with rec.scenario("v6_p1_combat_and_death_streams", mandatory=True, min_assertions=15):
+        saved_melee_streams: tuple[fs.FrameStream, fs.FrameStream] | None = None
+        saved_death_streams: tuple[fs.FrameStream, fs.FrameStream] | None = None
+        saved_qmask: np.ndarray | None = None
+        saved_death_mask: np.ndarray | None = None
+
+        # 6a. Player melee: 0-dmg miss (DEF=99), normal single-digit + counterattack,
+        #     multi-digit (>=10) + monster kill + drop reveal
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v6_m_a") as asm, th.RomSession(th.C_DET_ROM_PATH, "v6_m_c") as c:
+            ar, pr, pc, occ, orig_m0, orig_c0 = _setup_p1_arena(asm, c, seed=0x1991)
+            nr, nc = pr, pc + 1
+
+            # (1) Player melee 0-dmg miss (monster DEF=99) + monster 0-dmg counterattack (player DEF=99)
+            _place_mon(asm, c, ar, nr, nc, occ, orig_m0, orig_c0, hp=30, atk=5, defn=99)
+            _set_player_stats(asm, c, hp=20, max_hp=20, atk=4, defn=99)
+            asm.tap("right", 6, 8)
+            th.tap_c(c, det_layout, "right", acceptable_substates=(1,))
+            qmask = _sync_cosmetic_clocks(asm, c)
+            sa0 = fs.capture_action_stream(
+                asm, "a", is_asm=True, stop_predicate=fs.make_asm_dungeon_settled_predicate(),
+                c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
+            sc0 = fs.capture_action_stream(
+                c, "a", is_asm=False, stop_predicate=fs.make_c_anim_settled_predicate(det_layout, c_anim_addr),
+                c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
+            c0 = fs.compare_frame_streams(
+                sa0, sc0, case_name="v6_melee_zero_dmg", max_local_lag=4,
+                ignore_pixel_mask=qmask, failure_root=th.FAILURE_ROOT / SUITE_NAME,
+            )
+            has_zero_digit = any(
+                any(s.tile == 0x10 and s.attr == 0x10 and s.x == nc * 16 + 12 for s in fr.visible_oam())
+                for fr in sc0.active_frames
+            )
+            rec.equiv(
+                "V6-1 Player 0-dmg miss (0x5B) + Monster 0-dmg no-shake (0x3B->0x69): 0px frame stream + centered '0' digit",
+                (c0.ok, has_zero_digit, [s for _, s in c0.c_sounds]),
+                (True, True, [0x5B, 0x3B, 0x69]),
+                c0.summary,
+            )
+
+            # (2) Normal single-digit melee + counterattack (with player shake & damage digits)
+            _place_mon(asm, c, ar, nr, nc, occ, orig_m0, orig_c0, hp=30, atk=6, defn=2)
+            _set_player_stats(asm, c, hp=20, max_hp=20, atk=4, defn=2)
+            asm.tap("right", 6, 8)
+            th.tap_c(c, det_layout, "right", acceptable_substates=(1,))
+            qmask = _sync_cosmetic_clocks(asm, c)
+            sa1 = fs.capture_action_stream(
+                asm, "a", is_asm=True, stop_predicate=fs.make_asm_dungeon_settled_predicate(),
+                c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
+            sc1 = fs.capture_action_stream(
+                c, "a", is_asm=False, stop_predicate=fs.make_c_anim_settled_predicate(det_layout, c_anim_addr),
+                c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
+            c1 = fs.compare_frame_streams(
+                sa1, sc1, case_name="v6_melee_normal_retal", max_local_lag=4,
+                ignore_pixel_mask=qmask, failure_root=th.FAILURE_ROOT / SUITE_NAME,
+            )
+            saved_melee_streams = (sa1, sc1)
+            saved_qmask = qmask
+            has_slash = any(any(s.tile == 0x28 for s in fr.visible_oam()) for fr in sc1.active_frames)
+            has_shake = any(
+                any(s.x in (pc * 16 + 7, pc * 16 + 9) and s.tile < 0x10 for s in fr.visible_oam())
+                for fr in sc1.active_frames
+            )
+            rec.equiv(
+                "V6-2 Normal melee + counterattack: slash, damage digits, 24-tick reticule, player shake & HUD HP match ASM",
+                (c1.ok, has_slash, has_shake),
+                (True, True, True),
+                c1.summary,
+            )
+
+            # (3) Multi-digit (>=10) melee kill + 0x38 kill SFX + drop reveal
+            _place_mon(asm, c, ar, nr, nc, occ, orig_m0, orig_c0, hp=5, atk=5, defn=0, drop=1)
+            _set_player_stats(asm, c, hp=20, max_hp=20, atk=12, defn=2)
+            asm.tap("right", 6, 8)
+            th.tap_c(c, det_layout, "right", acceptable_substates=(1,))
+            qmask = _sync_cosmetic_clocks(asm, c)
+            sa2 = fs.capture_action_stream(
+                asm, "a", is_asm=True, stop_predicate=fs.make_asm_dungeon_settled_predicate(),
+                c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
+            sc2 = fs.capture_action_stream(
+                c, "a", is_asm=False, stop_predicate=fs.make_c_anim_settled_predicate(det_layout, c_anim_addr),
+                c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
+            c2 = fs.compare_frame_streams(
+                sa2, sc2, case_name="v6_melee_2digit_kill_drop", max_local_lag=4,
+                ignore_pixel_mask=qmask, failure_root=th.FAILURE_ROOT / SUITE_NAME,
+            )
+            has_two_digits = any(
+                any(s.x == nc * 16 + 8 and 0x12 <= s.tile <= 0x22 and s.attr == 0x10 for s in fr.visible_oam())
+                and any(s.x == nc * 16 + 16 and 0x10 <= s.tile <= 0x22 and s.attr == 0x10 for s in fr.visible_oam())
+                for fr in sc2.active_frames
+            )
+            rec.equiv(
+                "V6-3 Multi-digit (>=10) melee kill + drop reveal: 2-digit OAM, 0x38 kill SFX & drop tile match ASM",
+                (c2.ok, has_two_digits, 0x38 in [s for _, s in c2.c_sounds]),
+                (True, True, True),
+                c2.summary,
+            )
+
+        # 6b. Monster poison hit (0x3B -> 0x50 + $96/$98 poison OAM + HUD poison) & Low-HP chimes (1/2/3 -> 0x57/0x6E/0x6F)
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v6_p_a") as asm, th.RomSession(th.C_DET_ROM_PATH, "v6_p_c") as c:
+            ar, pr, pc, occ, orig_m0, orig_c0 = _setup_p1_arena(asm, c, seed=0x1991)
+            nr, nc = pr, pc + 1
+
+            # Exact Konami LCG (Bank 0 $0456): seed=0x0100 rolls idx=2 -> ctbl=4 entry 0x7F (kind 3 = poison)
+            poison_seed = 0x0100
+            th.seed_asm_rng(asm, poison_seed, reason="V6 poison roll setup")
+            th.seed_c_rng(c, det_layout, poison_seed, reason="V6 poison roll setup")
+            _place_mon(asm, c, ar, nr, nc, occ, orig_m0, orig_c0, hp=30, atk=6, defn=2, ctbl=4)
+            _set_player_stats(asm, c, hp=20, max_hp=20, atk=4, defn=2)
+            qmask = _sync_cosmetic_clocks(asm, c)
+            sa_p = fs.capture_action_stream(
+                asm, "b", is_asm=True, stop_predicate=fs.make_asm_dungeon_settled_predicate(),
+                c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
+            sc_p = fs.capture_action_stream(
+                c, "b", is_asm=False, stop_predicate=fs.make_c_anim_settled_predicate(det_layout, c_anim_addr),
+                c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
+            cp = fs.compare_frame_streams(
+                sa_p, sc_p, case_name="v6_monster_poison", max_local_lag=4,
+                ignore_pixel_mask=qmask, failure_root=th.FAILURE_ROOT / SUITE_NAME,
+            )
+            has_poison_oam = any(
+                any(s.tile == 0x96 and s.attr == 0x10 for s in fr.visible_oam())
+                and any(s.tile == 0x98 and s.attr == 0x10 for s in fr.visible_oam())
+                for fr in sc_p.active_frames
+            )
+            rec.equiv(
+                "V6-4 Monster poison counterattack (0x3B -> 0x50): $96/$98 poison OAM & HUD update match ASM",
+                (cp.ok, has_poison_oam, [s for _, s in cp.c_sounds]),
+                (True, True, [0x3B, 0x50]),
+                cp.summary,
+            )
+
+            asm.write_u8(0xC131, 0)
+            c.write_u8(det_layout.addr("combat.poison_turns"), 0)
+            # seed=0x0103 rolls idx=7 -> ctbl=0 entry 0x38 (non-crit kind=1); atk=3 vs defn=4 deals exactly 1 dmg!
+            one_dmg_seed = 0x0103
+            for target_hp, exp_chime in ((3, 0x6F), (2, 0x6E), (1, 0x57)):
+                th.seed_asm_rng(asm, one_dmg_seed, reason=f"V6 low-HP chime hp={target_hp}")
+                th.seed_c_rng(c, det_layout, one_dmg_seed, reason=f"V6 low-HP chime hp={target_hp}")
+                _place_mon(asm, c, ar, nr, nc, occ, orig_m0, orig_c0, hp=30, atk=3, defn=2, ctbl=0)
+                _set_player_stats(asm, c, hp=target_hp + 1, max_hp=20, atk=4, defn=4)
+                qmask = _sync_cosmetic_clocks(asm, c)
+                sa_l = fs.capture_action_stream(
+                    asm, "b", is_asm=True, stop_predicate=fs.make_asm_dungeon_settled_predicate(),
+                    c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+                )
+                sc_l = fs.capture_action_stream(
+                    c, "b", is_asm=False, stop_predicate=fs.make_c_anim_settled_predicate(det_layout, c_anim_addr),
+                    c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+                )
+                cl = fs.compare_frame_streams(
+                    sa_l, sc_l, case_name=f"v6_low_hp_{target_hp}", max_local_lag=4,
+                    ignore_pixel_mask=qmask, failure_root=th.FAILURE_ROOT / SUITE_NAME,
+                )
+                rec.equiv(
+                    f"V6-5 Low-HP warning chime (HP->{target_hp}, 0x{exp_chime:02X}): exact sound & frame stream match ASM",
+                    (cl.ok, exp_chime in [s for _, s in cl.c_sounds]),
+                    (True, True),
+                    cl.summary,
+                )
+
+        # 6c. Full 64-tick ($C149=$40, 128 VBlanks) death collapse ($64/$66) + 0x3C + 24f white fade -> Game Over (0x25)
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v6_d_a") as asm, th.RomSession(th.C_DET_ROM_PATH, "v6_d_c") as c:
+            ar, pr, pc, occ, orig_m0, orig_c0 = _setup_p1_arena(asm, c, seed=0x1991)
+            nr, nc = pr, pc + 1
+            _place_mon(asm, c, ar, nr, nc, occ, orig_m0, orig_c0, hp=30, atk=30, defn=0, ctbl=0)
+            _set_player_stats(asm, c, hp=1, max_hp=20, atk=4, defn=0)
+            qmask = _sync_cosmetic_clocks(asm, c)
+            sa_d = fs.capture_action_stream(
+                asm, "b", is_asm=True, stop_predicate=fs.make_asm_dungeon_settled_predicate(expect_game_over=True),
+                max_frames=420, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
+            sc_d = fs.capture_action_stream(
+                c, "b", is_asm=False, stop_predicate=fs.make_c_anim_settled_predicate(det_layout, c_anim_addr, expect_game_over=True),
+                max_frames=420, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
+            go_mask = vdp._game_over_vram_936f_mask(asm, c)
+            eff_mask = qmask | go_mask if (qmask is not None and go_mask is not None) else (qmask if qmask is not None else go_mask)
+            cd = fs.compare_frame_streams(
+                sa_d, sc_d, case_name="v6_death_collapse_go", max_local_lag=4,
+                ignore_pixel_mask=eff_mask, allow_asm_lyc_split_y=112,
+                failure_root=th.FAILURE_ROOT / SUITE_NAME,
+            )
+            saved_death_streams = (sa_d, sc_d)
+            saved_death_mask = eff_mask
+            collapse_frames = sum(
+                1 for fr in sc_d.active_frames
+                if any(s.tile == 0x64 and s.attr == 0x00 for s in fr.visible_oam())
+                and any(s.tile == 0x66 and s.attr == 0x00 for s in fr.visible_oam())
+            )
+            fade_pals = {fr.palettes() for fr in sc_d.active_frames}
+            rec.equiv(
+                "V6-6 Pre-Game-Over 64-tick ($C149=$40) collapse ($64/$66) + 0x3C + 24f white fade -> Game Over (0x25)",
+                (
+                    cd.ok,
+                    collapse_frames >= 120,
+                    (0x90, 0x90, 0x90) in fade_pals and (0x40, 0x40, 0x40) in fade_pals and (0x00, 0x00, 0x00) in fade_pals,
+                    [s for _, s in cd.c_sounds],
+                ),
+                (True, True, True, [0x3B, 0x6B, 0x00, 0x3C, 0x25]),
+                f"collapse_frames={collapse_frames} | {cd.summary}",
+            )
+
+        # 6c-2. Crit double-slash ((entry & 0x1F) >= 0x1E -> mirrored $2A/$28 attr 0x30 + 2nd hit SFX at $5979)
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v6_cr_a") as asm, th.RomSession(th.C_DET_ROM_PATH, "v6_cr_c") as c:
+            ar, pr, pc, occ, orig_m0, orig_c0 = _setup_p1_arena(asm, c, seed=0x1991)
+            nr, nc = pr, pc + 1
+            # seed=0x0100 rolls idx=2 on tbl[0] -> entry=0x3E (crit: 0x3E & 0x1F == 0x1E >= 0x1E)
+            th.seed_asm_rng(asm, 0x0100, reason="V6 crit double-slash setup")
+            th.seed_c_rng(c, det_layout, 0x0100, reason="V6 crit double-slash setup")
+            _place_mon(asm, c, ar, nr, nc, occ, orig_m0, orig_c0, slot=0, hp=2, atk=3, defn=0, ctbl=0)
+            _set_player_stats(asm, c, hp=20, max_hp=20, atk=4, defn=2)
+            asm.tap("right", 6, 8)
+            th.tap_c(c, det_layout, "right", acceptable_substates=(1,))
+            qmask = _sync_cosmetic_clocks(asm, c)
+            sa_cr = fs.capture_action_stream(
+                asm, "a", is_asm=True, stop_predicate=fs.make_asm_dungeon_settled_predicate(),
+                c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
+            sc_cr = fs.capture_action_stream(
+                c, "a", is_asm=False, stop_predicate=fs.make_c_anim_settled_predicate(det_layout, c_anim_addr),
+                c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
+            ccr = fs.compare_frame_streams(
+                sa_cr, sc_cr, case_name="v6_crit_double_slash", max_local_lag=4,
+                ignore_pixel_mask=qmask, failure_root=th.FAILURE_ROOT / SUITE_NAME,
+            )
+            has_mirror_slash = any(
+                any(s.tile == 0x2A and s.attr == 0x30 for s in fr.visible_oam())
+                and any(s.tile == 0x28 and s.attr == 0x30 for s in fr.visible_oam())
+                for fr in sc_cr.active_frames
+            )
+            cr_snds = [s for _, s in ccr.c_sounds]
+            has_double_hit_sfx = len(cr_snds) >= 3 and cr_snds[0] == cr_snds[1] and cr_snds[2] == 0x38
+            rec.equiv(
+                "V6-7 Crit double-slash (0x3E -> mirrored $2A/$28 attr 0x30 + 2nd hit SFX): 0px frame stream matches ASM",
+                (ccr.ok, has_mirror_slash, has_double_hit_sfx),
+                (True, True, True),
+                f"sounds={[hex(s) for s in cr_snds]} | {ccr.summary}",
+            )
+
+        # 6c-3. 2-monster sequential turn (Monster 1 poisons -> HUD '5' visible during Monster 2's swing + hit)
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v6_2m_a") as asm, th.RomSession(th.C_DET_ROM_PATH, "v6_2m_c") as c:
+            ar, pr, pc, occ, orig_m0, orig_c0 = _setup_p1_arena(asm, c, seed=0x1991)
+            # seed=0x0100: roll1 (ctbl=4) -> 0x7F (poison), roll2 (ctbl=0) -> 0x36 (normal hit)
+            th.seed_asm_rng(asm, 0x0100, reason="V6 2-monster poison+hit setup")
+            th.seed_c_rng(c, det_layout, 0x0100, reason="V6 2-monster poison+hit setup")
+            _place_mon(asm, c, ar, pr, pc + 1, occ, orig_m0, orig_c0, slot=0, hp=30, atk=6, defn=2, ctbl=4)
+            _place_mon(asm, c, ar, pr - 1, pc, occ, orig_m0, orig_c0, slot=1, hp=30, atk=4, defn=2, ctbl=0)
+            _set_player_stats(asm, c, hp=20, max_hp=20, atk=4, defn=2)
+            qmask = _sync_cosmetic_clocks(asm, c)
+            sa_2m = fs.capture_action_stream(
+                asm, "b", is_asm=True, stop_predicate=fs.make_asm_dungeon_settled_predicate(),
+                max_frames=420, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
+            sc_2m = fs.capture_action_stream(
+                c, "b", is_asm=False, stop_predicate=fs.make_c_anim_settled_predicate(det_layout, c_anim_addr),
+                max_frames=420, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
+            c2m = fs.compare_frame_streams(
+                sa_2m, sc_2m, case_name="v6_two_monster_poison_hit", max_local_lag=4,
+                ignore_pixel_mask=qmask, failure_root=th.FAILURE_ROOT / SUITE_NAME,
+            )
+            rec.equiv(
+                "V6-8 2-monster sequential turn (M1 poison -> HUD '5' during M2 swing + hit): 0px frame stream matches ASM",
+                (c2m.ok, [s for _, s in c2m.c_sounds]),
+                (True, [0x3B, 0x50, 0x3B, 0x6A]),
+                c2m.summary,
+            )
+
+        # 6c-4. Simultaneous melee kill (M1) + lethal retaliation (M2) -> 64-tick collapse + 24f fade -> Game Over
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v6_kl_a") as asm, th.RomSession(th.C_DET_ROM_PATH, "v6_kl_c") as c:
+            ar, pr, pc, occ, orig_m0, orig_c0 = _setup_p1_arena(asm, c, seed=0x1991)
+            th.seed_asm_rng(asm, 0x0103, reason="V6 kill+lethal retal setup")
+            th.seed_c_rng(c, det_layout, 0x0103, reason="V6 kill+lethal retal setup")
+            _place_mon(asm, c, ar, pr, pc + 1, occ, orig_m0, orig_c0, slot=0, hp=1, atk=2, defn=0, ctbl=0)
+            _place_mon(asm, c, ar, pr - 1, pc, occ, orig_m0, orig_c0, slot=1, hp=30, atk=30, defn=0, ctbl=0)
+            _set_player_stats(asm, c, hp=1, max_hp=20, atk=4, defn=0)
+            asm.tap("right", 6, 8)
+            th.tap_c(c, det_layout, "right", acceptable_substates=(1,))
+            qmask = _sync_cosmetic_clocks(asm, c)
+            sa_kl = fs.capture_action_stream(
+                asm, "a", is_asm=True, stop_predicate=fs.make_asm_dungeon_settled_predicate(expect_game_over=True),
+                max_frames=520, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
+            sc_kl = fs.capture_action_stream(
+                c, "a", is_asm=False, stop_predicate=fs.make_c_anim_settled_predicate(det_layout, c_anim_addr, expect_game_over=True),
+                max_frames=520, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
+            go_mask_kl = vdp._game_over_vram_936f_mask(asm, c)
+            eff_kl = qmask | go_mask_kl if (qmask is not None and go_mask_kl is not None) else (qmask if qmask is not None else go_mask_kl)
+            ckl = fs.compare_frame_streams(
+                sa_kl, sc_kl, case_name="v6_kill_plus_lethal_retal", max_local_lag=4,
+                ignore_pixel_mask=eff_kl, allow_asm_lyc_split_y=112,
+                failure_root=th.FAILURE_ROOT / SUITE_NAME,
+            )
+            kl_snds = [s for _, s in ckl.c_sounds]
+            rec.equiv(
+                "V6-9 Simultaneous melee kill + M2 lethal retaliation -> collapse + fade -> Game Over: 0px frame stream matches ASM",
+                (ckl.ok, len(kl_snds) == 7 and kl_snds[1:] == [0x38, 0x3B, 0x6B, 0x00, 0x3C, 0x25]),
+                (True, True),
+                f"sounds={[hex(s) for s in kl_snds]} | {ckl.summary}",
+            )
+
+        # 6c-5. Poison death (hp=1, poison_turns=2 -> 1 -> collapse with updated HUD poison '1' -> 24f fade -> Game Over)
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v6_pd_a") as asm, th.RomSession(th.C_DET_ROM_PATH, "v6_pd_c") as c:
+            ar, pr, pc, occ, orig_m0, orig_c0 = _setup_p1_arena(asm, c, seed=0x1991)
+            asm.write_u8(0xC131, 2); asm.write_u8(0xC12B, 1)
+            c.write_u8(det_layout.addr("combat.poison_turns"), 2)
+            _set_player_stats(asm, c, hp=1, max_hp=20, atk=4, defn=2)
+            qmask = _sync_cosmetic_clocks(asm, c)
+            sa_pd = fs.capture_action_stream(
+                asm, "b", is_asm=True, stop_predicate=fs.make_asm_dungeon_settled_predicate(expect_game_over=True),
+                max_frames=320, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
+            sc_pd = fs.capture_action_stream(
+                c, "b", is_asm=False, stop_predicate=fs.make_c_anim_settled_predicate(det_layout, c_anim_addr, expect_game_over=True),
+                max_frames=320, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
+            go_mask_pd = vdp._game_over_vram_936f_mask(asm, c)
+            eff_pd = qmask | go_mask_pd if (qmask is not None and go_mask_pd is not None) else (qmask if qmask is not None else go_mask_pd)
+            cpd = fs.compare_frame_streams(
+                sa_pd, sc_pd, case_name="v6_poison_death", max_local_lag=4,
+                ignore_pixel_mask=eff_pd, allow_asm_lyc_split_y=112,
+                failure_root=th.FAILURE_ROOT / SUITE_NAME,
+            )
+            rec.equiv(
+                "V6-10 Poison death (hp=1, poison 2->1 -> HUD '1' during 64-tick collapse + 24f fade -> Game Over): 0px frame stream matches ASM",
+                (cpd.ok, [s for _, s in cpd.c_sounds]),
+                (True, [0x00, 0x3C, 0x25]),
+                cpd.summary,
+            )
+
+        # 6d. P1 Frame-Stream Negative Controls (prove removing digits / slash-shake / 64-tick collapse ALL FAIL!)
+        assert saved_melee_streams is not None and saved_death_streams is not None
+        sa_m, sc_m = saved_melee_streams
+        sa_d, sc_d = saved_death_streams
+
+        # NC-P1a: Remove floating damage digits from C melee stream
+        no_digits_frames = [
+            fs.FrameRecord(
+                frame_idx=fr.frame_idx,
+                fb=sc_m.baseline.fb.copy() if any(0x10 <= s.tile <= 0x22 and s.y < 140 for s in fr.visible_oam()) else fr.fb,
+                oam=fr.oam, lcdc=fr.lcdc, bgp=fr.bgp, obp0=fr.obp0, obp1=fr.obp1,
+                sound_events=fr.sound_events,
+            )
+            for fr in sc_m.frames
+        ]
+        sc_no_digits = fs.FrameStream(
+            sc_m.label, sc_m.action, sc_m.baseline, no_digits_frames,
+            sc_m.onset_idx, sc_m.end_idx, sc_m.settled, list(sc_m.sound_timeline),
+        )
+        nc_digits = fs.compare_frame_streams(sa_m, sc_no_digits, max_local_lag=4, ignore_pixel_mask=saved_qmask)
+        rec.exact(
+            "V6-NC1 Negative Control (removing floating damage digits): FAILS frame-stream comparator",
+            (not nc_digits.ok, nc_digits.worst_diff_px > 0),
+            (True, True),
+            nc_digits.summary,
+        )
+
+        # NC-P1b: Skip slash / hit-flash frames from C melee stream
+        no_slash_frames = [
+            fr for i, fr in enumerate(sc_m.frames)
+            if not (sc_m.onset_idx <= i < sc_m.end_idx and any(s.tile in (0x28, 0x2A) for s in fr.visible_oam()))
+        ]
+        removed_n = len(sc_m.frames) - len(no_slash_frames)
+        sc_no_slash = fs.FrameStream(
+            sc_m.label, sc_m.action, sc_m.baseline, no_slash_frames,
+            sc_m.onset_idx, max(sc_m.onset_idx, sc_m.end_idx - removed_n), sc_m.settled, list(sc_m.sound_timeline),
+        )
+        nc_slash = fs.compare_frame_streams(sa_m, sc_no_slash, max_local_lag=4, ignore_pixel_mask=saved_qmask)
+        rec.exact(
+            "V6-NC2 Negative Control (skipping melee slash frames): FAILS frame-stream comparator",
+            (not nc_slash.ok, nc_slash.duration_delta > 4),
+            (True, True),
+            nc_slash.summary,
+        )
+
+        # NC-P1c: Skip 64-tick death collapse from C death stream (jump straight to Game Over)
+        no_collapse_frames = [
+            fr for i, fr in enumerate(sc_d.frames)
+            if not (sc_d.onset_idx <= i < sc_d.end_idx and any(s.tile == 0x64 for s in fr.visible_oam()))
+        ]
+        rem_d = len(sc_d.frames) - len(no_collapse_frames)
+        no_collapse_snds = [(t, s) for t, s in sc_d.sound_timeline if s != 0x3C]
+        sc_no_collapse = fs.FrameStream(
+            sc_d.label, sc_d.action, sc_d.baseline, no_collapse_frames,
+            sc_d.onset_idx, max(sc_d.onset_idx, sc_d.end_idx - rem_d), sc_d.settled, no_collapse_snds,
+        )
+        nc_death = fs.compare_frame_streams(sa_d, sc_no_collapse, max_local_lag=4, ignore_pixel_mask=saved_death_mask)
+        rec.exact(
+            "V6-NC3 Negative Control (skipping 64-tick death collapse + 0x3C): FAILS frame-stream comparator",
+            (not nc_death.ok, nc_death.duration_delta > 100, not nc_death.sound_ok),
+            (True, True, True),
+            nc_death.summary,
+        )
+
+
 def main() -> int:
     layout = th.GameModelLayout.load()
     rec = th.CheckRecorder(SUITE_NAME)
@@ -975,6 +1509,7 @@ def main() -> int:
     scenario_v3_popups_outcomes(layout, rec)
     scenario_v4_animation_cadence_parity(layout, rec)
     scenario_v5_negative_controls(layout, rec)
+    scenario_v6_p1_combat_and_death_streams(rec)
     return rec.finish()
 
 

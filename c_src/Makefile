@@ -48,9 +48,9 @@ NATIVE_AI       := $(BUILD)/test_ai_player$(EXE)
 NATIVE_TRACE    := $(BUILD)/native_trace_runner$(EXE)
 NATIVE_TRACE_DET := $(BUILD_DET)/native_trace_runner_det$(EXE)
 
-# MBC5 + RAM + BATTERY (0x1B), 16 ROM banks (256 KB), 1 RAM bank (8 KB)
+# MBC5 + RAM + BATTERY (0x1B), 32 ROM banks (512 KB), 1 RAM bank (8 KB)
 # -Wl-j -Wl-m emit .noi and .map symbol tables for oracle/debugger inspection.
-LCCFLAGS := -Wm-yt0x1B -Wm-yo16 -Wm-ya1 -Wm-ynCAVENOIRE_C -Wl-j -Wl-m
+LCCFLAGS := -Wm-yt0x1B -Wm-yo32 -Wm-ya1 -Wm-ynCAVENOIRE_C -Wl-j -Wl-m
 
 ASSET_DEPS := $(wildcard ../src/assets/common/*) $(wildcard ../src/assets/$(LANG)/*) \
               ../src/assets/text/charmaps.json $(wildcard ../src/assets/text/common/*) \
@@ -63,7 +63,7 @@ GEN_HDR    := $(GEN)/assets_en.h
 CORE_SRCS  := main.c core.c gfx_loader.c gfx_screens.c menu_logic.c menu_view.c \
               dungeon_engine.c combat_monsters.c items_sram.c player_world.c \
               game_turn.c cn_data.c cn_core.c sram_io.c dungeon_view.c \
-              dungeon_overlay.c sound_gb.c model_layout.c
+              dungeon_overlay.c anim_gb.c sound_gb.c model_layout.c
 CORE_OBJS  := $(patsubst %.c,$(BUILD)/%.o,$(CORE_SRCS))
 GEN_OBJS   := $(patsubst $(GEN)/%.c,$(BUILD)/%.o,$(GEN_SRCS))
 DET_CORE_SRCS := $(CORE_SRCS) det_rng.c
@@ -154,7 +154,10 @@ $(BUILD)/dungeon_overlay.o: dungeon_overlay.c $(GEN_HDR) core.h gfx_loader.h dun
 $(BUILD)/sound_gb.o: sound_gb.c sound_gb.h $(PORTABLE_HDRS) | $(BUILD)
 	$(LCC) -Wf-bo15 -c -o $@ $<
 
-$(BUILD)/%.o: %.c $(GEN_HDR) core.h gfx_loader.h menu_view.h dungeon_view.h dungeon_overlay.h sound_gb.h sram_io.h wram.h $(PORTABLE_HDRS) | $(BUILD)
+$(BUILD)/anim_gb.o: anim_gb.c anim_gb.h $(GEN_HDR) gfx_loader.h sound_gb.h $(PORTABLE_HDRS) | $(BUILD)
+	$(LCC) -Wf-bo16 -c -o $@ $<
+
+$(BUILD)/%.o: %.c $(GEN_HDR) core.h gfx_loader.h menu_view.h dungeon_view.h dungeon_overlay.h anim_gb.h sound_gb.h sram_io.h wram.h $(PORTABLE_HDRS) | $(BUILD)
 	$(LCC) -c -o $@ $<
 
 $(BUILD)/%.o: $(GEN)/%.c $(GEN_HDR) | $(BUILD)
@@ -200,7 +203,10 @@ $(BUILD_DET)/dungeon_overlay.o: dungeon_overlay.c $(GEN_HDR) core.h gfx_loader.h
 $(BUILD_DET)/sound_gb.o: sound_gb.c sound_gb.h $(PORTABLE_HDRS) | $(BUILD_DET)
 	$(LCC) $(DET_CFLAGS) -Wf-bo15 -c -o $@ $<
 
-$(BUILD_DET)/%.o: %.c $(GEN_HDR) core.h gfx_loader.h menu_view.h dungeon_view.h dungeon_overlay.h sound_gb.h sram_io.h wram.h $(PORTABLE_HDRS) | $(BUILD_DET)
+$(BUILD_DET)/anim_gb.o: anim_gb.c anim_gb.h $(GEN_HDR) gfx_loader.h sound_gb.h $(PORTABLE_HDRS) | $(BUILD_DET)
+	$(LCC) $(DET_CFLAGS) -Wf-bo16 -c -o $@ $<
+
+$(BUILD_DET)/%.o: %.c $(GEN_HDR) core.h gfx_loader.h menu_view.h dungeon_view.h dungeon_overlay.h anim_gb.h sound_gb.h sram_io.h wram.h $(PORTABLE_HDRS) | $(BUILD_DET)
 	$(LCC) $(DET_CFLAGS) -c -o $@ $<
 
 $(BUILD_DET)/%.o: $(GEN)/%.c $(GEN_HDR) | $(BUILD_DET)
@@ -249,7 +255,10 @@ $(BUILD_AUTO)/dungeon_overlay.o: dungeon_overlay.c $(GEN_HDR) core.h gfx_loader.
 $(BUILD_AUTO)/sound_gb.o: sound_gb.c sound_gb.h $(PORTABLE_HDRS) | $(BUILD_AUTO)
 	$(LCC) $(AUTO_CFLAGS) -Wf-bo15 -c -o $@ $<
 
-$(BUILD_AUTO)/%.o: %.c $(GEN_HDR) core.h gfx_loader.h menu_view.h dungeon_view.h dungeon_overlay.h sound_gb.h sram_io.h wram.h cn_ai.h $(PORTABLE_HDRS) | $(BUILD_AUTO)
+$(BUILD_AUTO)/anim_gb.o: anim_gb.c anim_gb.h $(GEN_HDR) gfx_loader.h sound_gb.h $(PORTABLE_HDRS) | $(BUILD_AUTO)
+	$(LCC) $(AUTO_CFLAGS) -Wf-bo16 -c -o $@ $<
+
+$(BUILD_AUTO)/%.o: %.c $(GEN_HDR) core.h gfx_loader.h menu_view.h dungeon_view.h dungeon_overlay.h anim_gb.h sound_gb.h sram_io.h wram.h cn_ai.h $(PORTABLE_HDRS) | $(BUILD_AUTO)
 	$(LCC) $(AUTO_CFLAGS) -c -o $@ $<
 
 $(BUILD_AUTO)/%.o: $(GEN)/%.c $(GEN_HDR) | $(BUILD_AUTO)

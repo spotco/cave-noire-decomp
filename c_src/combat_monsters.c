@@ -267,16 +267,20 @@ void monsters_spawn_floor(GameModel *m, const DungeonRomSource *rom) {
     }
 }
 
-uint8_t combat_calculate_damage(
+uint8_t combat_calculate_damage_ex(
     GameModel *m,
     bool attacker_is_player,
     uint8_t monster_slot,
-    const DungeonRomSource *rom
+    const DungeonRomSource *rom,
+    uint8_t *out_is_crit
 ) {
     const MonsterSlot *ms;
     uint8_t atk, def, def_hp, tbl_idx, roll, entry, mode, scale;
     uint16_t row_ptr;
 
+    if (out_is_crit != NULL) {
+        *out_is_crit = 0u;
+    }
     if (m == NULL || monster_slot >= DUNGEON_MAX_MONSTERS) {
         return 0u;
     }
@@ -317,6 +321,9 @@ uint8_t combat_calculate_damage(
 
     mode  = (uint8_t)((entry >> 5) & 7u);
     scale = (uint8_t)(entry & 0x1Fu);
+    if (out_is_crit != NULL && scale >= 0x1Eu) {
+        *out_is_crit = 1u;
+    }
 
     switch (mode) {
         case 0u:
@@ -355,6 +362,15 @@ uint8_t combat_calculate_damage(
         default:
             return 0u;
     }
+}
+
+uint8_t combat_calculate_damage(
+    GameModel *m,
+    bool attacker_is_player,
+    uint8_t monster_slot,
+    const DungeonRomSource *rom
+) {
+    return combat_calculate_damage_ex(m, attacker_is_player, monster_slot, rom, NULL);
 }
 
 static bool place_dropped_item(DungeonState *d, uint8_t room_id, uint8_t r, uint8_t c, uint8_t item_id) {
@@ -543,25 +559,46 @@ bool combat_damage_monster_slot(
     return true;
 }
 
-WorldEvent combat_player_attack_slot(
+WorldEvent combat_player_attack_slot_ex(
     GameModel *m,
     uint8_t slot,
-    const DungeonRomSource *rom
+    const DungeonRomSource *rom,
+    CombatAnimHookFn hook,
+    void *ctx
 ) {
     uint8_t dmg;
+    uint8_t is_crit = 0u;
     bool killed;
 
     if (m == NULL || slot >= DUNGEON_MAX_MONSTERS || m->combat.monsters[slot].class_id == 0u) {
         return WORLD_EVENT_NONE;
     }
-    dmg = combat_calculate_damage(m, true, slot, rom);
+    dmg = combat_calculate_damage_ex(m, true, slot, rom, &is_crit);
     m->combat.last_damage       = dmg;
     m->combat.last_combat_actor = 1u;
 
     killed = combat_damage_monster_slot(m, slot, dmg, true, rom);
+    if (hook != NULL) {
+        CombatAnimEvent ev;
+        ev.actor_kind   = COMBAT_ANIM_ACTOR_PLAYER;
+        ev.monster_slot = slot;
+        ev.damage       = dmg;
+        ev.flags        = (uint8_t)((is_crit ? COMBAT_ANIM_FLAG_CRIT : 0u) |
+                                    (killed  ? COMBAT_ANIM_FLAG_KILLED : 0u));
+        ev.hp_after     = killed ? 0u : m->combat.monsters[slot].hp;
+        hook(&ev, ctx);
+    }
     m->dungeon.turn_count++;
     m->dungeon.last_world_event = killed ? WORLD_EVENT_MONSTER_KILLED : WORLD_EVENT_PLAYER_ATTACKED;
     return (WorldEvent)m->dungeon.last_world_event;
+}
+
+WorldEvent combat_player_attack_slot(
+    GameModel *m,
+    uint8_t slot,
+    const DungeonRomSource *rom
+) {
+    return combat_player_attack_slot_ex(m, slot, rom, NULL, NULL);
 }
 
 /* -------------------------------------------------------------------------
@@ -1039,7 +1076,12 @@ static void ai_step_monster(GameModel *m, uint8_t slot) {
     }
 }
 
-bool monsters_run_turn(GameModel *m, const DungeonRomSource *rom) {
+bool monsters_run_turn_ex(
+    GameModel *m,
+    const DungeonRomSource *rom,
+    CombatAnimHookFn hook,
+    void *ctx
+) {
     uint8_t i;
     bool any_attacked = false;
 
@@ -1069,7 +1111,8 @@ bool monsters_run_turn(GameModel *m, const DungeonRomSource *rom) {
 
         /* Active-room monster checks adjacent attack before moving (Call_001_7966). */
         if (monster_adjacent_to_player(m, i)) {
-            uint8_t dmg = combat_calculate_damage(m, false, i, rom);
+            uint8_t is_crit = 0u;
+            uint8_t dmg = combat_calculate_damage_ex(m, false, i, rom, &is_crit);
             m->combat.last_damage       = dmg;
             m->combat.last_combat_actor = 2u;
             any_attacked = true;
@@ -1089,6 +1132,15 @@ bool monsters_run_turn(GameModel *m, const DungeonRomSource *rom) {
                 }
                 m->dungeon.view_dirty |= VIEW_DIRTY_HUD;
             }
+            if (hook != NULL) {
+                CombatAnimEvent ev;
+                ev.actor_kind   = COMBAT_ANIM_ACTOR_MONSTER;
+                ev.monster_slot = i;
+                ev.damage       = dmg;
+                ev.flags        = is_crit ? COMBAT_ANIM_FLAG_CRIT : 0u;
+                ev.hp_after     = m->stats.hp;
+                hook(&ev, ctx);
+            }
             continue;
         }
 
@@ -1096,6 +1148,10 @@ bool monsters_run_turn(GameModel *m, const DungeonRomSource *rom) {
     }
 
     return any_attacked;
+}
+
+bool monsters_run_turn(GameModel *m, const DungeonRomSource *rom) {
+    return monsters_run_turn_ex(m, rom, NULL, NULL);
 }
 
 uint8_t monsters_change_in_active_room(GameModel *m, const DungeonRomSource *rom) {

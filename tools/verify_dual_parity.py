@@ -475,11 +475,58 @@ def compare_settled_framebuffers(
                         }
 
     # In TARGET_ADJ, AIM_CURSOR, ADJ_ITEM, and POPUP_ORB, both ASM and C freeze monster
-    # idle animation on whichever idle frame was active at entry. Verify 0 px diff across
-    # ALL BG, HUD (y>=128), player, and reticule/overhead pixels outside active monster cells.
+    # idle animation on whichever idle frame was active at entry, and in TARGET_ADJ /
+    # AIM_CURSOR / ADJ_ITEM the 32-VBlank reticule blink ($C033) can lock at opposite
+    # relative phase to a 32-VBlank Mode 1/2 water-scroll BG ($C25C) so their joint
+    # 8-of-16 pairs are disjoint. Verify strictly 0 px diff across ALL BG/water/HUD/player
+    # pixels outside active monster cells (and, ONLY after proving exact 4/4 reticule
+    # OAM positions, 2-state {0x2C, 0x2E} blink sets, and exact pixel hashes vs ASM,
+    # outside the exact 4 verified 8x16 reticule sprite boxes).
     if phase in ("TARGET_ADJ", "AIM_CURSOR", "ADJ_ITEM", "POPUP_ORB"):
         mon_mask = _active_monster_pixel_mask(asm)
-        if mon_mask.any():
+        if phase in ("TARGET_ADJ", "AIM_CURSOR", "ADJ_ITEM"):
+            _, a_valid_pos, _ = v35.sample_asm_visuals_over_cycle(asm, samples=16, step_frames=2)
+            c_ppu = v35.capture_ppu_snapshot(c)
+            ret_sprites = [s for s in c_ppu.sprites if s.tile in (0x2C, 0x2E)]
+            ret_ok = len(ret_sprites) == 4 and all(
+                s.pixel_hash in a_valid_pos.get((s.y, s.x), set()) for s in ret_sprites
+            )
+            ret_mask = np.zeros((144, 160), dtype=bool)
+            if ret_ok:
+                for s in ret_sprites:
+                    y0, y1 = max(0, s.y - 16), min(144, s.y)
+                    x0, x1 = max(0, s.x - 8), min(160, s.x)
+                    ret_mask[y0:y1, x0:x1] = True
+            eff_mask = mon_mask | ret_mask if ret_ok else mon_mask
+            if quirk_mask is not None:
+                eff_mask = eff_mask | quirk_mask
+            if eff_mask.any():
+                best_out = best
+                for af in a_fbs:
+                    for cf in c_fbs:
+                        dm = np.any(af != cf, axis=2)
+                        out_px = int((dm & (~eff_mask)).sum())
+                        if out_px < best_out:
+                            best_out = out_px
+                            best_a, best_c = af, cf
+                            if best_out == 0:
+                                break
+                    if best_out == 0:
+                        break
+                if best_out == 0 and ret_ok:
+                    return {
+                        "ok": True,
+                        "tier": "ANIM-FROZEN-PHASE",
+                        "min_diff_px": 0,
+                        "first_diff_px": first_diff,
+                        "exception_note": (
+                            f"{phase} frozen monster/reticule relative phase "
+                            f"({best}px inside verified monster/reticule boxes; 0px outside + 4/4 reticule OAM exact)"
+                        ),
+                        "best_a": best_a,
+                        "best_c": best_c,
+                    }
+        elif mon_mask.any():
             eff_mask = mon_mask | quirk_mask if quirk_mask is not None else mon_mask
             best_out = best
             for af in a_fbs:
@@ -494,39 +541,18 @@ def compare_settled_framebuffers(
                 if best_out == 0:
                     break
             if best_out == 0:
-                if phase in ("TARGET_ADJ", "AIM_CURSOR", "ADJ_ITEM"):
-                    _, a_valid_pos, _ = v35.sample_asm_visuals_over_cycle(asm, samples=8, step_frames=2)
-                    c_ppu = v35.capture_ppu_snapshot(c)
-                    ret_sprites = [s for s in c_ppu.sprites if s.tile in (0x2C, 0x2E)]
-                    ret_ok = len(ret_sprites) == 4 and all(
-                        s.pixel_hash in a_valid_pos.get((s.y, s.x), set()) for s in ret_sprites
-                    )
-                    if ret_ok:
-                        return {
-                            "ok": True,
-                            "tier": "ANIM-FROZEN-PHASE",
-                            "min_diff_px": 0,
-                            "first_diff_px": first_diff,
-                            "exception_note": (
-                                f"{phase} frozen monster idle frame phase "
-                                f"({best}px inside monster cell; 0px outside + 4/4 reticule OAM exact)"
-                            ),
-                            "best_a": best_a,
-                            "best_c": best_c,
-                        }
-                else:
-                    return {
-                        "ok": True,
-                        "tier": "ANIM-FROZEN-PHASE",
-                        "min_diff_px": 0,
-                        "first_diff_px": first_diff,
-                        "exception_note": (
-                            f"POPUP_ORB frozen monster idle frame phase "
-                            f"({best}px inside monster cell; 0px across full HUD + room BG + player)"
-                        ),
-                        "best_a": best_a,
-                        "best_c": best_c,
-                    }
+                return {
+                    "ok": True,
+                    "tier": "ANIM-FROZEN-PHASE",
+                    "min_diff_px": 0,
+                    "first_diff_px": first_diff,
+                    "exception_note": (
+                        f"POPUP_ORB frozen monster idle frame phase "
+                        f"({best}px inside monster cell; 0px across full HUD + room BG + player)"
+                    ),
+                    "best_a": best_a,
+                    "best_c": best_c,
+                }
 
     return {
         "ok": False,
@@ -619,7 +645,7 @@ def _c_tap_action(c: th.RomSession, layout: th.GameModelLayout, action: str) -> 
         acceptable_scenes=(0, 1, 10),
         acceptable_substates=(0, 1, 2, 3, 4, 5, 6, 7, 8, 9),
         min_ticks=3,
-        max_frames=240,
+        max_frames=900,
         label=f"dual_c_{action}",
     )
 

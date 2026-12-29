@@ -107,6 +107,7 @@ typedef struct {
     uint8_t prev_substate;
     uint8_t prev_tile;
     uint8_t prev_pending_item_id;
+    uint8_t anim_active; /* 1 when anim_gb handles P1 combat/death SFX timing */
 } SndStepPrev;
 
 /* Bank-0 ROM-access helpers called from Bank 15 sound_gb.c */
@@ -119,6 +120,9 @@ void    sound_driver_init(void);
 void    sound_driver_play(uint8_t sound_id);
 void    sound_driver_fade_out(uint8_t rate);
 void    sound_driver_update(void);
+void    sound_play_player_hit_sfx(uint8_t dmg);
+void    sound_play_monster_hit_sfx(uint8_t dmg);
+void    sound_play_low_hp_sfx(uint8_t hp);
 uint8_t sound_dispatch_step(
     const GameModel     *m,
     const CnStepResult  *res,
@@ -133,6 +137,9 @@ void gb_sound_play(uint8_t sound_id);
 void gb_sound_fade_out(uint8_t rate);
 void gb_sound_timer_isr(void);
 void gb_sound_play_pcm_bank2(void);
+void gb_sound_play_player_hit(uint8_t dmg);
+void gb_sound_play_monster_hit(uint8_t dmg);
+void gb_sound_play_low_hp(uint8_t hp);
 void gb_sound_dispatch_step(
     const GameModel     *m,
     const CnStepResult  *res,
