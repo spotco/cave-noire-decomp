@@ -52,7 +52,9 @@ NATIVE_TRACE_DET := $(BUILD_DET)/native_trace_runner_det$(EXE)
 # -Wl-j -Wl-m emit .noi and .map symbol tables for oracle/debugger inspection.
 LCCFLAGS := -Wm-yt0x1B -Wm-yo16 -Wm-ya1 -Wm-ynCAVENOIRE_C -Wl-j -Wl-m
 
-ASSET_DEPS := $(wildcard ../src/assets/common/*) $(wildcard ../src/assets/$(LANG)/*)
+ASSET_DEPS := $(wildcard ../src/assets/common/*) $(wildcard ../src/assets/$(LANG)/*) \
+              ../src/assets/text/charmaps.json $(wildcard ../src/assets/text/common/*) \
+              $(wildcard ../src/assets/text/$(LANG)/*) ../tools/text_assets.py
 GEN_SRCS   := $(GEN)/assets_bank1.c $(GEN)/assets_bank2.c $(GEN)/assets_bank3.c \
               $(GEN)/assets_bank4.c $(GEN)/assets_bank5.c $(GEN)/assets_bank6.c \
               $(GEN)/assets_bank7.c
@@ -75,7 +77,7 @@ PORTABLE_HDRS := game_model.h det_rng.h dungeon_common.h dungeon_engine.h combat
                  items_sram.h player_world.h game_turn.h menu_logic.h \
                  cn_data.h cn_core.h
 
-.PHONY: all deterministic autoplay assets frontend play play-standalone-c play-standalone-asm test-native test-sanitizers test-coverage clean
+.PHONY: all deterministic autoplay assets clean-assets frontend play play-standalone-c play-standalone-asm test-native test-sanitizers test-coverage clean
 
 all: $(TARGET)
 
@@ -304,6 +306,9 @@ test-sanitizers:
 
 test-coverage:
 	$(PYTHON) ../tools/report_coverage.py
+
+clean-assets:
+	rm -rf $(GEN)
 
 clean:
 	rm -rf $(BUILD) $(BUILD_DET) $(BUILD_AUTO) $(GEN) $(TARGET) $(DET_TARGET) $(AUTO_TARGET) *.ihx *.map *.noi *.sym *.cdb

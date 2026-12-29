@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "table": "config_menu_oam",
+  "lang": "jp",
+  "bank": 1,
+  "gb_addr": "$6896-$68D9",
+  "size": 68,
+  "charmap": "charmap_b_jp",
+  "target_binary": "src/assets/jp/bank1_sprite_text_oam.bin",
+  "format": "oam_sprite_text",
+  "tile_base": "0x80",
+  "tile_stride": 2,
+  "provenance": "Original Konami JP Config menu sprite-text OAM entries (Bank 1 SpriteTextOam, $6896-$68D9, 17 x 4 B; encodes tile = 0x80 + code * 2; rows spell 'もと゛る', 'なまえをかえます', '(DATA)をけします').",
+  "entries": [
+    { "index": 0,  "row_label": "もと゛る",       "y": "0x30", "x": "0x38", "char": "も", "attr": "0x00" },
+    { "index": 1,  "row_label": "もと゛る",       "y": "0x30", "x": "0x41", "char": "と", "attr": "0x00" },
+    { "index": 2,  "row_label": "もと゛る",       "y": "0x30", "x": "0x4A", "char": "゛", "attr": "0x00" },
+    { "index": 3,  "row_label": "もと゛る",       "y": "0x30", "x": "0x53", "char": "る", "attr": "0x00" },
+    { "index": 4,  "row_label": "なまえをかえます", "y": "0x48", "x": "0x38", "char": "な", "attr": "0x00" },
+    { "index": 5,  "row_label": "なまえをかえます", "y": "0x48", "x": "0x41", "char": "ま", "attr": "0x00" },
+    { "index": 6,  "row_label": "なまえをかえます", "y": "0x48", "x": "0x4A", "char": "え", "attr": "0x00" },
+    { "index": 7,  "row_label": "なまえをかえます", "y": "0x48", "x": "0x53", "char": "を", "attr": "0x00" },
+    { "index": 8,  "row_label": "なまえをかえます", "y": "0x48", "x": "0x5C", "char": "か", "attr": "0x00" },
+    { "index": 9,  "row_label": "なまえをかえます", "y": "0x48", "x": "0x65", "char": "え", "attr": "0x00" },
+    { "index": 10, "row_label": "なまえをかえます", "y": "0x48", "x": "0x6E", "char": "ま", "attr": "0x00" },
+    { "index": 11, "row_label": "なまえをかえます", "y": "0x48", "x": "0x77", "char": "す", "attr": "0x00" },
+    { "index": 12, "row_label": "をけします",     "y": "0x60", "x": "0x58", "char": "を", "attr": "0x00" },
+    { "index": 13, "row_label": "をけします",     "y": "0x60", "x": "0x61", "char": "け", "attr": "0x00" },
+    { "index": 14, "row_label": "をけします",     "y": "0x60", "x": "0x6A", "char": "し", "attr": "0x00" },
+    { "index": 15, "row_label": "をけします",     "y": "0x60", "x": "0x73", "char": "ま", "attr": "0x00" },
+    { "index": 16, "row_label": "をけします",     "y": "0x60", "x": "0x7C", "char": "す", "attr": "0x00" }
+  ]
+}

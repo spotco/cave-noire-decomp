@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "table": "config_menu_oam",
+  "lang": "en",
+  "bank": 1,
+  "gb_addr": "$6896-$68D9",
+  "size": 68,
+  "charmap": "charmap_b_en",
+  "target_binary": "src/assets/en/bank1_sprite_text_oam.bin",
+  "format": "oam_sprite_text",
+  "tile_base": "0x80",
+  "tile_stride": 2,
+  "provenance": "Aeon Genesis EN Config menu sprite-text OAM entries (Bank 1 SpriteTextOam, $6896-$68D9, 17 x 4 B; encodes tile = 0x80 + code * 2; rows spell 'End', 'Rename', 'Data Wipe').",
+  "entries": [
+    { "index": 0,  "row_label": "End",       "y": "0x30", "x": "0x38", "char": "E", "attr": "0x00" },
+    { "index": 1,  "row_label": "End",       "y": "0x30", "x": "0x41", "char": "n", "attr": "0x00" },
+    { "index": 2,  "row_label": "End",       "y": "0x30", "x": "0x4A", "char": "d", "attr": "0x00" },
+    { "index": 3,  "row_label": "Data Wipe", "y": "0x60", "x": "0x38", "char": "D", "attr": "0x00" },
+    { "index": 4,  "row_label": "Rename",    "y": "0x48", "x": "0x38", "char": "R", "attr": "0x00" },
+    { "index": 5,  "row_label": "Rename",    "y": "0x48", "x": "0x41", "char": "e", "attr": "0x00" },
+    { "index": 6,  "row_label": "Rename",    "y": "0x48", "x": "0x4A", "char": "n", "attr": "0x00" },
+    { "index": 7,  "row_label": "Rename",    "y": "0x48", "x": "0x53", "char": "a", "attr": "0x00" },
+    { "index": 8,  "row_label": "Rename",    "y": "0x48", "x": "0x5C", "char": "m", "attr": "0x00" },
+    { "index": 9,  "row_label": "Rename",    "y": "0x48", "x": "0x65", "char": "e", "attr": "0x00" },
+    { "index": 10, "row_label": "Data Wipe", "y": "0x60", "x": "0x4A", "char": "t", "attr": "0x00" },
+    { "index": 11, "row_label": "Data Wipe", "y": "0x60", "x": "0x53", "char": "a", "attr": "0x00" },
+    { "index": 12, "row_label": "Data Wipe", "y": "0x60", "x": "0x41", "char": "a", "attr": "0x00" },
+    { "index": 13, "row_label": "Data Wipe", "y": "0x60", "x": "0x61", "char": "W", "attr": "0x00" },
+    { "index": 14, "row_label": "Data Wipe", "y": "0x60", "x": "0x6A", "char": "i", "attr": "0x00" },
+    { "index": 15, "row_label": "Data Wipe", "y": "0x60", "x": "0x73", "char": "p", "attr": "0x00" },
+    { "index": 16, "row_label": "Data Wipe", "y": "0x60", "x": "0x7C", "char": "e", "attr": "0x00" }
+  ]
+}

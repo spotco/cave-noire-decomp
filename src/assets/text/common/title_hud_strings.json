@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "table": "title_hud_strings",
+  "lang": "common",
+  "bank": 2,
+  "gb_addr": "$4000-$4026",
+  "size": 39,
+  "charmap": "charmap_c_common",
+  "target_binary": "src/assets/common/bank2_tables_pre_font.bin",
+  "target_slice": [0, 39],
+  "format": "terminated_vram_strings",
+  "provenance": "Original Konami shared EN/JP title & floor-label strings in Bank 2 $4000-$4026 (first 39 B of bank2_tables_pre_font.bin). Each record is [u16 LE dest_addr][Charmap C bytes][0xFF]; $C9xx addresses target WRAM shadow BG map corresponding to VRAM $99xx.",
+  "entries": [
+    {
+      "id": "push_start_key",
+      "gb_addr": "$4000-$4010",
+      "dest_addr": "0xC9E3",
+      "vram_addr": "0x99E3",
+      "text": "PUSH START KEY",
+      "terminator": "0xFF"
+    },
+    {
+      "id": "floor_label_bf",
+      "gb_addr": "$4011-$4017",
+      "dest_addr": "0x98E8",
+      "vram_addr": "0x98E8",
+      "text": "[B]  [F]",
+      "terminator": "0xFF"
+    },
+    {
+      "id": "copyright_konami_1991",
+      "gb_addr": "$4018-$4026",
+      "dest_addr": "0xC964",
+      "vram_addr": "0x9964",
+      "text": "©KONAMI [1][9][9][1]",
+      "terminator": "0xFF"
+    }
+  ]
+}

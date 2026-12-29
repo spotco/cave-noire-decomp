@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "table": "default_names",
+  "lang": "en",
+  "bank": 1,
+  "gb_addr": "$6477-$6486",
+  "size": 16,
+  "charmap": "charmap_a_en",
+  "target_binary": "src/assets/en/bank1_default_names.bin",
+  "format": "fixed_width_strings",
+  "entry_width": 8,
+  "provenance": "Aeon Genesis EN translation default avatar names (Bank 1 DefaultPlayerNames, $6477-$6486, 2 x 8 B, right-padded with $3A).",
+  "entries": [
+    { "id": 0, "avatar": "boy",  "text": "Pentaro" },
+    { "id": 1, "avatar": "girl", "text": "Hinako" }
+  ]
+}

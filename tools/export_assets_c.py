@@ -1,23 +1,34 @@
 #!/usr/bin/env python3
-"""Export Cave Noire's separated binary assets (src/assets/common + src/assets/en)
-into banked GBDK-2020 C source files under c_src/gen/.
+"""Export Cave Noire's separated assets (src/assets/common + src/assets/{en,jp}
++ humanized src/assets/text/) into banked GBDK-2020 C source files under c_src/gen/.
 
 Each ROM data bank (Banks 2-6) is assembled from its separated asset chunks so
 all internal 16-bit bank offsets ($4000-$7FFF -> index [addr - 0x4000]) match
 the original game's command streams and pointer tables verbatim, with zero IPS
 or raw ROM file dependency.
 
+By default (`--source text`), the 4 localized text tables
+(`bank1_default_names`, `bank1_sprite_text_oam`, `bank3_monster_names`,
+`bank6_item_names`) and the shared Bank 2 $4000-$4026 title/HUD strings prefix
+are compiled directly from `src/assets/text/` via `tools/text_assets.py`.
+
 Usage:
-    python tools/export_assets_c.py [--lang en|jp] [--out c_src/gen]
+    python tools/export_assets_c.py [--lang en|jp] [--out c_src/gen] [--source text|bin] [--text-dir src/assets/text] [--verify-against-bin]
 """
 
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+TOOLS_DIR = Path(__file__).resolve().parent
+REPO_ROOT = TOOLS_DIR.parent
 ASSETS_DIR = REPO_ROOT / "src" / "assets"
+
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+import text_assets as ta  # noqa: E402
 
 # Exact bank layouts matching src/bank_002.asm..bank_006.asm
 # Each entry: (start_addr, end_addr_inclusive, source_dir_or_zero, filename_or_None)
@@ -84,7 +95,46 @@ def format_c_array(name: str, data: bytes) -> str:
     return "\n".join(lines)
 
 
-def build_bank_image(bank: int, lang: str) -> bytes:
+TITLE_HUD_PREFIX_LEN = 39  # Bank 2 $4000-$4026
+
+
+def _load_text_overrides(
+    lang: str, *, text_dir: Path, verify_against_bin: bool
+) -> tuple[dict[str, bytes], bytes]:
+    """Compile localized text tables and shared Bank 2 title/HUD prefix from JSON."""
+    charmaps = ta.load_charmaps(text_dir / "charmaps.json")
+    loc_compiled = ta.compile_lang_tables(lang, charmaps, text_dir=text_dir)
+    title_hud_prefix = ta.compile_common_title_hud(charmaps, text_dir=text_dir)
+    if len(title_hud_prefix) != TITLE_HUD_PREFIX_LEN:
+        raise ValueError(
+            f"Compiled title_hud_strings length {len(title_hud_prefix)} != {TITLE_HUD_PREFIX_LEN}"
+        )
+
+    if verify_against_bin:
+        for fname, data in loc_compiled.items():
+            ref = (ASSETS_DIR / lang / fname).read_bytes()
+            if data != ref:
+                raise ValueError(
+                    f"--verify-against-bin failed: compiled {lang}/{fname} ({len(data)} B) "
+                    f"differs from binary reference"
+                )
+        ref_hud = (ASSETS_DIR / "common" / "bank2_tables_pre_font.bin").read_bytes()[:TITLE_HUD_PREFIX_LEN]
+        if title_hud_prefix != ref_hud:
+            raise ValueError(
+                "--verify-against-bin failed: compiled common/title_hud_strings differs from "
+                "bank2_tables_pre_font.bin[0:39]"
+            )
+
+    return loc_compiled, title_hud_prefix
+
+
+def build_bank_image(
+    bank: int,
+    lang: str,
+    *,
+    loc_overrides: dict[str, bytes] | None = None,
+    title_hud_prefix: bytes | None = None,
+) -> bytes:
     buf = bytearray()
     expected = 0x4000
     for lo, hi, kind, fname in BANK_LAYOUTS[bank]:
@@ -95,7 +145,20 @@ def build_bank_image(bank: int, lang: str) -> bytes:
         else:
             sub = "common" if kind == "common" else lang
             assert fname is not None
-            data = (ASSETS_DIR / sub / fname).read_bytes()
+            if kind == "loc" and loc_overrides is not None and fname in loc_overrides:
+                data = loc_overrides[fname]
+            else:
+                data = (ASSETS_DIR / sub / fname).read_bytes()
+                if (
+                    bank == 2
+                    and kind == "common"
+                    and fname == "bank2_tables_pre_font.bin"
+                    and title_hud_prefix is not None
+                ):
+                    assert len(title_hud_prefix) == TITLE_HUD_PREFIX_LEN, (
+                        f"title_hud_prefix len {len(title_hud_prefix)} != {TITLE_HUD_PREFIX_LEN}"
+                    )
+                    data = title_hud_prefix + data[TITLE_HUD_PREFIX_LEN:]
             assert len(data) == size, f"{sub}/{fname}: len {len(data)} != {size}"
             buf.extend(data)
         expected = hi + 1
@@ -107,10 +170,34 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--lang", choices=("en", "jp"), default="en")
     parser.add_argument("--out", type=Path, default=REPO_ROOT / "c_src" / "gen")
+    parser.add_argument(
+        "--source",
+        choices=("text", "bin"),
+        default="text",
+        help="Compile name/OAM/title-HUD tables from --text-dir (default) or read raw .bin files.",
+    )
+    parser.add_argument(
+        "--text-dir",
+        type=Path,
+        default=ta.TEXT_ASSETS_DIR,
+        help="Directory containing charmaps.json and {en,jp,common}/*.json (default: src/assets/text).",
+    )
+    parser.add_argument(
+        "--verify-against-bin",
+        action="store_true",
+        help="When --source text, assert compiled text tables match tracked src/assets/*.bin byte-for-byte.",
+    )
     args = parser.parse_args()
 
     out_dir: Path = args.out
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    loc_overrides: dict[str, bytes] | None = None
+    title_hud_prefix: bytes | None = None
+    if args.source == "text":
+        loc_overrides, title_hud_prefix = _load_text_overrides(
+            args.lang, text_dir=args.text_dir, verify_against_bin=args.verify_against_bin
+        )
 
     # 1. Bank 1 small localized tables -> ROM bank 1
     b1_parts = [
@@ -121,7 +208,10 @@ def main() -> None:
     ]
     b1_externs = []
     for cname, fname in BANK1_TABLES:
-        data = (ASSETS_DIR / args.lang / fname).read_bytes()
+        if loc_overrides is not None and fname in loc_overrides:
+            data = loc_overrides[fname]
+        else:
+            data = (ASSETS_DIR / args.lang / fname).read_bytes()
         b1_parts.append(format_c_array(cname, data))
         b1_parts.append("")
         b1_externs.append(f"extern const uint8_t {cname}[{len(data)}];")
@@ -132,7 +222,12 @@ def main() -> None:
     # 2. Full 16 KB asset banks 2..7 -> ROM banks 2..7
     bank_externs = []
     for bank in (2, 3, 4, 5, 6, 7):
-        img = build_bank_image(bank, args.lang)
+        img = build_bank_image(
+            bank,
+            args.lang,
+            loc_overrides=loc_overrides,
+            title_hud_prefix=title_hud_prefix,
+        )
         c_src = "\n".join(
             [
                 "/* Auto-generated by tools/export_assets_c.py — DO NOT EDIT */",
