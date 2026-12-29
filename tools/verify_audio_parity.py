@@ -838,7 +838,7 @@ def _build_mutated_attack_rom(work_dir: Path) -> tuple[Path, int]:
         "main.o", "core.o", "gfx_loader.o", "gfx_screens.o", "menu_logic.o", "menu_view.o",
         "dungeon_engine.o", "combat_monsters.o", "items_sram.o", "player_world.o",
         "game_turn.o", "cn_data.o", "cn_core.o", "sram_io.o", "dungeon_view.o",
-        "dungeon_overlay.o", "anim_gb.o", "anim_items_gb.o", "anim_trans_gb.o", "anim_clear_gb.o", "sound_gb.o", "model_layout.o",
+        "dungeon_overlay.o", "anim_gb.o", "anim_items_gb.o", "anim_trans_gb.o", "anim_clear_gb.o", "anim_ending_gb.o", "sound_gb.o", "model_layout.o",
         "assets_bank1.o", "assets_bank2.o", "assets_bank3.o", "assets_bank4.o",
         "assets_bank5.o", "assets_bank6.o", "assets_bank7.o",
     ]
@@ -900,7 +900,7 @@ def _build_mutated_fade_rom(work_dir: Path) -> tuple[Path, int, int]:
         "main.o", "core.o", "gfx_loader.o", "gfx_screens.o", "menu_logic.o", "menu_view.o",
         "dungeon_engine.o", "combat_monsters.o", "items_sram.o", "player_world.o",
         "game_turn.o", "cn_data.o", "cn_core.o", "sram_io.o", "dungeon_view.o",
-        "dungeon_overlay.o", "anim_gb.o", "anim_items_gb.o", "anim_trans_gb.o", "anim_clear_gb.o", "sound_gb.o", "model_layout.o",
+        "dungeon_overlay.o", "anim_gb.o", "anim_items_gb.o", "anim_trans_gb.o", "anim_clear_gb.o", "anim_ending_gb.o", "sound_gb.o", "model_layout.o",
         "assets_bank1.o", "assets_bank2.o", "assets_bank3.o", "assets_bank4.o",
         "assets_bank5.o", "assets_bank6.o", "assets_bank7.o",
     ]
@@ -2719,84 +2719,188 @@ def main() -> int:
             f"ASM={a_op1} | C={c_op1}",
         )
 
-        # A6-7. ASM Quest Clear Result NO ($18, $09B8) vs YES (0x35) oracle & C Quest Clear -> Guild clean return
-        def _verify_asm_qc_result_fades() -> dict[str, Any]:
-            pb = _open_audio_pb(th.ASM_ROM_PATH)
+        # A6-7. Live ASM vs C Quest Clear Result Certificate ($09B8): YES (0x35 -> Guild, no fade)
+        #       vs NO (P8 Site #8 $C03D=$18 + 28f white fade -> 0x00 Stop All -> Title)
+        c_end_anim_addr = syms["_g_end_anim"]
+
+        def _verify_qc_result_fades(rom_path: Path, st_bytes: bytes, is_asm: bool) -> dict[str, Any]:
+            pb = _open_audio_pb(rom_path)
             try:
-                pb.load_state(io.BytesIO(asm_f1_st))
-                _clear_monsters(pb, None, True)
-                pr, pc = pb.memory[0xC503], pb.memory[0xC504]
-                tbase = pb.memory[0x2047 + 2] | (pb.memory[0x2047 + 3] << 8)
-                pb.memory[0xC103] = 2
-                pb.memory[0xC16A] = 3
-                pb.memory[0xD201] = 2
-                pb.memory[0xD202] = 3
-                pb.memory[0xD203] = 4
-                pb.memory[tbase + pr * 32 + pc] = 0x11
+                pb.load_state(io.BytesIO(st_bytes))
+                if is_asm:
+                    _clear_monsters(pb, None, True)
+                    pr, pc = pb.memory[0xC503], pb.memory[0xC504]
+                    tbase = pb.memory[0x2047 + 2] | (pb.memory[0x2047 + 3] << 8)
+                    pb.memory[0xC103] = 2
+                    pb.memory[0xC16A] = 3
+                    pb.memory[0xD201] = 2
+                    pb.memory[0xD202] = 3
+                    pb.memory[0xD203] = 4
+                    pb.memory[tbase + pr * 32 + pc] = 0x11
+                else:
+                    _clear_monsters(pb, layout, False)
+                    rid = pb.memory[layout.addr("dungeon.active_room")]
+                    pr = pb.memory[layout.addr("dungeon.player_row")]
+                    pc = pb.memory[layout.addr("dungeon.player_col")]
+                    croom = layout.room_field_addr(rid - 1, "tiles")
+                    pb.memory[layout.addr("dungeon.quest_complete")] = 1
+                    pb.memory[layout.addr("dungeon.quest_progress")] = 3
+                    pb.memory[croom + pr * 10 + pc] = 0x11
                 _tap_pb(pb, "a", 5, 10)
                 for _ in range(1200):
                     pb.tick(1, False)
-                    if pb.memory[0xC008] == 9 and pb.memory[0xC009] == 4:
-                        break
+                    if is_asm:
+                        if pb.memory[0xC008] == 9 and pb.memory[0xC009] == 4:
+                            break
+                    else:
+                        if pb.memory[layout.addr("dungeon.run_outcome")] == 2 and pb.memory[layout.anim_active_addr] == 0:
+                            break
                 pb.tick(45, False)
                 _tap_pb(pb, "a", 5, 10)
                 for _ in range(300):
                     pb.tick(1, False)
-                    if pb.memory[0xC008] == 9 and pb.memory[0xC009] == 6:
-                        break
+                    if is_asm:
+                        if pb.memory[0xC008] == 9 and pb.memory[0xC009] == 6:
+                            break
+                    else:
+                        if pb.memory[c_end_anim_addr + 1] == 3:
+                            break
                 pb.tick(20, False)
                 buf96 = io.BytesIO()
                 pb.save_state(buf96)
                 st96 = buf96.getvalue()
                 # YES ($C02B==0 -> 0x35 Confirm, NO $C03D fade -> Guild)
-                hits_y = _register_sound_trigger_hook(pb, True, c_play_addr, {0x35})
+                hits_y = _register_sound_trigger_hook(pb, is_asm, c_play_addr, {0x35})
                 _tap_pb(pb, "a", 5, 25)
-                yes_c03d = pb.memory[0xC03D]
-                yes_c008 = pb.memory[0xC008]
-                _deregister_sound_trigger_hook(pb, True, c_play_addr)
-                # NO ($C02B==1 -> $C03D=$18 + 28f white fade -> Konami 0x00)
+                yes_fade = pb.memory[0xC03D] if is_asm else pb.memory[c_fade_addr]
+                yes_guild = (pb.memory[0xC008] == 4) if is_asm else (pb.memory[layout.addr("scene")] == 1)
+                _deregister_sound_trigger_hook(pb, is_asm, c_play_addr)
+                # NO ($C02B==1 -> P8 Site #8 $C03D=$18 + 28f white fade -> 0x00 Stop All -> Title)
                 pb.load_state(io.BytesIO(st96))
                 _tap_pb(pb, "right", 5, 15)
-                hits_n = _register_sound_trigger_hook(pb, True, c_play_addr, {0x00})
+                hits_n = _register_sound_trigger_hook(pb, is_asm, c_play_addr, {0x00})
                 pb.button_press("a")
                 no_rate = 0
-                no_max_fstep = 0
                 no_bgp_zero = False
-                for k in range(42):
+                for k in range(48):
                     if k == 4:
                         pb.button_release("a")
                     pb.tick(1, False)
-                    if pb.memory[0xC03D] == 0x18:
+                    cur_r = pb.memory[0xC03D] if is_asm else pb.memory[c_fade_addr]
+                    if cur_r == 0x18:
                         no_rate = 0x18
-                    if pb.memory[0xD0DB] > no_max_fstep:
-                        no_max_fstep = pb.memory[0xD0DB]
                     if pb.memory[0xFF47] == 0x00:
                         no_bgp_zero = True
-                _deregister_sound_trigger_hook(pb, True, c_play_addr)
+                _deregister_sound_trigger_hook(pb, is_asm, c_play_addr)
                 return {
                     "yes_0x35": any(s == 0x35 for _, s in hits_y),
-                    "yes_no_fade": yes_c03d == 0 and yes_c008 == 4,
+                    "yes_no_fade": yes_fade == 0 and yes_guild,
                     "no_rate": no_rate,
-                    "no_fstep": no_max_fstep,
                     "no_white_fade": no_bgp_zero,
                     "no_stop_all": any(s == 0x00 for _, s in hits_n),
                 }
             finally:
                 pb.stop(save=False)
 
-        qc_asm_info = _verify_asm_qc_result_fades()
-        rec.exact(
-            "A6-7 ASM Quest Clear Result ($09B8): YES plays 0x35->Guild (no fade); NO triggers $C03D=0x18 + white fade->0x00 (P6)",
+        qc_asm_info = _verify_qc_result_fades(th.ASM_ROM_PATH, asm_f1_st, True)
+        qc_c_info = _verify_qc_result_fades(th.C_ROM_PATH, c_f1_st, False)
+        rec.equiv(
+            "A6-7 Live ASM vs C P6 Result Certificate ($09B8): YES plays 0x35->Guild (no fade); NO triggers $C03D=0x18 + white fade->0x00",
             (
-                qc_asm_info["yes_0x35"],
-                qc_asm_info["yes_no_fade"],
-                qc_asm_info["no_rate"] == 0x18,
-                qc_asm_info["no_fstep"] >= 1,
-                qc_asm_info["no_white_fade"],
-                qc_asm_info["no_stop_all"],
+                qc_asm_info == qc_c_info,
+                qc_c_info["yes_0x35"],
+                qc_c_info["yes_no_fade"],
+                qc_c_info["no_rate"] == 0x18,
+                qc_c_info["no_white_fade"],
+                qc_c_info["no_stop_all"],
             ),
             (True, True, True, True, True, True),
-            str(qc_asm_info),
+            f"ASM={qc_asm_info} | C={qc_c_info}",
+        )
+
+        # A6-8 & A6-9: Live ASM vs C P6 Shrine (0x23/0x62) & Master Ending / Staff Roll
+        #              (0x22 Ending BGM, P8 Site #9 $C03D=$30, P8 Site #10 $C03D=$23, 0x18 Fin!)
+        def _verify_p6_master_ending_audio(rom_path: Path, st_bytes: bytes, is_asm: bool) -> dict[str, Any]:
+            pb = _open_audio_pb(rom_path)
+            try:
+                pb.load_state(io.BytesIO(st_bytes))
+                if is_asm:
+                    _clear_monsters(pb, None, True)
+                    pr, pc = pb.memory[0xC503], pb.memory[0xC504]
+                    tbase = pb.memory[0x2047 + 2] | (pb.memory[0x2047 + 3] << 8)
+                    pb.memory[0xC101] = 4
+                    pb.memory[0xC102] = 10
+                    for i in range(3):
+                        pb.memory[0xC160 + i] = 11
+                    pb.memory[0xC103] = 2
+                    pb.memory[0xC16F] = 3
+                    pb.memory[tbase + pr * 32 + pc] = 0x11
+                else:
+                    _clear_monsters(pb, layout, False)
+                    rid = pb.memory[layout.addr("dungeon.active_room")]
+                    pr = pb.memory[layout.addr("dungeon.player_row")]
+                    pc = pb.memory[layout.addr("dungeon.player_col")]
+                    croom = layout.room_field_addr(rid - 1, "tiles")
+                    pb.memory[layout.addr("quest.quest_type")] = 4
+                    pb.memory[layout.addr("quest.quest_level")] = 10
+                    for i in range(3):
+                        pb.memory[layout.addr("quest.unlocked_level") + i] = 11
+                    pb.memory[layout.addr("dungeon.quest_complete")] = 1
+                    pb.memory[layout.addr("dungeon.quest_progress")] = 3
+                    pb.memory[croom + pr * 10 + pc] = 0x11
+
+                hits = _register_sound_trigger_hook(pb, is_asm, c_play_addr, {0x2B, 0x23, 0x62, 0x22, 0x18})
+                _tap_pb(pb, "a", 5, 10)
+                for _ in range(1100):
+                    pb.tick(1, False)
+                    if is_asm:
+                        if pb.memory[0xC008] == 9 and pb.memory[0xC009] == 4:
+                            break
+                    else:
+                        if pb.memory[layout.addr("dungeon.run_outcome")] == 2 and pb.memory[layout.anim_active_addr] == 0:
+                            break
+                # A -> Cert -> A -> Crest -> A -> Shrine -> wait for flash -> A -> Ending!
+                _tap_pb(pb, "a", 5, 70)
+                _tap_pb(pb, "a", 5, 15)
+                _tap_pb(pb, "a", 5, 110)
+                _tap_pb(pb, "a", 5, 2)
+                seen_rates: set[int] = set()
+                for _ in range(8600):
+                    pb.tick(1, False)
+                    r = pb.memory[0xC03D] if is_asm else pb.memory[c_fade_addr]
+                    if r in (0x30, 0x23):
+                        seen_rates.add(r)
+                    if is_asm:
+                        if pb.memory[0xC008] == 11 and pb.memory[0xC009] == 9:
+                            break
+                    else:
+                        if pb.memory[c_end_anim_addr + 1] == 20:
+                            break
+                _deregister_sound_trigger_hook(pb, is_asm, c_play_addr)
+                ordered = []
+                for _, sid in hits:
+                    if not ordered or ordered[-1] != sid:
+                        ordered.append(sid)
+                return {
+                    "snd_seq": [hex(s) for s in ordered],
+                    "fade_0x30": 0x30 in seen_rates,
+                    "fade_0x23": 0x23 in seen_rates,
+                }
+            finally:
+                pb.stop(save=False)
+
+        a_me = _verify_p6_master_ending_audio(th.ASM_ROM_PATH, asm_f1_st, True)
+        c_me = _verify_p6_master_ending_audio(th.C_ROM_PATH, c_f1_st, False)
+        rec.equiv(
+            "A6-8 Live ASM vs C P6 Master Ending Audio & Fades (#9 $30, #10 $23): 0x2B->0x23->0x62->0x22->0x18 exact match",
+            (
+                a_me["snd_seq"] == ["0x2b", "0x23", "0x62", "0x22", "0x18"],
+                c_me["snd_seq"] == ["0x2b", "0x23", "0x62", "0x22", "0x18"],
+                a_me["fade_0x30"] and c_me["fade_0x30"],
+                a_me["fade_0x23"] and c_me["fade_0x23"],
+            ),
+            (True, True, True, True),
+            f"ASM={a_me} | C={c_me}",
         )
 
         # A6-NC. Mandatory Live Disposable-ROM Negative Control (`audio_mut_disable_live_fade`):

@@ -14,7 +14,7 @@ Verified automatically by mandatory suite `audio_parity` ([verify_audio_parity.p
 | **LCD-Off Audio Continuity** | Timer IRQ continues firing at `64.000 Hz` during LCD-off VRAM loads | Timer IRQ continues firing at `64.000 Hz` during `core_lcd_off()` VRAM loads (verified live in `audio_parity` A2 during `Guild -> Quest Select`) | `CYCLE/DURATION-EXACT` |
 | **Reentrancy & Bank Safety** | `$C00D` lock bits 0..1 + `$C024` bank save/restore | `g_snd_lock` atomic flag + `CURRENT_BANK` / `SWITCH_ROM` save/restore in Bank 0 | `APU-EVENT-TIMELINE` |
 | **Bank 7 Sequencer Engine** | `bank_007.asm` (`$4014–$4CE5`), 7 channels (`ch0..2` SFX, `ch3..6` BGM), verbatim Bank 7 bytecode `$4CE6–$7CEE`, 85-entry note table `0..84` | `c_src/sound_gb.c` (ROM Bank 15), reads verbatim Bank 7 tables via Bank 0 helpers, 85-entry clamp `0..84`, shadow register reset in `end_channel(0/5)` (verified live in A2 via exact `NR10` sweep-set match + CH1 duty/envelope resume), 64-step guard with timer clamp | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` |
-| **5-Step BGM Fade-Out** | `$C03D` rate / `$D0DA` counter / `$D0DB` step (`Call_007_4083` `$4083–$40C7`, `Call_007_480f` attenuation) | `sound_driver_fade_out(rate)` / `g_snd_fade_rate` (`gb_sound_fade_out`) ported in `sound_gb.c` and verified both at the driver level (`audio_parity` A2) AND live end-to-end across all 7 ported `$C03D` gameplay transitions (`audio_parity` A6): Title `START` (`$04`), Game Over dismiss (`$04`), Stairs Lit↔Dark switch (`$28`), Lethal Hole fall (`$28`), Fairy Rescue pre/post-orbit (`$20`/`$10`), and Orb Scan dismiss (`$10`). Remaining 3 `$C03D` sites belong to unported P6 screens (Result Certificate NO `$18`, Master Ending `$30`/`$23`). | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` (driver & all 7 live ported transitions) |
+| **5-Step BGM Fade-Out** | `$C03D` rate / `$D0DA` counter / `$D0DB` step (`Call_007_4083` `$4083–$40C7`, `Call_007_480f` attenuation) | `sound_driver_fade_out(rate)` / `g_snd_fade_rate` (`gb_sound_fade_out`) ported in `sound_gb.c` and verified both at the driver level (`audio_parity` A2) AND live end-to-end across **ALL 10/10** ASM `$C03D` gameplay transitions (`audio_parity` A6-1..A6-8): Title `START` (`$04`), Game Over dismiss (`$04`), Stairs Lit↔Dark switch (`$28`), Lethal Hole fall (`$28`), Fairy Rescue pre/post-orbit (`$20`/`$10`), Orb Scan dismiss (`$10`), Result Certificate `NO` (`$18`), Ending Walk-Down (`$30`), and Staff Roll (`$23`). | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` (driver & all 10/10 live transitions) |
 | **Bank 2 1-Bit PCM Voice** | `bank_002.asm:$792B–$798C` (`PlayPcmVoiceSample`): `148T` intra-byte / `92T` byte-boundary = `1,128T`/byte across 1,556 bytes `$799D..$7FB0` (sentinel `0x33` at `$7FB1`) = `1,756,016 T` = **25.006 frames** | `gb_sound_play_pcm_bank2()` (`gfx_loader.c`): **verbatim 45-byte SM83 inline loop** bit-for-bit identical to `$795F–$798B` (**25.006 frames**), followed by clean `NR32_REG = 0x00u;` after `ei`. Strict 25f duration + waveform gate lives in `audio_parity` A4; legacy `step3_5_1` S2 retains broad CH3 liveness + disposable-ROM PCM-disable regression. | `CYCLE/DURATION-EXACT` + `WAVEFORM-ENVELOPE` |
 
 ---
@@ -43,7 +43,10 @@ Verified automatically by mandatory suite `audio_parity` ([verify_audio_parity.p
 | `0x1D` | `0x1D` | Fairy Rescue BGM | Fairy Rescue orbit (`anim_items_gb.c` subphase 6, matching Bank 1 `$42A7`; pre-orbit `$20` & post-orbit `$10` `$C03D` fades) | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A6-5a/5b, `visual_parity` V7-8a/8b/8c |
 | `0x1E..0x21` | `0x1E..0x21` | Orb Scan Jingles (`None/Orb/Sword/Shield`) | `ITEM_ORB` use (`$C268`: `7->0x1F, 8->0x20, 9->0x21, else 0x1E`); dismiss runs 32f `$C03D=$10` fade (`TRANS_ANIM_ORB_DISMISS`, Bank 1 `$44F9`) then resumes dungeon BGM (`$6600` -> `0x15`) or `0x2C` | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A3 & A6-6 (scan + `$10` dismiss fade + BGM restore) |
 | `0x25` | — | Game Over BGM | `CN_EV_PLAYER_DIED` (played after `0x00` + `0x3C` 64-tick collapse & 24-VBlank white fade completes, matching ASM `$0C13` → `$70AE`) | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A1 & A3, `visual_parity` V6-6 |
-| `0x26` (`$27..$2B`) | — | Quest Clear BGM (+ L6–L10 all-cleared tier fanfare `$27..$2B` at Bank 1 `$6A7E`) | `CN_EV_QUEST_CLEARED` sky fly-in (`Bank1_6A52`, `anim_clear_gb.c`) | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A1, `visual_parity` V9-1..V9-4 |
+| `0x26` (`$27..$2B`) | — | Quest Clear BGM (+ L6–L10 all-cleared tier fanfare `$27..$2B` at Bank 1 `$6A7E`) | `CN_EV_QUEST_CLEARED` sky fly-in (`Bank1_6A52`, `anim_clear_gb.c`) | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A1 & A6-8 (`0x2B`), `visual_parity` V9-1..V9-4 |
+| `0x24` / `0x23` | — | All-4 Quests L6 Clear (`0x24`) & L10 Master Clear (`0x23`) Certificate Fanfares | Result Certificate (`Bank1_70BF` `$710A/$7110`, `anim_ending_gb.c`) when all 4 quests cleared `>= level` | `APU-EVENT-TIMELINE` | `audio_parity` A6-8 (`0x23`), `visual_parity` V10-3/V10-4 |
+| `0x22` | — | L6 Good Ending / L10 Master Ending Staff Roll BGM | Ending Staff Roll start (`Bank 0 $0A8F`, `anim_ending_gb.c`) | `APU-EVENT-TIMELINE` | `audio_parity` A6-8 (`0x22`), `visual_parity` V10-4d |
+| `0x18` | — | Staff Roll Fin / Ending Card Fanfare | Staff Roll hero exit `Y == $40` (`Bank 1 $73B9`, `anim_ending_gb.c`) | `APU-EVENT-TIMELINE` | `audio_parity` A6-8 (`0x18`), `visual_parity` V10-4e |
 | `0x2C` | — | Stop BGM (`SND_STOP_BGM`) | Pause Opt 2 Mute & Loadout -> Dungeon (stops `ch 3..6` only; SFX `ch 0..2` remain active) | `CYCLE/DURATION-EXACT` (`0.00` RMS) | `audio_parity` A2, `step3_5_1` S2 |
 | `0x00` | — | Stop All (`SND_STOP_ALL`) | Full silence before Quest Clear PCM & Game Over | `APU-EVENT-TIMELINE` | Exercised prior to PCM/Game Over (`audio_parity` A1 & A4; silence gated via `0x2C` in A2 & S2) |
 
@@ -121,6 +124,7 @@ Verified automatically by mandatory suite `audio_parity` ([verify_audio_parity.p
 | `0x61` | `ch0` (CH1) | `0x80` | P5 Quest Clear Q3 Orb Placement (`Bank 1 $6E6D`) | `audio_parity` A3; `visual_parity` V9-3 |
 | `0x6C` | `ch0` (CH1) | `0x80` | P5 Quest Clear Q4 Fairy Fly-Out (`Bank 1 $6EF2`) | `audio_parity` A3; `visual_parity` V9-4 |
 | `0x4D` | `ch0, ch1` (CH1+CH2) | `0x90` | P5 Quest Clear Banner Drop Fanfare (`Bank 1 $6C05`, 32f after Bank 2 25f PCM) | `audio_parity` A3; `visual_parity` V9-1..V9-4 |
+| `0x62` | `ch0` (CH1) | `0x80` | P6 L6/L10 Crest Shrine Emblem Placement (`Bank 1 $71D4`, `anim_ending_gb.c`) | `audio_parity` A6-8; `visual_parity` V10-2..V10-4 |
 
 ---
 
@@ -160,9 +164,9 @@ Every write to `$C03D` in `src/bank_000.asm` and `src/bank_001.asm` has been aud
 | 5 | `bank_001.asm:$4220` | `$20` | Fairy Rescue pre-orbit fade-out -> silence -> `0x1D` | **Ported** (`anim_items_gb.c` `ITEM_ANIM_FAIRY`; `audio_parity` A6-5a) |
 | 6 | `bank_001.asm:$435B` | `$10` | Fairy Rescue post-orbit fade-out -> silence -> `$6600` resume | **Ported** (`anim_items_gb.c` `ITEM_ANIM_FAIRY`; `audio_parity` A6-5b) |
 | 7 | `bank_001.asm:$44F9` | `$10` | Orb Scan (`$07`) popup dismiss 32f fade-out -> `$6600` resume | **Ported** (`anim_trans_gb.c` `TRANS_ANIM_ORB_DISMISS`; `audio_parity` A6-6, A6-6b, A6-6c) |
-| 8 | `bank_000.asm:$09B8` | `$18` | Result Certificate (`$C008=9, $C009=6`) `"CONTINUE? NO"` -> Title (`0x00`) | **Unported P6 screen** (ASM `"YES"` -> Guild uses `0x35` with no fade; verified in `audio_parity` A6-7) |
-| 9 | `bank_001.asm:$72F0` | `$30` | Master-Clear Ending walk-down (`$C008=$0B`, `y == $90`) | **Unported P6 screen** (Master Ending / Credits) |
-| 10 | `bank_001.asm:$7385` | `$23` | Master-Clear Staff Roll (`$C008=$0B`, scroll counter `$5C`) | **Unported P6 screen** (Master Ending / Credits) |
+| 8 | `bank_000.asm:$09B8` | `$18` | Result Certificate (`$C008=9, $C009=6`) `"CONTINUE? NO"` -> Title (`0x00`) | **Ported** (`anim_ending_gb.c` `END_STAGE_NO_FADEOUT`; live ASM vs C verified in `audio_parity` A6-7) |
+| 9 | `bank_001.asm:$72F0` | `$30` | L6/L10 Ending Walk-Down (`$C008=$0B`, `y == $90`) | **Ported** (`anim_ending_gb.c` `END_STAGE_END_WALK_DOWN`; live ASM vs C verified in `audio_parity` A6-8) |
+| 10 | `bank_001.asm:$7385` | `$23` | L6/L10 Staff Roll (`$C008=$0B`, scroll counter `$5C`) | **Ported** (`anim_ending_gb.c` `END_STAGE_END_ROLL_RUN`; live ASM vs C verified in `audio_parity` A6-8) |
 
 *(Pause Menu -> Retire `START+A+B` `$0322` uses `$062D` `0x00` Stop All directly with no `$C03D` fade in ASM.)*
 
@@ -170,10 +174,8 @@ Every write to `$C03D` in `src/bank_000.asm` and `src/bank_001.asm` has been aud
 
 ## 8. Documented Exclusions & `NOT-COMPARED` Cutscenes
 
-The following ASM audio elements are explicitly classified **`NOT-COMPARED`** (unported multi-second transitional cutscenes or intentional hardware-cleanliness differences):
+All 10/10 ASM `$C03D` BGM fade sites and all P6 Certificate/Shrine/Ending audio tracks (`0x24`, `0x23`, `0x62`, `0x22`, `0x18`) are now ported and verified live against `src/game.gb`. Only the following intentional hardware-cleanliness difference remains documented:
 
 | Item | Sound ID(s) | Reason / Status |
 |---|---|---|
-| **Result Certificate & `"CONTINUE? NO"` fade (P6)** | `0x62` (`$71D4`), `$C03D=$18` (`$09B8`) | Belong to the unported Result Certificate screen (`$C008=9, $C009=5..6`, `Bank1_7177`); ASM `"YES"` -> Guild uses `0x35` with no `$C03D` fade (verified in `audio_parity` A6-7). |
-| **Master-Clear / Ending sequence (P6)** | `0x22`, `0x18`, `$C03D=$30/$23` | Unported post-L10 ending & staff-roll sequence (`$72F0`/`$7385`). |
 | **ASM 52-frame post-PCM DC hum** | CH3 `NR32=$20` leftover | ASM leaves `NR32=$20` after `PlayPcmVoiceSample` returns; C intentionally clears `NR32_REG = 0x00u;` after `ei` for clean silence between PCM and Quest Clear BGM (`0x26`). |

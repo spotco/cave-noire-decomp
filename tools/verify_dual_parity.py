@@ -998,6 +998,27 @@ def _wait_asm_guild_after_outcome(asm: th.RomSession, label: str) -> None:
     )
 
 
+def _wait_c_guild_after_outcome(c: th.RomSession, layout: th.GameModelLayout, label: str) -> None:
+    """Symmetrical with _wait_asm_guild_after_outcome: tap A on C Quest Clear
+    (advancing through P6 Result Certificate / Shrine YES) or Game Over (P3 fade)
+    and wait cleanly for settled SCENE_GUILD (1) with g_anim_active == 0.
+    """
+    sc_addr = layout.addr("scene")
+    anim_addr = layout.anim_active_addr
+    for _ in range(10):
+        c.tap("a", 6, 30)
+        for _ in range(120):
+            c.tick(1)
+            anim = c.read_u8(anim_addr) if anim_addr is not None else 0
+            if c.read_u8(sc_addr) == 1 and anim == 0:
+                th.wait_c_ready(c, layout, acceptable_scenes=(1,), min_ticks=3, max_frames=60, label=label)
+                return
+    raise th.ReadinessTimeoutError(
+        f"C failed to return to Guild after outcome ({label}): "
+        f"scene={c.read_u8(sc_addr)}, anim_active={c.read_u8(anim_addr) if anim_addr else 0}"
+    )
+
+
 def _enter_quest_from_guild_synced(
     asm: th.RomSession,
     c: th.RomSession,
@@ -1382,8 +1403,7 @@ def run_cold_boot_dual_parity_trace(
         # Optional uninterrupted Return to Guild -> SRAM persistence check -> 2nd Quest (ZERO reseeding!)
         if chain_second_quest is not None and first_outcome in ("CLEARED", "GAME_OVER"):
             _wait_asm_guild_after_outcome(asm, f"{trace_label}_return_guild")
-            c.tap("a", 6, 30)
-            th.wait_c_ready(c, layout, acceptable_scenes=(1,), min_ticks=3, max_frames=180, label="dual_c_return_guild")
+            _wait_c_guild_after_outcome(c, layout, f"{trace_label}_c_return_guild")
 
             # Verify zero unexpected RNG calls across outcome -> Guild AND exact RNG state equality!
             asm_tracer.assert_healthy()

@@ -778,9 +778,10 @@ class PairedParitySession:
             return
 
         if prev_scene in ("CLEARED", "GAME_OVER"):
-            _tap_buttons(c, action, hold=6, wait=20)
             if action == "a":
-                th.wait_c_ready(c, self.layout, acceptable_scenes=(1,), min_ticks=3, max_frames=240, label=f"paired_c_{prev_scene}_guild")
+                vdp._wait_c_guild_after_outcome(c, self.layout, f"paired_c_{prev_scene.lower()}")
+                return
+            _tap_buttons(c, action, hold=6, wait=20)
             return
 
         if prev_scene == "TITLE" and action == "start":

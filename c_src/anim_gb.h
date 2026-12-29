@@ -28,10 +28,11 @@
 #include "combat_monsters.h"
 #include "cn_core.h"
 
-#define CODE_BANK_ANIM       16u
-#define CODE_BANK_ANIM_ITEMS 17u
-#define CODE_BANK_ANIM_TRANS 18u
-#define CODE_BANK_ANIM_CLEAR 19u
+#define CODE_BANK_ANIM        16u
+#define CODE_BANK_ANIM_ITEMS  17u
+#define CODE_BANK_ANIM_TRANS  18u
+#define CODE_BANK_ANIM_CLEAR  19u
+#define CODE_BANK_ANIM_ENDING 20u
 
 /* Single-instruction atomic 8-bit VBlank counter read on SM83 (eliminates
  * non-atomic 16-bit sys_time tearing across 0xXXFF -> 0x(XX+1)00 boundaries).
@@ -232,6 +233,20 @@ typedef struct {
     uint8_t  last_vbl;
 } AnimClearState;
 
+typedef struct {
+    uint8_t  active;     /* 0=inactive, 1=running P6 Certificate/Shrine/Ending */
+    uint8_t  stage;      /* END_STAGE_* */
+    uint8_t  cursor;     /* ASM $C02B (0=YES, 1=NO) */
+    uint8_t  above;      /* ASM $C421 (other quests cleared >= level, 0..3) */
+    uint16_t cnt;        /* ASM $C039/$C03A */
+    uint8_t  fade_step;  /* ASM $C036 (also BGP shimmer counter in Shrine) */
+    uint8_t  fade_cnt;   /* ASM $C037 */
+    uint8_t  walk_base;  /* ASM $C513 */
+    uint8_t  scy;        /* ASM $C01D */
+    uint8_t  row_idx;    /* ASM $C03A row counter during Staff Roll */
+    uint16_t sr_addr;    /* Bank 3 $7B32 stream read pointer */
+} AnimEndingState;
+
 /* Shared dungeon view VRAM/tile-anim state (defined in dungeon_view.c WRAM). */
 extern uint8_t  g_monster_vram_base[28];
 extern uint8_t  g_tile_anim_d700[256];
@@ -254,6 +269,7 @@ extern AnimSharedState g_anim_sh;
 extern AnimItemState   g_item_anim;
 extern AnimTransState  g_trans_anim;
 extern AnimClearState  g_clear_anim;
+extern AnimEndingState g_end_anim;
 
 /* View-layer defeated monster class_id log (mirrors ASM $D201..$D263 for Q1 trophy parade). */
 extern uint8_t         g_qc_defeated_cnt;
@@ -358,9 +374,13 @@ uint8_t anim_clear_try_start(
 uint8_t anim_clear_tick(GameModel *m);
 void    anim_clear_tick_settled(const GameModel *m);
 
+/* Bank-20 entrypoints (always invoke via Bank-0 wrappers in dungeon_view.c!). */
+uint8_t anim_ending_try_start(const GameModel *m, const CnStepResult *res, uint8_t prev_run_outcome);
+uint8_t anim_ending_tick(GameModel *m);
+
 /* Bank-0 trampolines in dungeon_view.c for main.c. */
 void    gb_anim_begin_step(const GameModel *m, uint8_t input);
-uint8_t gb_anim_try_start_scene(const GameModel *m, const CnStepResult *res);
+uint8_t gb_anim_try_start_scene(const GameModel *m, const CnStepResult *res, uint8_t prev_run_outcome);
 uint8_t gb_anim_try_start(
     const GameModel     *m,
     const CnStepResult  *res,

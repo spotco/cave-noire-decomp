@@ -604,8 +604,10 @@ def scenario_5_hazards_and_exit_door(
             s_cleared = th.extract_c_dungeon_state(c, layout)
             rec.exact("exit door clears run when quest_complete==1 and quest_progress>=target", s_cleared.run_outcome, RUN_CLEARED)
             rec.exact("exit door reports WORLD_EVENT_QUEST_CLEARED", s_cleared.last_world_event, EV_QUEST_CLEARED)
+            # First A opens P6 Result Certificate (~56f fade); second A confirms CONTINUE? YES -> Guild
+            c.tap("a", 6, 80)
             tap_c(c, layout, "a", acceptable_scenes=(1,))
-            rec.exact("A after Quest Cleared returns to SCENE_GUILD (1)", c.read_u8(layout.addr("scene")), 1)
+            rec.exact("A after Quest Cleared (Certificate YES) returns to SCENE_GUILD (1)", c.read_u8(layout.addr("scene")), 1)
             rec.clear_repro_context()
 
 

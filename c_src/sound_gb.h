@@ -32,6 +32,7 @@
 #define SND_BGM_DUNGEON_0_RES    0x15u
 #define SND_BGM_DUNGEON_3        0x16u /* Fairy dungeon theme */
 #define SND_BGM_DUNGEON_3_RES    0x17u
+#define SND_BGM_ENDING_FIN       0x18u /* Staff Roll Fin / Ending Card fanfare (Bank 1 $73B9) */
 #define SND_BGM_TITLE            0x19u
 #define SND_BGM_DUNGEON_2        0x1Au /* Orb dungeon theme (start & resume) */
 #define SND_BGM_DUNGEON_1        0x1Bu /* Gold dungeon theme */
@@ -41,6 +42,9 @@
 #define SND_BGM_ORB_SCAN_ORB     0x1Fu /* Orb scan: Orb on floor ($C268=7) */
 #define SND_BGM_ORB_SCAN_SWORD   0x20u /* Orb scan: Sword on floor ($C268=8) */
 #define SND_BGM_ORB_SCAN_SHIELD  0x21u /* Orb scan: Shield on floor ($C268=9) */
+#define SND_BGM_ENDING           0x22u /* Master / L6 Ending Staff Roll BGM (Bank 0 $0A8F) */
+#define SND_BGM_ALL_L10_CLEAR    0x23u /* All-4 Quests L10 Master Clear fanfare (Bank 1 $7110) */
+#define SND_BGM_ALL_L6_CLEAR     0x24u /* All-4 Quests L6 Clear fanfare (Bank 1 $710A) */
 #define SND_BGM_GAME_OVER        0x25u
 #define SND_BGM_QUEST_CLEAR      0x26u
 #define SND_STOP_BGM             0x2Cu /* Stops BGM ch 3..6 only (keeps SFX alive) */
@@ -95,6 +99,7 @@
 #define SND_SFX_QC_GOLD_COIN     0x5Fu /* Q2 Quest Clear 1-gold coin tally (Bank 1 $6D25) */
 #define SND_SFX_QC_GOLD_BAG      0x60u /* Q2 Quest Clear 10-gold bag tally (Bank 1 $6CCC) */
 #define SND_SFX_QC_ORB_PLACE     0x61u /* Q3 Quest Clear orb placement (Bank 1 $6E8C) */
+#define SND_SFX_CREST_PLACE      0x62u /* L6/L10 Crest Shrine emblem placement (Bank 1 $71D4) */
 #define SND_SFX_STAT_UP          0x63u /* Heal / Heal_B / Antidote / Attack / Defense */
 #define SND_SFX_STAT_DOWN        0x64u /* Equip drop stat decrement (Bank 1 $5DE3) */
 #define SND_SFX_HP_UP            0x65u /* MaxHP up ($12) */

@@ -452,7 +452,7 @@ def _build_mutated_gb_rom(
         "main.o", "core.o", "gfx_loader.o", "gfx_screens.o", "menu_logic.o", "menu_view.o",
         "dungeon_engine.o", "combat_monsters.o", "items_sram.o", "player_world.o",
         "game_turn.o", "cn_data.o", "cn_core.o", "sram_io.o", "dungeon_view.o",
-        "dungeon_overlay.o", "anim_gb.o", "anim_items_gb.o", "anim_trans_gb.o", "anim_clear_gb.o", "sound_gb.o", "model_layout.o",
+        "dungeon_overlay.o", "anim_gb.o", "anim_items_gb.o", "anim_trans_gb.o", "anim_clear_gb.o", "anim_ending_gb.o", "sound_gb.o", "model_layout.o",
         "assets_bank1.o", "assets_bank2.o", "assets_bank3.o", "assets_bank4.o",
         "assets_bank5.o", "assets_bank6.o", "assets_bank7.o",
     ]
@@ -976,9 +976,11 @@ def scenario_s4_natural_e2e_quest_and_game_over(
                 f"start_rng=0x{start_rng:04X}, inputs={len(inputs)}, floor={c.read_u8(layout.addr('current_floor'))}, hp={c.read_u8(layout.addr('stats.hp'))}",
             )
             rec.exact("S4a natural kills reached target 3/3", c.read_u8(layout.addr("dungeon.quest_progress")), 3)
-            # P5 fly-in & Bank 2 PCM have already settled on $C009=4; dismiss back to Guild
+            # P5 fly-in & Bank 2 PCM have already settled on $C009=4; press A -> P6 Result Certificate -> A (YES) -> Guild
             c.tick(20)
+            c.tap("a", 6, 80)
             c.tap("a", 6, 20)
+            th.wait_c_ready(c, layout, acceptable_scenes=(1,), min_ticks=3, max_frames=180, label="s4a_cert_yes_guild")
             rec.exact("S4a Quest Clear returned cleanly to SCENE_GUILD (1)", c.read_u8(layout.addr("scene")), 1)
             saved_sram = c.read_sram(0x200)
             rec.exact("S4a SRAM Monster unlocked_level advanced to L2", saved_sram[2] & 0x0F, 2)

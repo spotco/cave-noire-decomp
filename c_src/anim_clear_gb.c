@@ -227,7 +227,7 @@ static uint8_t qc_step_palette_fade(uint8_t is_fade_in, uint8_t c_lim) {
 static void qc_load_sky_screen(const GameModel *m) {
     uint8_t i;
     uint8_t qtype = m->quest.quest_type;
-    uint8_t level = (qtype >= 1u && qtype <= 4u) ? m->quest.selected_level[qtype - 1u] : 1u;
+    uint8_t level = m->quest.quest_level;
     uint8_t above = 0u;
 
     core_lcd_off();

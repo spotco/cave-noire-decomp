@@ -132,10 +132,11 @@ void gb_anim_record_combat_event(const CombatAnimEvent *ev, void *ctx) {
     }
 }
 
-/* Shared view-layer WRAM state for Bank 19 P5 Quest Clear fly-in & Q1 trophy parade. */
-AnimClearState g_clear_anim;
-uint8_t        g_qc_defeated_cnt;
-uint8_t        g_qc_defeated_mons[99];
+/* Shared view-layer WRAM state for Bank 19 P5 Quest Clear & Bank 20 P6 Ending. */
+AnimClearState  g_clear_anim;
+AnimEndingState g_end_anim;
+uint8_t         g_qc_defeated_cnt;
+uint8_t         g_qc_defeated_mons[99];
 
 static void record_defeated_mon(uint8_t cid) {
     if (cid != 0u && g_qc_defeated_cnt < 99u) {
@@ -916,12 +917,19 @@ void dv_prepare_dungeon_for_anim(const GameModel *m, uint8_t item_id) {
     core_lcd_on();
 }
 
-uint8_t gb_anim_try_start_scene(const GameModel *m, const CnStepResult *res) {
+uint8_t gb_anim_try_start_scene(const GameModel *m, const CnStepResult *res, uint8_t prev_run_outcome) {
     uint8_t saved = CURRENT_BANK;
     uint8_t started;
     if (res->scene == SCENE_DUNGEON && res->prev_scene != SCENE_DUNGEON) {
         g_qc_defeated_cnt = 0u;
         gb_anim_clear_reset_all();
+    }
+    if (res->prev_scene == SCENE_DUNGEON && res->scene == SCENE_GUILD &&
+        prev_run_outcome == RUN_CLEARED) {
+        SWITCH_ROM(CODE_BANK_ANIM_ENDING);
+        started = anim_ending_try_start(m, res, prev_run_outcome);
+        SWITCH_ROM(saved);
+        return started;
     }
     SWITCH_ROM(CODE_BANK_ANIM_TRANS);
     started = anim_trans_try_start_scene(m, res);
@@ -1009,6 +1017,13 @@ uint8_t gb_anim_tick(GameModel *m) {
         return ret;
     }
 
+    if (g_end_anim.active != 0u) {
+        SWITCH_ROM(CODE_BANK_ANIM_ENDING);
+        ret = anim_ending_tick(m);
+        SWITCH_ROM(saved);
+        return ret;
+    }
+
     SWITCH_ROM(CODE_BANK_ANIM);
     ret = anim_tick(m);
     SWITCH_ROM(saved);
@@ -1029,6 +1044,7 @@ void gb_anim_reset(void) {
     g_anim_ev_cnt              = 0u;
     g_item_anim.kind           = ITEM_ANIM_NONE;
     g_trans_anim.kind          = TRANS_ANIM_NONE;
+    g_end_anim.active          = 0u;
     if (g_clear_anim.active == 1u) {
         g_clear_anim.active = 0u;
     }
@@ -1048,6 +1064,7 @@ void gb_anim_reset(void) {
     g_vbl_clr_addr             = 0u;
     SCY_REG                    = 0u;
     SCX_REG                    = 0u;
+    WY_REG                     = 0x90u;
 }
 
 volatile uint8_t  g_vbl_pal_dirty;

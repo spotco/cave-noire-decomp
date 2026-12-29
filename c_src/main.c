@@ -113,6 +113,9 @@ void main(void) {
                     if ((af & ANIM_TICK_ENTER_GUILD) != 0u) {
                         gb_menu_view_enter_scene(&g_game);
                         last_bg_scene = g_game.scene;
+                        if (g_game.scene == SCENE_TITLE) {
+                            gb_sound_play(SND_BGM_TITLE);
+                        }
                     } else if ((af & ANIM_TICK_STAT_SETTLED) != 0u) {
                         g_game.dungeon.view_dirty = VIEW_DIRTY_NONE;
                     } else if ((af & ANIM_TICK_NEED_ROOM_REDRAW) != 0u ||
@@ -239,8 +242,8 @@ void main(void) {
                     if (res.scene != SCENE_DUNGEON) {
                         gb_anim_reset();
                         gb_anim_clear_reset_all();
-                        if (prev_run_outcome == RUN_GAME_OVER &&
-                            gb_anim_try_start_scene(&g_game, &res) != 0u) {
+                        if ((prev_run_outcome == RUN_GAME_OVER || prev_run_outcome == RUN_CLEARED) &&
+                            gb_anim_try_start_scene(&g_game, &res, prev_run_outcome) != 0u) {
                             sprev.anim_active = 1u;
                         } else {
                             gb_menu_view_enter_scene(&g_game);
@@ -261,7 +264,7 @@ void main(void) {
                 if (res.scene == SCENE_DUNGEON) {
                     gb_core_clear_view_dirty(&g_cn_game, VIEW_DIRTY_ALL);
                     last_bg_scene = res.scene;
-                    if (gb_anim_try_start_scene(&g_game, &res) != 0u) {
+                    if (gb_anim_try_start_scene(&g_game, &res, prev_run_outcome) != 0u) {
                         sprev.anim_active = 1u;
                     } else {
                         dungeon_view_enter(&g_game);

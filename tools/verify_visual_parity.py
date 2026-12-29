@@ -2433,6 +2433,7 @@ def scenario_v8_p3_transitions_and_ui_streams(rec: th.CheckRecorder) -> None:
                 (c_src_dir / bdir / "anim_items_gb.o", 17),
                 (c_src_dir / bdir / "anim_trans_gb.o", 18),
                 (c_src_dir / bdir / "anim_clear_gb.o", 19),
+                (c_src_dir / bdir / "anim_ending_gb.o", 20),
             )
             if not all(op.exists() for op, _ in obj_specs):
                 continue
@@ -2445,7 +2446,7 @@ def scenario_v8_p3_transitions_and_ui_streams(rec: th.CheckRecorder) -> None:
                         if 0x4000 <= a < 0x8000 and b != exp_bank:
                             cross_bank_bad.append((f"{prefix}:{op.name}", exp_bank, m.group(1), b, hex(a)))
         rec.exact(
-            "V8-0 Cross-Bank ROM Reference Audit (Banks 14-19 across built GBDK ROMs): 0 illegal cross-bank refs",
+            "V8-0 Cross-Bank ROM Reference Audit (Banks 14-20 across built GBDK ROMs): 0 illegal cross-bank refs",
             (audited_builds >= 2, len(cross_bank_bad)),
             (True, 0),
             f"audited_builds={audited_builds}, bad={cross_bank_bad[:4]}",
@@ -3742,6 +3743,378 @@ def scenario_v9_p5_quest_clear_flyin_and_parade(rec: th.CheckRecorder) -> None:
         )
 
 
+def scenario_v10_p6_certificates_shrine_and_ending(rec: th.CheckRecorder) -> None:
+    """V10: P6 Result Certificates ($C008=9, $C009=5..6, 8), L6/L10 Crest Shrine ($C009=7),
+    L6 Good Ending & L10 Master Ending + Staff Roll ($C008=11), LIVE 60 Hz BG Tile Animation
+    Mode 10 ($2201, $9320/$9330), SRAM unlock + Master Clear (0x0B) persistence, & 3 NCs.
+    """
+    print("\n=== V10: P6 Result Certificates, L6/L10 Crest Shrine, Master Ending, Staff Roll & Live Mode 10 ===")
+    lay = th.GameModelLayout.load()
+    syms = th.load_noi_symbols(th.C_DET_NOI_PATH)
+    end_anim_addr = syms["_g_end_anim"]
+    anim_active_addr = syms["_g_anim_active"]
+    sc_addr = lay.addr("scene")
+
+    def _fb(s: th.RomSession) -> np.ndarray:
+        return s._pb.screen.ndarray[:, :, :3].copy()
+
+    def _dpx(asm: th.RomSession, c: th.RomSession) -> int:
+        return int(np.any(_fb(asm) != _fb(c), axis=2).sum())
+
+    def _setup_to_settled_clear(
+        asm: th.RomSession,
+        c: th.RomSession,
+        qtype: int,
+        level: int,
+        other_unlocked: int,
+        avatar: int = 0,
+    ) -> None:
+        asm.write_sram(bytes(512))
+        c.write_sram(bytes(512))
+        th.boot_asm_to_guild(asm)
+        th.boot_c_to_guild(c, lay)
+        if avatar != 0:
+            asm.write_u8(0xC127, avatar)
+            c.write_u8(lay.addr("profile.avatar"), avatar)
+        asm.tap("a", 6, 40)
+        c.tap("a", 6, 25)
+        asm.replay([("a", 6, 25), ("a", 6, 35), ("a", 6, 45), ("a", 6, 45), ("wait", 260)])
+        c.replay([("a", 6, 20), ("a", 6, 25), ("a", 6, 25), ("a", 6, 25), ("wait", 240)])
+        asm.tap("a", 6, 2)
+        c.tap("a", 6, 2)
+        for _ in range(300):
+            if asm.read_u8(0xC008) == 8 and asm.read_u8(0xC009) == 1 and asm.read_u8(0xC100) == 2:
+                break
+            asm.tick(1)
+        th.wait_c_ready(c, lay, acceptable_scenes=(10,), acceptable_substates=(0, 1), min_ticks=3, max_frames=360, label="v10_b1f")
+        rid = c.read_u8(lay.addr("dungeon.active_room"))
+        pr = c.read_u8(lay.addr("dungeon.player_row"))
+        pc = c.read_u8(lay.addr("dungeon.player_col"))
+        tbase = asm.read_u16_le(0x2047 + rid * 2)
+        croom = lay.room_field_addr(rid - 1, "tiles")
+        asm.write_u8(0xC101, qtype)
+        asm.write_u8(0xC102, level)
+        c.write_u8(lay.addr("quest.quest_type"), qtype)
+        c.write_u8(lay.addr("quest.quest_level"), level)
+        for i in range(4):
+            if (i + 1) != qtype:
+                asm.write_u8(0xC160 + i, other_unlocked)
+                c.write_u8(lay.addr("quest.unlocked_level") + i, other_unlocked)
+        asm.write_u8(0xC103, 2)
+        for paddr in (0xC16A, 0xC128, 0xC16C, 0xC16F):
+            asm.write_u8(paddr, 3)
+        asm.write_u8(0xD201, 2)
+        asm.write_u8(0xD202, 2)
+        asm.write_u8(0xD203, 2)
+        asm.write_u8(tbase + pr * 32 + pc, 0x11)
+        c.write_u8(lay.addr("dungeon.quest_complete"), 1)
+        c.write_u8(lay.addr("dungeon.quest_progress"), 3)
+        c.write_u8(croom + pr * 10 + pc, 0x11)
+        asm.tap("a", 6, 1)
+        c.tap("a", 6, 1)
+        for _ in range(1100):
+            if asm.read_u8(0xC008) == 9 and asm.read_u8(0xC009) == 4:
+                break
+            asm.tick(1)
+        th.wait_c_ready(c, lay, acceptable_scenes=(10,), min_ticks=3, max_frames=1100, label="v10_qc_settled")
+
+    def _enter_cert_settled(asm: th.RomSession, c: th.RomSession) -> None:
+        asm.tap("a", 6, 1)
+        c.tap("a", 6, 1)
+        for _ in range(120):
+            if asm.read_u8(0xC009) == 6:
+                break
+            asm.tick(1)
+        for _ in range(120):
+            if c.read_u8(end_anim_addr + 1) == 3:
+                break
+            c.tick(1)
+        asm.tick(260)
+        c.tick(260)
+
+    with rec.scenario("v10_p6_certificates_shrine_and_ending", mandatory=True, min_assertions=12):
+        # V10-1a: Q1 L1 Certificate YES -> Guild + SRAM unlock persistence
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v10_q1l1_yes_a") as asm, th.RomSession(th.C_DET_ROM_PATH, "v10_q1l1_yes_c") as c:
+            _setup_to_settled_clear(asm, c, 1, 1, 1, avatar=0)
+            _enter_cert_settled(asm, c)
+            cert_fb_a = _fb(asm)
+            cert_fb_c = _fb(c)
+            d_cert = int(np.any(cert_fb_a != cert_fb_c, axis=2).sum())
+            asm.tap("a", 6, 40)
+            c.tap("a", 6, 40)
+            c_sram = c.read_sram(16)
+            rec.equiv(
+                "V10-1a Q1 L1 Result Certificate YES: 0/23,040 px -> Guild & SRAM Q1 unlocked=2",
+                (d_cert, asm.read_u8(0xC008) == 4, c.read_u8(sc_addr) == 1, c.read_u8(anim_active_addr) == 0, c_sram[2] & 0x0F),
+                (0, True, True, True, 2),
+                f"d_cert={d_cert}, c_sc={c.read_u8(sc_addr)}, sram_q1={c_sram[2] & 0x0F}",
+            )
+
+        # V10-1b: Q1 L1 Certificate NO cursor -> $C03D=$18 white fade -> Title
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v10_q1l1_no_a") as asm, th.RomSession(th.C_DET_ROM_PATH, "v10_q1l1_no_c") as c:
+            _setup_to_settled_clear(asm, c, 1, 1, 1, avatar=0)
+            _enter_cert_settled(asm, c)
+            asm.tap("right", 6, 10)
+            c.tap("right", 6, 10)
+            d_no_cur = _dpx(asm, c)
+            asm.tap("a", 6, 60)
+            c.tap("a", 6, 60)
+            rec.equiv(
+                "V10-1b Q1 L1 Result Certificate NO: 0/23,040 px cursor -> white fade -> Title",
+                (d_no_cur, asm.read_u8(0xC008) == 0, c.read_u8(sc_addr) == 0, c.read_u8(anim_active_addr) == 0),
+                (0, True, True, True),
+                f"d_no_cur={d_no_cur}, asm_c008={asm.read_u8(0xC008)}, c_sc={c.read_u8(sc_addr)}",
+            )
+
+        # V10-2: Q2 L6 Partial Clear -> Certificate -> Crest Presentation -> Shrine YES/NO -> Guild + SRAM unlock=7
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v10_q2l6_a") as asm, th.RomSession(th.C_DET_ROM_PATH, "v10_q2l6_c") as c:
+            _setup_to_settled_clear(asm, c, 2, 6, 1, avatar=0)
+            _enter_cert_settled(asm, c)
+            d_l6_cert = _dpx(asm, c)
+            asm.tap("a", 6, 10)
+            c.tap("a", 6, 10)
+            d_l6_crest = _dpx(asm, c)
+            asm.tap("a", 6, 1)
+            c.tap("a", 6, 1)
+            for _ in range(150):
+                if asm.read_u8(0xC152) == 3 and asm.read_u8(0xC039) == 0:
+                    break
+                asm.tick(1)
+            for _ in range(150):
+                if c.read_u8(end_anim_addr + 1) == 9:
+                    break
+                c.tick(1)
+            asm.tick(10)
+            c.tick(10)
+            d_l6_shrine = _dpx(asm, c)
+            asm.tap("a", 6, 40)
+            c.tap("a", 6, 40)
+            c_sram = c.read_sram(16)
+            rec.equiv(
+                "V10-2 Q2 L6 Partial Crest Shrine: Cert, Crest Pres & Shrine YES/NO all 0/23,040 px -> Guild (SRAM Q2=7)",
+                (d_l6_cert, d_l6_crest, d_l6_shrine, c.read_u8(sc_addr) == 1, c.read_u8(anim_active_addr) == 0, c_sram[3] & 0x0F),
+                (0, 0, 0, True, True, 7),
+                f"cert={d_l6_cert}, crest={d_l6_crest}, shrine={d_l6_shrine}, sram_q2={c_sram[3] & 0x0F}",
+            )
+
+        # V10-3: All-4 Q1 L6 Good Ending (Av0): Shrine All-4 Flash -> Walk-Down -> L6 Ending Card -> Title
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v10_l6end_a") as asm, th.RomSession(th.C_DET_ROM_PATH, "v10_l6end_c") as c:
+            _setup_to_settled_clear(asm, c, 1, 6, 7, avatar=0)
+            _enter_cert_settled(asm, c)
+            asm.tap("a", 6, 10)
+            c.tap("a", 6, 10)
+            asm.tap("a", 6, 1)
+            c.tap("a", 6, 1)
+            for _ in range(150):
+                if asm.read_u8(0xC152) == 2 and asm.read_u8(0xC039) == 0:
+                    break
+                asm.tick(1)
+            for _ in range(150):
+                if c.read_u8(end_anim_addr + 1) == 8:
+                    break
+                c.tick(1)
+            for _ in range(20):
+                if asm.read_u8(0xFF47) == 0xE4:
+                    break
+                asm.tick(1)
+            for _ in range(20):
+                if c.read_u8(0xFF47) == 0xE4:
+                    break
+                c.tick(1)
+            d_l6_all4_shrine = _dpx(asm, c)
+            asm.tap("a", 6, 1)
+            c.tap("a", 6, 1)
+            for _ in range(80):
+                if asm.read_u8(0xC008) == 11 and asm.read_u8(0xC009) == 2:
+                    break
+                asm.tick(1)
+            for _ in range(80):
+                if c.read_u8(end_anim_addr + 1) == 12:
+                    break
+                c.tick(1)
+            asm.tick(40)
+            c.tick(40)
+            d_l6_walk = _dpx(asm, c)
+            for _ in range(8500):
+                if asm.read_u8(0xC009) == 9:
+                    break
+                asm.tick(1)
+            for _ in range(8500):
+                if c.read_u8(end_anim_addr + 1) == 20:
+                    break
+                c.tick(1)
+            asm.tick(20)
+            c.tick(20)
+            d_l6_card = _dpx(asm, c)
+            rec.equiv(
+                "V10-3 All-4 L6 Good Ending (Av0): All-4 Shrine, Walk-Down & L6 Ending Card all 0/23,040 px",
+                (d_l6_all4_shrine, d_l6_walk, d_l6_card),
+                (0, 0, 0),
+                f"shrine={d_l6_all4_shrine}, walk={d_l6_walk}, card={d_l6_card}",
+            )
+
+        # V10-4: All-4 Q4 L10 Master Clear (Av1) -> Master Cert ('M') -> Master Shrine -> Walk-Down +
+        #        LIVE 60 Hz Mode 10 ($9320/$9330) -> Staff Roll (5 checkpoints) -> Master Card -> Title + SRAM 0x0B!
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v10_l10end_a") as asm, th.RomSession(th.C_DET_ROM_PATH, "v10_l10end_c") as c:
+            _setup_to_settled_clear(asm, c, 4, 10, 11, avatar=1)
+            _enter_cert_settled(asm, c)
+            d_m_cert = _dpx(asm, c)
+            asm.tap("a", 6, 10)
+            c.tap("a", 6, 10)
+            d_m_crest = _dpx(asm, c)
+            asm.tap("a", 6, 1)
+            c.tap("a", 6, 1)
+            for _ in range(150):
+                if asm.read_u8(0xC152) == 2 and asm.read_u8(0xC039) == 0:
+                    break
+                asm.tick(1)
+            for _ in range(150):
+                if c.read_u8(end_anim_addr + 1) == 8:
+                    break
+                c.tick(1)
+            for _ in range(20):
+                if asm.read_u8(0xFF47) == 0xE4:
+                    break
+                asm.tick(1)
+            for _ in range(20):
+                if c.read_u8(0xFF47) == 0xE4:
+                    break
+                c.tick(1)
+            shrine_m_fb_a = _fb(asm)
+            shrine_m_fb_c = _fb(c)
+            d_m_shrine = int(np.any(shrine_m_fb_a != shrine_m_fb_c, axis=2).sum())
+            rec.equiv(
+                "V10-4a All-4 Q4 L10 Master Cert ('M'), Crest Pres & Master Shrine (Av1): 0/23,040 px",
+                (d_m_cert, d_m_crest, d_m_shrine),
+                (0, 0, 0),
+                f"cert={d_m_cert}, crest={d_m_crest}, shrine={d_m_shrine}",
+            )
+
+            # Enter Master Ending ($C008=11)
+            asm.tap("a", 6, 1)
+            c.tap("a", 6, 1)
+            for _ in range(80):
+                if asm.read_u8(0xC008) == 11 and asm.read_u8(0xC009) == 2:
+                    break
+                asm.tick(1)
+            for _ in range(80):
+                if c.read_u8(end_anim_addr + 1) == 12:
+                    break
+                c.tick(1)
+            asm.tick(40)
+            c.tick(40)
+            d_m_walk0 = _dpx(asm, c)
+            rec.equiv("V10-4b Master Ending Walk-Down Pause + L10 Speech Bubble (Av1): 0/23,040 px", d_m_walk0, 0)
+
+            # Advance to Mode 10 Walk-Down start and verify EXACT 60 Hz VBlank cadence on $9320/$9330!
+            for _ in range(60):
+                if asm.read_u8(0xC001) == 7:
+                    break
+                asm.tick(1)
+            for _ in range(60):
+                if c.read_u8(end_anim_addr + 1) == 13:
+                    break
+                c.tick(1)
+            a_9320, c_9320, a_9330, c_9330 = [], [], [], []
+            for _ in range(80):
+                asm.tick(1)
+                c.tick(1)
+                a_9320.append(bytes(asm.read_u8(0x9320 + k) for k in range(16)))
+                c_9320.append(bytes(c.read_u8(0x9320 + k) for k in range(16)))
+                a_9330.append(bytes(asm.read_u8(0x9330 + k) for k in range(16)))
+                c_9330.append(bytes(c.read_u8(0x9330 + k) for k in range(16)))
+            a_t9320 = [i for i in range(1, 80) if a_9320[i] != a_9320[i - 1]]
+            c_t9320 = [i for i in range(1, 80) if c_9320[i] != c_9320[i - 1]]
+            a_t9330 = [i for i in range(1, 80) if a_9330[i] != a_9330[i - 1]]
+            c_t9330 = [i for i in range(1, 80) if c_9330[i] != c_9330[i - 1]]
+            rec.equiv(
+                "V10-4c LIVE BG Tile Animation Mode 10 ($2201, $9320/$9330): exact VBlank toggle frames & tile bytes (FRAME-LOCKED-CADENCE)",
+                (a_t9320 == c_t9320 and len(a_t9320) >= 8, a_t9330 == c_t9330 and len(a_t9330) >= 8, set(a_9320) == set(c_9320), set(a_9330) == set(c_9330)),
+                (True, True, True, True),
+                f"$9320 ASM={a_t9320} C={c_t9320}; $9330 ASM={a_t9330} C={c_t9330}",
+            )
+
+            # Advance to Staff Roll ($C009=4 / stage=16) and verify 5 credit scroll checkpoints at 0/23,040 px!
+            for _ in range(1200):
+                if asm.read_u8(0xC009) == 4:
+                    break
+                asm.tick(1)
+            for _ in range(1200):
+                if c.read_u8(end_anim_addr + 1) == 16:
+                    break
+                c.tick(1)
+            roll_diffs = {}
+            for target_row in (0x04, 0x12, 0x25, 0x41, 0x57):
+                while asm.read_u8(0xC03A) < target_row:
+                    asm.tick(1)
+                while c.read_u8(end_anim_addr + 10) < target_row:
+                    c.tick(1)
+                asm.tick(4)
+                c.tick(4)
+                roll_diffs[hex(target_row)] = _dpx(asm, c)
+            rec.equiv(
+                "V10-4d Master Ending Staff Roll (5 scroll checkpoints across Bank 3 $7B32 credits): 0/23,040 px",
+                all(v == 0 for v in roll_diffs.values()),
+                True,
+                f"roll_diffs={roll_diffs}",
+            )
+
+            # Advance to Master Ending Card ($C009=9 / stage=20) -> 0/23,040 px -> A dismiss -> Title + SRAM 0x0B intact!
+            for _ in range(2500):
+                if asm.read_u8(0xC009) == 9:
+                    break
+                asm.tick(1)
+            for _ in range(2500):
+                if c.read_u8(end_anim_addr + 1) == 20:
+                    break
+                c.tick(1)
+            asm.tick(20)
+            c.tick(20)
+            d_m_card = _dpx(asm, c)
+            asm.tap("a", 6, 80)
+            c.tap("a", 6, 80)
+            c_sram_end = c.read_sram(16)
+            rec.equiv(
+                "V10-4e Master Ending Card (Av1) 0/23,040 px -> A dismiss -> Title & SRAM Q4 Master Clear 0x0B persisted",
+                (d_m_card, asm.read_u8(0xC008) == 0, c.read_u8(sc_addr) == 0, c.read_u8(anim_active_addr) == 0, c_sram_end[5] & 0x0F),
+                (0, True, True, True, 0x0B),
+                f"card={d_m_card}, asm_c008={asm.read_u8(0xC008)}, c_sc={c.read_u8(sc_addr)}, sram_q4=0x{c_sram_end[5] & 0x0F:02X}",
+            )
+
+        # Mandatory Negative Controls for V10:
+        # V10-NC1: Blanking Certificate text/name area [y=16..63, x=16..111] MUST FAIL!
+        cert_blank = cert_fb_c.copy()
+        cert_blank[16:64, 16:112] = 255
+        d_nc1 = int(np.any(cert_fb_a != cert_blank, axis=2).sum())
+        rec.exact(
+            "V10-NC1 Negative Control (blanking Certificate text/name [16:64, 16:112]): FAILS with >100 differing pixels",
+            d_nc1 > 100,
+            True,
+            f"d_nc1={d_nc1}",
+        )
+
+        # V10-NC2: Blanking Shrine newly-placed Q4 crest at VRAM $98EB (tile col 11..12, row 7..8 -> y=56..71, x=88..103) MUST FAIL!
+        shrine_no_crest = shrine_m_fb_c.copy()
+        shrine_no_crest[56:72, 88:104] = 255
+        d_nc2 = int(np.any(shrine_m_fb_a != shrine_no_crest, axis=2).sum())
+        rec.exact(
+            "V10-NC2 Negative Control (omitting Shrine newly-placed Q4 crest [56:72, 88:104]): FAILS with >16 differing pixels",
+            d_nc2 > 16,
+            True,
+            f"d_nc2={d_nc2}",
+        )
+
+        # V10-NC3: Freezing Mode 10 $9320 tile stream (0 toggles) MUST FAIL Mode 10 cadence check!
+        frozen_9320 = [c_9320[0]] * len(c_9320)
+        frozen_t = [i for i in range(1, 80) if frozen_9320[i] != frozen_9320[i - 1]]
+        rec.exact(
+            "V10-NC3 Negative Control (frozen Mode 10 $9320 tile stream): FAILS cadence parity check",
+            (frozen_t == a_t9320, len(frozen_t)),
+            (False, 0),
+            f"frozen_t={frozen_t} vs asm={a_t9320}",
+        )
+
+
 def main() -> int:
     layout = th.GameModelLayout.load()
     rec = th.CheckRecorder(SUITE_NAME)
@@ -3754,6 +4127,7 @@ def main() -> int:
     scenario_v7_p2_spell_item_and_fairy_streams(rec)
     scenario_v8_p3_transitions_and_ui_streams(rec)
     scenario_v9_p5_quest_clear_flyin_and_parade(rec)
+    scenario_v10_p6_certificates_shrine_and_ending(rec)
     return rec.finish()
 
 

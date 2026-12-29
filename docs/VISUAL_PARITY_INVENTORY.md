@@ -85,7 +85,7 @@ In ASM, the live dungeon main loop runs on a 2-VBlank split (`$C025` in `jr_000_
 | Theme Tile Anim Mode 3 (Theme 3 `$93F0` + `$9400` 8-bit rot) | `Call_000_2124` (even ticks at 30 Hz) | `16` VBlanks / step (`64`f `$93F0`, `128`f `$9400`) | `16` VBlanks / step (`64`f `$93F0`, `128`f `$9400`) | **`FRAME-LOCKED-CADENCE`** |
 | Theme Tile Anim Mode 4 (Theme 2 `$93F0`, 4-frame) | `Call_000_217d` (even ticks at 30 Hz) | `8` VBlanks / step (`32`f cycle) | `8` VBlanks / step (`32`f cycle) | **`FRAME-LOCKED-CADENCE`** |
 | Theme Tile Anim Modes 6–9 (Themes 0–3 `$9480`/`$9310`/`$94F0`/`$9500`, 8-entry pulse) | `Call_000_21bf..$21e3` (`(++c25c >> 2) & 7` at 15 Hz) | `16` VBlanks / step (`128`f cycle) | `16` VBlanks / step (`128`f cycle) | **`FRAME-LOCKED-CADENCE`** |
-| Theme Tile Anim Mode 10 (`$9320` + `$9330` at `$D720+off`) | `Call_000_2201` (Ending-only in ASM; never used in dungeon rooms; fixed `$D720` offset for `$9330`) | `32` VBlanks (disassembly, unmeasured live) | `32` VBlanks (code-verified, unmeasured live) | **`NOT-MEASURED-LIVE`** (code-verified only; Ending-only in ASM) |
+| Theme Tile Anim Mode 10 (`$9320` + `$9330` at `$D720+off`, Ending Walk-Down `$C001=7`) | `Call_000_2201` (60 Hz VBlank alternation during `$C008=11, $C009=2`) | `8` VBlanks / step (`16`f half-period on `$9320`/`$9330`, frames `[6,14,22,...]` & `[7,15,23,...]`) | `8` VBlanks / step (exact VBlank-for-VBlank match `0f` lag via `end_queue_mode10_vbl`) | **`FRAME-LOCKED-CADENCE`** (`V10-4c` + `V10-NC3`) |
 | Monster 2-Frame Idle Toggle | Bank 1 `Call_001_4bb5` (30 Hz bit 4) | `32` VBlanks half-period (`64`f cycle) | `32` VBlanks half-period (`64`f cycle) | **`FRAME-LOCKED-CADENCE`** |
 | Targeting / Aim Reticule Blink (`$2C`/`$2E`) | Bank 1 `$580F` (30 Hz bit 3) | `16` VBlanks half-period (`32`f cycle) | `16` VBlanks half-period (`32`f cycle) | **`FRAME-LOCKED-CADENCE`** |
 | Quest Select & Level Select 4-Corner Bracket Blink (`0x16`, arrow `0x1C/0x1E` solid) | Bank 1 `$5F7D` (60 Hz bit 4) | `16` VBlanks half-period (`32`f cycle) | `16` VBlanks half-period (`32`f cycle) | **`FRAME-LOCKED-CADENCE`** |
@@ -155,6 +155,19 @@ Verified frame-by-frame across every active VBlank (`tools/frame_stream.py` + `v
 
 ---
 
+## 4f. P6 Result Certificates, L6/L10 Crest Shrine, Master Ending & Staff Roll (`PIXEL-EXACT` & `FRAME-LOCKED-CADENCE`)
+
+Verified live against `src/asm_deterministic.gb` (`verify_visual_parity.py` V10 + `V8-0` Cross-Bank ROM Reference Audit across Banks 14–20 + `audio_parity` A6-7/A6-8 + 3 mandatory negative controls `V10-NC1..NC3`):
+
+| Sequence | ASM Provenance | C Implementation (`c_src/anim_ending_gb.c`, Bank 20) | Classification | Verified Coverage |
+| --- | --- | --- | --- | --- |
+| **Post-Dismiss Result / Continue Certificate (`$C008=9, $C009=5..6, 8`)** | Bank 0 `$098E–$09E6`, `$1DA9`, `$156F`, `$1514`; Bank 1 `$70BF–$7150` (`C=6` fade-out/in, Bank 3 `$6FE5` 27-sprite OAM + level `'1'..'M'` + centered player name, Guildmaster mouth cycle `$7092`, `0x0F` Guild BGM or `0x24`/`0x23` all-4 L6/L10 fanfare, `CONTINUE? YES` `0x35`→Guild / `NO` `$C03D=$18`+`C=6`→Title) | `END_STAGE_CERT_FADEOUT` → `END_STAGE_CERT_FADEIN` → `END_STAGE_CERT_WAIT` → `END_STAGE_NO_FADEOUT` | **`PIXEL-EXACT`** | `V10-1a` Q1 L1 YES (`0/23,040 px`, SRAM `L2`), `V10-1b` Q1 L1 NO cursor (`0/23,040 px` → Title), `V10-2` Q2 L6, `V10-4a` Q4 L10 `'M'`, `V10-NC1`, `audio_parity` A6-7 |
+| **Level 6 & Level 10 Crest Presentation & Crest Shrine (`$C008=9, $C009=7`)** | Bank 1 `$7151–$728F`, Bank 0 `$1E00`, `$150B` (Crest icon `$7055` + `WY=$70`; Shrine BG `$6CF5`/Win `$6DE0`, centered name `$9C05`, L6/L10 rank banner `$6F38`/`$6F42`, L10 center emblem `$98E9`, existing quests' crests, 64f → new crest + `0x62` SFX → 32f → YES/NO cursor or all-4 `WY=$68` BGP shimmer flash) | `END_STAGE_CREST_WAIT` → `END_STAGE_SHRINE_WAIT1/2` → `END_STAGE_SHRINE_CURSOR` / `END_STAGE_SHRINE_FLASH` | **`PIXEL-EXACT`** | `V10-2` Q2 L6 partial (`0/23,040 px`, SRAM `L7`), `V10-3` Q1 L6 all-4 (`0/23,040 px`), `V10-4a` Q4 L10 all-4 (`0/23,040 px`), `V10-NC2`, `audio_parity` A6-8 (`0x23`/`0x62`) |
+| **L6 Good Ending & L10 Master Ending Walk-Down + Live Mode 10 (`$C008=11, $C009=0..2`)** | Bank 0 `$0A48–$0A85`, `$1E25`, `$2201`; Bank 1 `$7290–$7357` (`C=2` fade, Bank 3 `$782F`/`$7992` + L10 speech bubble `$708D`, **LIVE 60 Hz BG Tile Animation Mode 10** `$9320`/`$9330`, hero walk `Y=$40→$A8`, `$C03D=$30` fade at `$90`, `C=6` fade-out) | `END_STAGE_END_FADEOUT0` → `END_STAGE_END_WALK_FOUT` (`end_queue_mode10_vbl` via Bank-0 VBlank slot) | **`PIXEL-EXACT`** & **`FRAME-LOCKED-CADENCE`** | `V10-3` L6 Av0 (`0/23,040 px`), `V10-4b` L10 Av1 + bubble (`0/23,040 px`), `V10-4c` Mode 10 exact VBlank frames (`[6,14,22,...]` / `[7,15,23,...]`), `V10-NC3`, `audio_parity` A6-8 (`$30`) |
+| **Staff Roll & L6/L10 Ending Cards (`$C008=11, $C009=3..10`)** | Bank 0 `$0A86–$0ADB`, `$1E41`, `$1E5C`, `$1603`, `$16E7`; Bank 1 `$7358–$741D` (`0x22` Ending BGM, Bank 3 `$7B32` credits via `$0EB1`, `$C03D=$23` at row `$5C`, `0x18` Fin at `Y=$40`, `C=$0C` fade, L6/L10 Ending Card w/ cloud/sparkle scroll, 448f or `A` dismiss → Title) | `END_STAGE_END_ROLL_FIN` → `END_STAGE_END_CARD_FOUT1` (`end_try_draw_staff_roll_entry`, SRAM `0x0B` preserved) | **`PIXEL-EXACT`** | `V10-3` L6 Card Av0 (`0/23,040 px`), `V10-4d` Staff Roll 5 checkpoints (`0/23,040 px`), `V10-4e` L10 Card Av1 (`0/23,040 px`, SRAM `0x0B`), `audio_parity` A6-8 (`0x22`/`$23`/`0x18`) |
+
+---
+
 ## 5. Documented Original-ROM Quirks & Strictly Bounded Exceptions (`DOCUMENTED-EXCEPTION`)
 
 1. **Warp-Absent VRAM `$9497` Quirk (`Call_000_2a46` / `Call_000_2a6c`):**
@@ -186,7 +199,6 @@ Verified frame-by-frame across every active VBlank (`tools/frame_stream.py` + `v
 
 ## 6. Explicitly Non-Compared Transient Cutscenes (`NOT-COMPARED`)
 
-The following transient, non-interactive cutscenes remain explicitly disclosed as `NOT-COMPARED` (P1 melee/monster combat & death, P2 spell/item & Fairy Rescue orbit, P3 screen transitions/banners/hazards/stat popups, AND P5 Quest Clear sky fly-in & Q1 cycling Monster Trophy Parade are now ported and verified `FRAME-STREAM-EXACT` in Sections 4b–4e; only P4 and P6 remain on the roadmap):
+The following transient, non-interactive cutscene remains explicitly disclosed as `NOT-COMPARED` (P1 melee/monster combat & death, P2 spell/item & Fairy Rescue orbit, P3 screen transitions/banners/hazards/stat popups, P5 Quest Clear sky fly-in & Q1 cycling Monster Trophy Parade, AND P6 Result Certificates, L6/L10 Crest Shrine, L6/L10 Endings, Staff Roll & live Mode 10 are now ported and verified in Sections 4b–4f; only P4 remains on the roadmap):
 
 - **Konami Boot Logo & Pre-Title Crawl (`$C008=0, $C009=0..1` and `$C008=1, $C009=0..1`, P4):** C boots directly to the settled Cave Noire Title Screen (`$C008=1, $C009=2..4`, which IS verified `0 / 23,040 px` `PIXEL-EXACT`).
-- **Post-Dismiss Quest Clear Result Certificate (`$C008=9, $C009=5..6`, `"CONTINUE? YES/NO"`, `0x62` SFX, `$C03D=$18` NO fade) & Master-Clear Ending / Staff Roll (`$C008=$0B`, P6):** Pressing `A` on the settled `$C008=9, $C009=4` Quest Clear screen returns directly to Guild in C.
