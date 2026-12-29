@@ -28,6 +28,26 @@ static const uint8_t FIRE_SPELL_DAMAGE[10]  = { 12u, 12u, 12u, 12u, 12u, 13u, 13
 static const int8_t FACE_DR[4] = {  0,  0, -1,  1 };
 static const int8_t FACE_DC[4] = {  1, -1,  0,  0 };
 
+/* Single non-inline Bank 10 helper (avoids SDCC static-inline code bloat across banks). */
+static void items_refresh_crack_warning(DungeonState *d) {
+    int16_t nr, nc;
+    uint8_t f;
+    if (d == NULL || d->active_room < 1u || d->active_room > d->room_count) {
+        return;
+    }
+    f  = (uint8_t)(d->player_facing & 3u);
+    nr = (int16_t)d->player_row + (int16_t)FACE_DR[f];
+    nc = (int16_t)d->player_col + (int16_t)FACE_DC[f];
+    d->warning_flags &= (uint8_t)(~WORLD_WARN_CRACK_AHEAD);
+    if (nr >= 0 && nr < (int16_t)DUNGEON_ROOM_ROWS &&
+        nc >= 0 && nc < (int16_t)DUNGEON_ROOM_COLS) {
+        uint8_t t = d->rooms[d->active_room - 1u].tiles[(uint8_t)nr][(uint8_t)nc];
+        if (t == TILE_CRACK || t == TILE_CRACK_RAW) {
+            d->warning_flags |= WORLD_WARN_CRACK_AHEAD;
+        }
+    }
+}
+
 /* Exact Bank 1 $55DD Orb ($07) floor-scan priority list: (item_id, result_code). */
 static const uint8_t ORB_SCAN_TABLE[9][2] = {
     { ITEM_ORB,      0x07u },
@@ -652,6 +672,7 @@ void item_use_slot(
                 uint8_t nf = 0u, nr = 0u, nc = 0u;
                 if (find_adjacent_matching_tile(m, TILE_FLOOR, m->dungeon.player_facing, &nf, &nr, &nc)) {
                     m->dungeon.player_facing  = nf;
+                    items_refresh_crack_warning(&m->dungeon);
                     m->combat.pending_item_id = ITEM_STAIRS;
                     m->combat.cursor_row      = nr;
                     m->combat.cursor_col      = nc;
@@ -667,6 +688,7 @@ void item_use_slot(
                 uint8_t nf = 0u, nr = 0u, nc = 0u;
                 if (find_adjacent_matching_tile(m, TILE_FAIRY_CAGE, m->dungeon.player_facing, &nf, &nr, &nc)) {
                     m->dungeon.player_facing  = nf;
+                    items_refresh_crack_warning(&m->dungeon);
                     m->combat.pending_item_id = ITEM_KEY;
                     m->combat.cursor_row      = nr;
                     m->combat.cursor_col      = nc;
@@ -937,6 +959,7 @@ void item_step_adj_item(
         m->combat.pending_item_id = ITEM_NONE;
         m->combat.substate        = SUBSTATE_EXPLORE;
         d->view_dirty            |= VIEW_DIRTY_HUD;
+        items_refresh_crack_warning(d);
         return;
     }
 
@@ -956,6 +979,7 @@ void item_step_adj_item(
             nc >= 0 && nc < (int16_t)DUNGEON_ROOM_COLS &&
             rm->tiles[(uint8_t)nr][(uint8_t)nc] == TILE_FLOOR) {
             d->player_facing     = f;
+            items_refresh_crack_warning(d);
             m->combat.cursor_row = (uint8_t)nr;
             m->combat.cursor_col = (uint8_t)nc;
         }
@@ -979,6 +1003,7 @@ void item_step_adj_item(
         d->turn_count++;
         d->view_dirty |= (VIEW_DIRTY_ROOM | VIEW_DIRTY_HUD);
         d->last_world_event = WORLD_EVENT_ITEM_USED;
+        items_refresh_crack_warning(d);
         out->code = ITEM_RES_DONE;
         return;
     }
@@ -1019,6 +1044,7 @@ void item_step_adj_item(
         if (d->player_facing == FACING_DOWN) {
             d->player_facing = FACING_RIGHT;
         }
+        items_refresh_crack_warning(d);
         if (m->quest.quest_type == QUEST_FAIRY && d->quest_progress < 99u) {
             d->quest_progress++;
         }

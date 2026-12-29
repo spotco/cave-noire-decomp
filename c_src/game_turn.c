@@ -18,6 +18,26 @@
 static const int8_t TFACE_DR[4] = {  0,  0, -1,  1 };
 static const int8_t TFACE_DC[4] = {  1, -1,  0,  0 };
 
+/* Single non-inline Bank 12 helper (avoids SDCC static-inline code bloat across banks). */
+static void refresh_crack_warning_local(DungeonState *d) {
+    int16_t nr, nc;
+    uint8_t f;
+    if (d == NULL || d->active_room < 1u || d->active_room > d->room_count) {
+        return;
+    }
+    f  = (uint8_t)(d->player_facing & 3u);
+    nr = (int16_t)d->player_row + (int16_t)TFACE_DR[f];
+    nc = (int16_t)d->player_col + (int16_t)TFACE_DC[f];
+    d->warning_flags &= (uint8_t)(~WORLD_WARN_CRACK_AHEAD);
+    if (nr >= 0 && nr < (int16_t)DUNGEON_ROOM_ROWS &&
+        nc >= 0 && nc < (int16_t)DUNGEON_ROOM_COLS) {
+        uint8_t t = d->rooms[d->active_room - 1u].tiles[(uint8_t)nr][(uint8_t)nc];
+        if (t == TILE_CRACK || t == TILE_CRACK_RAW) {
+            d->warning_flags |= WORLD_WARN_CRACK_AHEAD;
+        }
+    }
+}
+
 static bool extract_dir(uint8_t pressed, uint8_t *out_facing) {
     if (pressed & INPUT_RIGHT) { *out_facing = FACING_RIGHT; return true; }
     if (pressed & INPUT_LEFT)  { *out_facing = FACING_LEFT;  return true; }
@@ -236,6 +256,7 @@ static void apply_item_effect_result(
             if (ops->clear_monsters_room != NULL) {
                 (void)ops->clear_monsters_room(m, ops->rom);
             }
+            refresh_crack_warning_local(&m->dungeon);
             run_inplace_post_turn(m, ops);
             break;
 
@@ -380,6 +401,7 @@ static bool try_auto_target_adjacent_monster(GameModel *m, const GameTurnOps *op
         }
 
         d->player_facing              = f;
+        refresh_crack_warning_local(d);
         m->combat.substate            = SUBSTATE_TARGET_ADJ;
         m->combat.auto_target_pending = 1u;
         m->combat.target_kind         = TARGET_MONSTER;
@@ -456,6 +478,7 @@ WorldEvent game_turn_step(GameModel *m, uint8_t pressed_input, const GameTurnOps
             uint8_t kind = 0u, tslot = 0u, tr = 0u, tc = 0u;
             if (probe_adjacent_target(m, f, ops, &kind, &tslot, &tr, &tc)) {
                 d->player_facing      = f;
+                refresh_crack_warning_local(d);
                 m->combat.target_kind = kind;
                 m->combat.target_slot = tslot;
                 m->combat.cursor_row  = tr;
@@ -497,6 +520,7 @@ WorldEvent game_turn_step(GameModel *m, uint8_t pressed_input, const GameTurnOps
             m->combat.auto_target_pending = 0u;
             m->combat.target_kind         = TARGET_NONE;
             d->last_world_event           = WORLD_EVENT_NONE;
+            refresh_crack_warning_local(d);
             /* Exact Bank 0 $3C3E vs $3C32: cancelling $C125=7 finishes the step's turn
              * (including deferred $0B9B crumble collapse + $0BAD landing terrain);
              * cancelling manual $C125=6 returns to EXPLORE without consuming a turn.
@@ -685,6 +709,9 @@ WorldEvent game_turn_step(GameModel *m, uint8_t pressed_input, const GameTurnOps
         if (ops->step_adj != NULL) {
             ItemEffectResult res;
             ops->step_adj(m, pressed_input, &res);
+            if (m->combat.substate == SUBSTATE_EXPLORE) {
+                refresh_crack_warning_local(d);
+            }
             if (res.code != ITEM_RES_NONE) {
                 apply_item_effect_result(m, &res, ops);
                 return (WorldEvent)d->last_world_event;
@@ -774,6 +801,7 @@ WorldEvent game_turn_step(GameModel *m, uint8_t pressed_input, const GameTurnOps
             if (probe_adjacent_target(m, f, ops, &kind, &tslot, &tr, &tc)) {
                 m->ui.frame_ticks++;
                 d->player_facing = f;
+                refresh_crack_warning_local(d);
                 if (m->combat.active_buff == BUFF_CLOAK) {
                     /* Exact Bank 0 $34DD -> $34FF: Cloak bumping monster/chest passes 1 turn */
                     d->turn_count++;

@@ -357,6 +357,15 @@ def build_default_suite_specs() -> tuple[SuiteSpec, ...]:
             require_scenarios=True,
             requires_suites=("gbdk_c_build", "asm_det_build", "gbdk_c_det_build"),
         ),
+        SuiteSpec(
+            name="curated_replays",
+            tier="REPLAYS+BUGS+NC",
+            summary_kind="check_recorder",
+            fast_skip=True,
+            recorder_name="curated_replays",
+            require_scenarios=True,
+            requires_suites=("asm_det_build", "gbdk_c_det_build"),
+        ),
     )
 
 
@@ -809,6 +818,7 @@ def build_default_runners(seed: str, stress: int) -> dict[str, Callable[[], tupl
         "visual_parity": sub([sys.executable, str(TOOLS_DIR / "verify_visual_parity.py")], REPO_ROOT),
         "audio_parity": sub([sys.executable, str(TOOLS_DIR / "verify_audio_parity.py")], REPO_ROOT),
         "ai_player": sub([sys.executable, str(TOOLS_DIR / "verify_ai_player.py")], REPO_ROOT),
+        "curated_replays": sub([sys.executable, str(TOOLS_DIR / "verify_curated_replays.py")], REPO_ROOT),
     }
 
 

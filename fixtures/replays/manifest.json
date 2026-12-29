@@ -1,0 +1,479 @@
+{
+  "schema_version": 1,
+  "origin_commit": "f183256e44fe09cfe802c4e5f407f03013eddcd4",
+  "rom_identities": {
+    "asm_det_sha256": "43ada72c4ebb6e020c9030784c5acf39144cd2561bd0a04488a31db08e44f251",
+    "c_det_sha256": "dae0c189508aeb9b9cf87fbe38931b0fcb8ebfb442a1cac0dc49273fe8dd6d64",
+    "c_det_noi_sha256": "c321a3840ccb968accaa965e5948725c59a9a80c6aca4c621e0dfca6af2e7d97",
+    "layout_version": 9,
+    "layout_struct_size": 2018
+  },
+  "summary": {
+    "total_fixtures": 21,
+    "gate_fixtures": 13,
+    "extended_fixtures": 8,
+    "bug_regression_fixtures": 6,
+    "total_gate_steps": 1475,
+    "total_extended_steps": 1188,
+    "total_all_steps": 2663
+  },
+  "fixtures": [
+    {
+      "fixture_id": "play_q1_monster_l2_s1991",
+      "file": "play_q1_monster_l2_s1991.json",
+      "tier": "gate",
+      "category": "long_playthrough",
+      "seed": "0x1991",
+      "quest_sequence": [
+        {
+          "quest": 1,
+          "level": 2
+        }
+      ],
+      "step_count": 88,
+      "final_scene": "CLEARED",
+      "final_rng_state": "0x048A",
+      "total_rng_calls": 46,
+      "quests_cleared": 1,
+      "game_overs": 0,
+      "max_floor_reached": 3,
+      "description": "Representative Q1 Monster L2 clear (seed 0x1991, 3 floors, 6 rooms, chests/warps/spells/combat, unlocked L2 SRAM)"
+    },
+    {
+      "fixture_id": "play_q2_gold_l1_s1991",
+      "file": "play_q2_gold_l1_s1991.json",
+      "tier": "gate",
+      "category": "long_playthrough",
+      "seed": "0x1991",
+      "quest_sequence": [
+        {
+          "quest": 2,
+          "level": 1
+        }
+      ],
+      "step_count": 83,
+      "final_scene": "CLEARED",
+      "final_rng_state": "0x0E3D",
+      "total_rng_calls": 36,
+      "quests_cleared": 1,
+      "game_overs": 0,
+      "max_floor_reached": 3,
+      "description": "Representative Q2 Gold L1 clear (seed 0x1991, 3 floors, chests/gold/warps/spells/combat, blank SRAM)"
+    },
+    {
+      "fixture_id": "play_q3_orb_l1_s0105",
+      "file": "play_q3_orb_l1_s0105.json",
+      "tier": "gate",
+      "category": "long_playthrough",
+      "seed": "0x0105",
+      "quest_sequence": [
+        {
+          "quest": 3,
+          "level": 1
+        }
+      ],
+      "step_count": 75,
+      "final_scene": "CLEARED",
+      "final_rng_state": "0x02E4",
+      "total_rng_calls": 31,
+      "quests_cleared": 1,
+      "game_overs": 0,
+      "max_floor_reached": 3,
+      "description": "Representative Q3 Orb L1 clear (seed 0x0105, 3 floors, multi-floor Orbs/chests/warps/Exit Door, blank SRAM)"
+    },
+    {
+      "fixture_id": "play_q4_fairy_l1_s0105",
+      "file": "play_q4_fairy_l1_s0105.json",
+      "tier": "gate",
+      "category": "long_playthrough",
+      "seed": "0x0105",
+      "quest_sequence": [
+        {
+          "quest": 4,
+          "level": 1
+        }
+      ],
+      "step_count": 65,
+      "final_scene": "CLEARED",
+      "final_rng_state": "0x0856",
+      "total_rng_calls": 28,
+      "quests_cleared": 1,
+      "game_overs": 0,
+      "max_floor_reached": 3,
+      "description": "Representative Q4 Fairy L1 clear (seed 0x0105, 3 floors, Key + Fairy Cage rescue + warps, blank SRAM)"
+    },
+    {
+      "fixture_id": "play_q4_fairy_l2_dark_s1991",
+      "file": "play_q4_fairy_l2_dark_s1991.json",
+      "tier": "gate",
+      "category": "long_playthrough",
+      "seed": "0x1991",
+      "quest_sequence": [
+        {
+          "quest": 4,
+          "level": 2
+        }
+      ],
+      "step_count": 175,
+      "final_scene": "CLEARED",
+      "final_rng_state": "0x026B",
+      "total_rng_calls": 61,
+      "quests_cleared": 1,
+      "game_overs": 0,
+      "max_floor_reached": 4,
+      "description": "Representative L2 dark-floor clear (Q4 L2 seed 0x1991, 4 floors, dark-floor fog/3x3 reveals, 7 items, 2 Fairy rescues)"
+    },
+    {
+      "fixture_id": "gameover_q2_gold_l3_s1991",
+      "file": "gameover_q2_gold_l3_s1991.json",
+      "tier": "gate",
+      "category": "outcome_game_over",
+      "seed": "0x1991",
+      "quest_sequence": [
+        {
+          "quest": 2,
+          "level": 3
+        }
+      ],
+      "step_count": 154,
+      "final_scene": "GAME_OVER",
+      "final_rng_state": "0x0B56",
+      "total_rng_calls": 39,
+      "quests_cleared": 0,
+      "game_overs": 1,
+      "max_floor_reached": 2,
+      "description": "Representative natural combat Game Over (Q2 L3 seed 0x1991, 2 floors, 5 items used, lethal combat + Game Over visual/SRAM)"
+    },
+    {
+      "fixture_id": "chain_5quest_persist_s1991",
+      "file": "chain_5quest_persist_s1991.json",
+      "tier": "gate",
+      "category": "persistence_chain",
+      "seed": "0x1991",
+      "quest_sequence": [
+        {
+          "quest": 1,
+          "level": 1
+        },
+        {
+          "quest": 1,
+          "level": 2
+        },
+        {
+          "quest": 2,
+          "level": 1
+        },
+        {
+          "quest": 3,
+          "level": 1
+        },
+        {
+          "quest": 4,
+          "level": 1
+        }
+      ],
+      "step_count": 362,
+      "final_scene": "GUILD",
+      "final_rng_state": "0x072C",
+      "total_rng_calls": 149,
+      "quests_cleared": 5,
+      "game_overs": 0,
+      "max_floor_reached": 3,
+      "description": "Uninterrupted zero-reseed 5-quest persistence chain (1:1->1:2->2:1->3:1->4:1, 362 steps, 5/5 CLEARED, SRAM unlocks [3,2,2,2])"
+    },
+    {
+      "fixture_id": "bug_01_exit_door_poison",
+      "file": "bug_01_exit_door_poison.json",
+      "tier": "gate",
+      "category": "bug_regression",
+      "seed": "0x1991",
+      "quest_sequence": [
+        {
+          "quest": 1,
+          "level": 1
+        }
+      ],
+      "step_count": 56,
+      "final_scene": "CLEARED",
+      "final_rng_state": "0x0D62",
+      "total_rng_calls": 28,
+      "quests_cleared": 1,
+      "game_overs": 0,
+      "max_floor_reached": 2,
+      "description": "Item 4 Bug #1 (terminal step 56/56): Q1 L1 0x1991 Exit Door ($11) ticks poison (1->0) before Quest Clear dispatch ($0B46->$0BD4)"
+    },
+    {
+      "fixture_id": "bug_02_aim_cursor_hud_dirty",
+      "file": "bug_02_aim_cursor_hud_dirty.json",
+      "tier": "gate",
+      "category": "bug_regression",
+      "seed": "0x1991",
+      "quest_sequence": [
+        {
+          "quest": 4,
+          "level": 1
+        }
+      ],
+      "step_count": 49,
+      "final_scene": "DUNGEON",
+      "final_rng_state": "0x0A78",
+      "total_rng_calls": 26,
+      "quests_cleared": 0,
+      "game_overs": 0,
+      "max_floor_reached": 2,
+      "description": "Item 4 Bug #2 (minimized 49/88 steps): Q4 L1 0x1991 step 48 ITEM_FIRE AIM_CURSOR confirm redraws VRAM $9A0A (0xAC->0x8E) + step 49 check"
+    },
+    {
+      "fixture_id": "bug_03_fairy_down_facing",
+      "file": "bug_03_fairy_down_facing.json",
+      "tier": "gate",
+      "category": "bug_regression",
+      "seed": "0x0421",
+      "quest_sequence": [
+        {
+          "quest": 4,
+          "level": 1
+        }
+      ],
+      "step_count": 67,
+      "final_scene": "DUNGEON",
+      "final_rng_state": "0x0E8F",
+      "total_rng_calls": 30,
+      "quests_cleared": 0,
+      "game_overs": 0,
+      "max_floor_reached": 3,
+      "description": "Item 4 Bug #3 (minimized 67/69 steps): Q4 L1 0x0421 step 66 Fairy rescue from above (FACING_DOWN->FACING_RIGHT) + step 67 check"
+    },
+    {
+      "fixture_id": "bug_04_lethal_monster_loop",
+      "file": "bug_04_lethal_monster_loop.json",
+      "tier": "gate",
+      "category": "bug_regression",
+      "seed": "0x1991",
+      "quest_sequence": [
+        {
+          "quest": 2,
+          "level": 2
+        }
+      ],
+      "step_count": 154,
+      "final_scene": "GAME_OVER",
+      "final_rng_state": "0x0B82",
+      "total_rng_calls": 49,
+      "quests_cleared": 0,
+      "game_overs": 1,
+      "max_floor_reached": 3,
+      "description": "Item 4 Bug #4 (terminal step 154/154): Q2 L2 0x1991 Cloak expiry + lethal monster turn completing higher-index slots [1,3,4] before Game Over"
+    },
+    {
+      "fixture_id": "bug_05_autotarget_crumble_defer",
+      "file": "bug_05_autotarget_crumble_defer.json",
+      "tier": "gate",
+      "category": "bug_regression",
+      "seed": "0x1991",
+      "quest_sequence": [
+        {
+          "quest": 1,
+          "level": 3
+        }
+      ],
+      "step_count": 83,
+      "final_scene": "DUNGEON",
+      "final_rng_state": "0x084A",
+      "total_rng_calls": 41,
+      "quests_cleared": 0,
+      "game_overs": 0,
+      "max_floor_reached": 2,
+      "description": "Item 4 Bug #5 (minimized 83/112 steps): Q1 L3 0x1991 step 82 auto-target TARGET_ADJ defers $0F crumble + step 83 collapse ($0F->$1E)"
+    },
+    {
+      "fixture_id": "bug_06_warning_sprite_explore",
+      "file": "bug_06_warning_sprite_explore.json",
+      "tier": "gate",
+      "category": "bug_regression",
+      "seed": "0x0105",
+      "quest_sequence": [
+        {
+          "quest": 3,
+          "level": 1
+        }
+      ],
+      "step_count": 64,
+      "final_scene": "DUNGEON",
+      "final_rng_state": "0x0909",
+      "total_rng_calls": 30,
+      "quests_cleared": 0,
+      "game_overs": 0,
+      "max_floor_reached": 3,
+      "description": "Item 5 Bug #6 (minimized 64/75 steps): Q3 L1 0x0105 steps 61-64 overhead warning OAM ($5A) shown only in EXPLORE, suppressed in TARGET_ADJ & cleared on re-face"
+    },
+    {
+      "fixture_id": "ext_q1_monster_l1_s0421",
+      "file": "ext_q1_monster_l1_s0421.json",
+      "tier": "extended",
+      "category": "long_playthrough",
+      "seed": "0x0421",
+      "quest_sequence": [
+        {
+          "quest": 1,
+          "level": 1
+        }
+      ],
+      "step_count": 113,
+      "final_scene": "CLEARED",
+      "final_rng_state": "0x11C6",
+      "total_rng_calls": 25,
+      "quests_cleared": 1,
+      "game_overs": 0,
+      "max_floor_reached": 2,
+      "description": "Extended Q1 Monster L1 clear on alternate seed 0x0421 (113 steps, 2 floors, blank SRAM)"
+    },
+    {
+      "fixture_id": "ext_q1_monster_l2_s0105",
+      "file": "ext_q1_monster_l2_s0105.json",
+      "tier": "extended",
+      "category": "long_playthrough",
+      "seed": "0x0105",
+      "quest_sequence": [
+        {
+          "quest": 1,
+          "level": 2
+        }
+      ],
+      "step_count": 87,
+      "final_scene": "CLEARED",
+      "final_rng_state": "0x0886",
+      "total_rng_calls": 35,
+      "quests_cleared": 1,
+      "game_overs": 0,
+      "max_floor_reached": 2,
+      "description": "Extended Q1 Monster L2 clear on alternate seed 0x0105 (87 steps, 2 floors, 3 items, unlocked L2 SRAM)"
+    },
+    {
+      "fixture_id": "ext_q2_gold_l1_s0421",
+      "file": "ext_q2_gold_l1_s0421.json",
+      "tier": "extended",
+      "category": "long_playthrough",
+      "seed": "0x0421",
+      "quest_sequence": [
+        {
+          "quest": 2,
+          "level": 1
+        }
+      ],
+      "step_count": 104,
+      "final_scene": "CLEARED",
+      "final_rng_state": "0x0B7C",
+      "total_rng_calls": 34,
+      "quests_cleared": 1,
+      "game_overs": 0,
+      "max_floor_reached": 3,
+      "description": "Extended Q2 Gold L1 clear on alternate seed 0x0421 (104 steps, 3 floors, 4 items, buffs/chests)"
+    },
+    {
+      "fixture_id": "ext_q2_gold_l2_s0105",
+      "file": "ext_q2_gold_l2_s0105.json",
+      "tier": "extended",
+      "category": "long_playthrough",
+      "seed": "0x0105",
+      "quest_sequence": [
+        {
+          "quest": 2,
+          "level": 2
+        }
+      ],
+      "step_count": 128,
+      "final_scene": "CLEARED",
+      "final_rng_state": "0x10A1",
+      "total_rng_calls": 44,
+      "quests_cleared": 1,
+      "game_overs": 0,
+      "max_floor_reached": 3,
+      "description": "Extended Q2 Gold L2 clear on alternate seed 0x0105 (128 steps, 3 floors, 7 rooms, unlocked L2 SRAM)"
+    },
+    {
+      "fixture_id": "ext_q3_orb_l2_s0105",
+      "file": "ext_q3_orb_l2_s0105.json",
+      "tier": "extended",
+      "category": "long_playthrough",
+      "seed": "0x0105",
+      "quest_sequence": [
+        {
+          "quest": 3,
+          "level": 2
+        }
+      ],
+      "step_count": 134,
+      "final_scene": "CLEARED",
+      "final_rng_state": "0x1044",
+      "total_rng_calls": 52,
+      "quests_cleared": 1,
+      "game_overs": 0,
+      "max_floor_reached": 4,
+      "description": "Extended Q3 Orb L2 dark-floor clear on seed 0x0105 (134 steps, 4 floors, dark-floor fog)"
+    },
+    {
+      "fixture_id": "ext_q3_orb_l3_s1991",
+      "file": "ext_q3_orb_l3_s1991.json",
+      "tier": "extended",
+      "category": "long_playthrough",
+      "seed": "0x1991",
+      "quest_sequence": [
+        {
+          "quest": 3,
+          "level": 3
+        }
+      ],
+      "step_count": 257,
+      "final_scene": "CLEARED",
+      "final_rng_state": "0x0F42",
+      "total_rng_calls": 74,
+      "quests_cleared": 1,
+      "game_overs": 0,
+      "max_floor_reached": 5,
+      "description": "Extended Q3 Orb L3 deep 5-floor dark-floor clear on seed 0x1991 (257 steps, 5 floors, 12 rooms, dark-floor fog)"
+    },
+    {
+      "fixture_id": "ext_q4_fairy_l2_s0105",
+      "file": "ext_q4_fairy_l2_s0105.json",
+      "tier": "extended",
+      "category": "long_playthrough",
+      "seed": "0x0105",
+      "quest_sequence": [
+        {
+          "quest": 4,
+          "level": 2
+        }
+      ],
+      "step_count": 150,
+      "final_scene": "CLEARED",
+      "final_rng_state": "0x0B7A",
+      "total_rng_calls": 54,
+      "quests_cleared": 1,
+      "game_overs": 0,
+      "max_floor_reached": 4,
+      "description": "Extended Q4 Fairy L2 dark-floor clear on seed 0x0105 (150 steps, 4 floors, dark-floor fog, 2 Fairy rescues)"
+    },
+    {
+      "fixture_id": "ext_q4_fairy_l3_s1991",
+      "file": "ext_q4_fairy_l3_s1991.json",
+      "tier": "extended",
+      "category": "outcome_game_over",
+      "seed": "0x1991",
+      "quest_sequence": [
+        {
+          "quest": 4,
+          "level": 3
+        }
+      ],
+      "step_count": 215,
+      "final_scene": "GAME_OVER",
+      "final_rng_state": "0x0370",
+      "total_rng_calls": 44,
+      "quests_cleared": 0,
+      "game_overs": 1,
+      "max_floor_reached": 3,
+      "description": "Extended Q4 Fairy L3 natural Game Over on seed 0x1991 (215 steps, 3 floors, 1 Fairy rescue before lethal combat)"
+    }
+  ]
+}

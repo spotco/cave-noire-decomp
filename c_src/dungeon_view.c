@@ -884,15 +884,19 @@ void dungeon_view_update_sprites(const GameModel *m) {
             move_sprite(4u, 0u, 0u);
             move_sprite(5u, 0u, 0u);
         }
-    } else if ((d->warning_flags != WORLD_WARN_NONE) && py >= 16u) {
+    } else if (m->combat.substate == SUBSTATE_EXPLORE &&
+               (d->warning_flags != WORLD_WARN_NONE) && py >= 16u) {
+        /* Exact Bank 0 $33CC + $3407-$3412: overhead warnings ONLY appear in $C125=1 (EXPLORE)
+         * with priority CRACK ($5A) > TRAP ($56) > SECRET ($42).
+         */
         uint8_t wy = (uint8_t)(py - 16u);
         uint8_t wtile = 0x42u;
         if (d->warning_flags & WORLD_WARN_CRACK_AHEAD) {
             wtile = 0x5Au;
-        } else if (d->warning_flags & WORLD_WARN_SECRET_NEAR) {
-            wtile = 0x42u;
         } else if (d->warning_flags & WORLD_WARN_TRAP_FLOOR) {
             wtile = 0x56u;
+        } else if (d->warning_flags & WORLD_WARN_SECRET_NEAR) {
+            wtile = 0x42u;
         }
         set_oam(4u, wy, px, wtile, 0x10u);
         set_oam(5u, wy, (uint8_t)(px + 8u), (uint8_t)(wtile + 2u), 0x10u);

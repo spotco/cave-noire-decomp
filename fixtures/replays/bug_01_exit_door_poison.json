@@ -1,0 +1,123 @@
+{
+  "schema_version": 1,
+  "fixture_id": "bug_01_exit_door_poison",
+  "tier": "gate",
+  "category": "bug_regression",
+  "description": "Item 4 Bug #1 (terminal step 56/56): Q1 L1 0x1991 Exit Door ($11) ticks poison (1->0) before Quest Clear dispatch ($0B46->$0BD4)",
+  "seed": {
+    "hex": "0x1991",
+    "int": 6545
+  },
+  "initial_sram_hex": "",
+  "quest_sequence": [
+    {
+      "quest": 1,
+      "level": 1
+    }
+  ],
+  "comparison_policy": {
+    "visual_mode": "fast",
+    "check_state": true,
+    "check_rng_stream": true,
+    "check_sram_on_menu_boundaries": true,
+    "audio_compared": false
+  },
+  "provenance": {
+    "origin_commit": "f183256e44fe09cfe802c4e5f407f03013eddcd4",
+    "rom_identities": {
+      "asm_det_sha256": "43ada72c4ebb6e020c9030784c5acf39144cd2561bd0a04488a31db08e44f251",
+      "c_det_sha256": "dae0c189508aeb9b9cf87fbe38931b0fcb8ebfb442a1cac0dc49273fe8dd6d64",
+      "c_det_noi_sha256": "c321a3840ccb968accaa965e5948725c59a9a80c6aca4c621e0dfca6af2e7d97",
+      "layout_version": 9,
+      "layout_struct_size": 2018
+    },
+    "source_trace": "scratch/ai_corpus/q1_monster_l1_s1991.json",
+    "minimized_from_steps": 56,
+    "bug_id": "bug_01_exit_door_poison"
+  },
+  "expected": {
+    "step_count": 56,
+    "final_scene": "CLEARED",
+    "final_phase": "CLEARED",
+    "final_rng_state": "0x0D62",
+    "total_rng_calls": 28,
+    "quests_cleared": 1,
+    "game_overs": 0,
+    "max_floor_reached": 2,
+    "sram_unlocked_levels": [
+      2,
+      1,
+      1,
+      1
+    ],
+    "mechanics_exercised": [
+      "aim_cursor_fire_confirm",
+      "aim_cursor_spell",
+      "buff_active",
+      "exit_door_clear",
+      "exit_door_poison_tick",
+      "item_use",
+      "melee_combat",
+      "poison_active",
+      "stairs_descent"
+    ]
+  },
+  "actions": [
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "right",
+    "right",
+    "right",
+    "a",
+    "down",
+    "down",
+    "left",
+    "left",
+    "a",
+    "right",
+    "right",
+    "right",
+    "down",
+    "down",
+    "down",
+    "left",
+    "left",
+    "left",
+    "a",
+    "left",
+    "a",
+    "left",
+    "a",
+    "right",
+    "right",
+    "right",
+    "a",
+    "up",
+    "up",
+    "a",
+    "left",
+    "a",
+    "up",
+    "left",
+    "up",
+    "left",
+    "up",
+    "up",
+    "up",
+    "a",
+    "left",
+    "left",
+    "a",
+    "a",
+    "right",
+    "a",
+    "up",
+    "a"
+  ]
+}

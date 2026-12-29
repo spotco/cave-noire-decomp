@@ -1618,6 +1618,85 @@ static void test_step3_4_5e_items_and_world(const DungeonRomSource *rom) {
         game_turn_step(&m, INPUT_A, &ops);     /* Attack -> deferred $0BAD kills player in lava! */
         check_eq("dp_auto_lava_applied_dead", m.dungeon.run_outcome, RUN_GAME_OVER);
         check_eq("dp_auto_lava_applied_hp0", m.stats.hp, 0u);
+
+        /* 9p. Curated-Replay Parity Regression (Bug #6, Q3 L1 0x0105 step 63):
+         *     WORLD_WARN_CRACK_AHEAD must stay accurate across ALL facing-only
+         *     changes and cancel/return-to-EXPLORE transitions:
+         *       - Initial TARGET_ADJ lock-on onto/away from a crack tile
+         *       - TARGET_ADJ directional re-aim onto/away from a crack tile
+         *       - TARGET_ADJ B-cancel back to EXPLORE
+         *       - ADJ_ITEM (Stairs & Key) entry facing change, re-aim, & B-cancel
+         *       - Fairy rescue FACING_DOWN -> FACING_RIGHT facing change
+         */
+        /* 9p-1: TARGET_ADJ initial lock-on, directional re-aim, and B-cancel */
+        setup_arena(&m, QUEST_ORB, 1u);
+        m.dungeon.player_row = 3u;
+        m.dungeon.player_col = 4u;
+        m.dungeon.player_facing = FACING_LEFT;
+        m.dungeon.rooms[0].tiles[3][3] = TILE_CRACK;           /* Crack to the LEFT */
+        monster_init_slot(&m, 0u, 6u, 1u, 3u, 3u, rom, false); /* Monster on crack to LEFT */
+        monster_init_slot(&m, 1u, 6u, 1u, 4u, 4u, rom, false); /* Monster on plain floor DOWN */
+        world_update_warnings(&m.dungeon);
+        check_eq("dp_warn_initial_crack_left", (m.dungeon.warning_flags & WORLD_WARN_CRACK_AHEAD) != 0u, 1u);
+        /* Lock on DOWN (away from crack) -> crack warning clears immediately */
+        game_turn_step(&m, INPUT_DOWN, &ops);
+        check_eq("dp_warn_target_lock_down_sub", m.combat.substate, SUBSTATE_TARGET_ADJ);
+        check_eq("dp_warn_target_lock_down_cleared", (m.dungeon.warning_flags & WORLD_WARN_CRACK_AHEAD) != 0u, 0u);
+        /* Re-aim LEFT (onto crack) while staying in TARGET_ADJ -> crack warning sets */
+        game_turn_step(&m, INPUT_LEFT, &ops);
+        check_eq("dp_warn_target_reaim_left_sub", m.combat.substate, SUBSTATE_TARGET_ADJ);
+        check_eq("dp_warn_target_reaim_left_set", (m.dungeon.warning_flags & WORLD_WARN_CRACK_AHEAD) != 0u, 1u);
+        /* Re-aim DOWN (away from crack) -> crack warning clears again */
+        game_turn_step(&m, INPUT_DOWN, &ops);
+        check_eq("dp_warn_target_reaim_down_cleared", (m.dungeon.warning_flags & WORLD_WARN_CRACK_AHEAD) != 0u, 0u);
+        /* B-cancel back to EXPLORE -> warning remains accurately cleared */
+        game_turn_step(&m, INPUT_B, &ops);
+        check_eq("dp_warn_target_cancel_explore", m.combat.substate, SUBSTATE_EXPLORE);
+        check_eq("dp_warn_target_cancel_cleared", (m.dungeon.warning_flags & WORLD_WARN_CRACK_AHEAD) != 0u, 0u);
+
+        /* 9p-2: ADJ_ITEM (Stairs) facing change away from crack, re-aim, and B-cancel */
+        setup_arena(&m, QUEST_ORB, 1u);
+        m.dungeon.player_row = 3u;
+        m.dungeon.player_col = 4u;
+        m.dungeon.player_facing = FACING_LEFT;
+        m.dungeon.rooms[0].tiles[3][3] = TILE_CRACK; /* LEFT is crack; RIGHT/UP/DOWN are floor */
+        world_update_warnings(&m.dungeon);
+        check_eq("dp_warn_stairs_pre_crack", (m.dungeon.warning_flags & WORLD_WARN_CRACK_AHEAD) != 0u, 1u);
+        inv_add(&m, ITEM_STAIRS);
+        item_use_slot(&m, 0u, rom, &res); /* Scans away from crack onto valid TILE_FLOOR */
+        check_eq("dp_warn_stairs_adj_sub", m.combat.substate, SUBSTATE_ADJ_ITEM);
+        check_eq("dp_warn_stairs_entry_cleared", (m.dungeon.warning_flags & WORLD_WARN_CRACK_AHEAD) != 0u, 0u);
+        item_step_adj_item(&m, INPUT_RIGHT, &res);
+        check_eq("dp_warn_stairs_reaim_cleared", (m.dungeon.warning_flags & WORLD_WARN_CRACK_AHEAD) != 0u, 0u);
+        item_step_adj_item(&m, INPUT_B, &res);
+        check_eq("dp_warn_stairs_cancel_explore", m.combat.substate, SUBSTATE_EXPLORE);
+        check_eq("dp_warn_stairs_cancel_cleared", (m.dungeon.warning_flags & WORLD_WARN_CRACK_AHEAD) != 0u, 0u);
+
+        /* 9p-3: ADJ_ITEM (Key) facing change away from crack & Fairy rescue DOWN->RIGHT onto crack */
+        setup_arena(&m, QUEST_FAIRY, 1u);
+        m.dungeon.player_row = 3u;
+        m.dungeon.player_col = 4u;
+        m.dungeon.player_facing = FACING_LEFT;
+        m.dungeon.rooms[0].tiles[3][3] = TILE_CRACK;      /* Crack to LEFT */
+        m.dungeon.rooms[0].tiles[4][4] = TILE_FAIRY_CAGE; /* Fairy Cage DOWN */
+        m.dungeon.rooms[0].tiles[3][5] = TILE_CRACK_RAW;  /* Crack to RIGHT (post-rescue facing!) */
+        world_update_warnings(&m.dungeon);
+        check_eq("dp_warn_key_pre_crack", (m.dungeon.warning_flags & WORLD_WARN_CRACK_AHEAD) != 0u, 1u);
+        inv_add(&m, ITEM_KEY);
+        item_use_slot(&m, 0u, rom, &res); /* Turns facing DOWN toward Fairy Cage -> clears crack */
+        check_eq("dp_warn_key_entry_adj", m.combat.substate, SUBSTATE_ADJ_ITEM);
+        check_eq("dp_warn_key_entry_facing_down", m.dungeon.player_facing, FACING_DOWN);
+        check_eq("dp_warn_key_entry_cleared", (m.dungeon.warning_flags & WORLD_WARN_CRACK_AHEAD) != 0u, 0u);
+        /* Cancel Key -> stays facing DOWN with crack cleared */
+        item_step_adj_item(&m, INPUT_B, &res);
+        check_eq("dp_warn_key_cancel_explore", m.combat.substate, SUBSTATE_EXPLORE);
+        check_eq("dp_warn_key_cancel_cleared", (m.dungeon.warning_flags & WORLD_WARN_CRACK_AHEAD) != 0u, 0u);
+        /* Re-enter Key and confirm Fairy rescue: DOWN -> RIGHT now faces TILE_CRACK_RAW -> sets crack! */
+        item_use_slot(&m, 0u, rom, &res);
+        item_step_adj_item(&m, INPUT_A, &res);
+        check_eq("dp_warn_fairy_rescue_res", res.code, ITEM_RES_FAIRY_RESCUE);
+        check_eq("dp_warn_fairy_rescue_facing_right", m.dungeon.player_facing, FACING_RIGHT);
+        check_eq("dp_warn_fairy_rescue_crack_set", (m.dungeon.warning_flags & WORLD_WARN_CRACK_AHEAD) != 0u, 1u);
     }
 }
 
