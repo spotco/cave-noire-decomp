@@ -336,60 +336,7 @@ void gfx_copy_raw_banked(uint8_t bank, uint16_t dst_vram, uint16_t src_gb_addr, 
     SWITCH_ROM(saved_bank);
 }
 
-/* Port of Call_000_1912_PrintSpaces ($1912) for Bank 6 $7C43 Quest Confirm text.
- * Bank 6 $7C43 + quest_type * 2 -> pointer to [vram_dst (2B), rows (1B), rows * 13B].
- */
-void gfx_print_quest_confirm_text(uint8_t quest_type) {
-    uint8_t saved_bank = CURRENT_BANK;
-    const uint8_t *base = asset_bank6_data;
-    uint16_t ptr_off;
-    uint16_t entry_addr;
-    const uint8_t *p;
-    uint16_t vram_dst;
-    uint8_t rows;
-
-    if (quest_type < 1u || quest_type > 4u) {
-        return;
-    }
-    SWITCH_ROM(ASSET_BANK_6);
-    ptr_off = (uint16_t)((0x7C43u - 0x4000u) + ((uint16_t)quest_type << 1));
-    entry_addr = read_u16_le(base + ptr_off);
-    p = base + (entry_addr - 0x4000u);
-    vram_dst = read_u16_le(p);
-    rows = p[2];
-    p += 3;
-    while (rows--) {
-        uint8_t *dst = (uint8_t *)vram_dst;
-        uint8_t col;
-        for (col = 0; col < 13u; col++) {
-            *dst++ = *p++;
-        }
-        vram_dst += 0x0020u;
-    }
-    SWITCH_ROM(saved_bank);
-}
-
-/* Port of Call_001_5eaa_LoopCall1BB1 + Call_000_1bb1_DecodeTileDataBlock:
- * loads all 31 item 2x2 sprite icons from Bank 6 $5011 into VRAM $8000+.
- */
-void gfx_load_all_item_sprite_tiles(void) {
-    uint8_t saved_bank = CURRENT_BANK;
-    const uint8_t *base = asset_bank6_data;
-    uint8_t *dst = (uint8_t *)0x8000u;
-    uint8_t item_id;
-
-    SWITCH_ROM(ASSET_BANK_6);
-    for (item_id = 1u; item_id < 0x20u; item_id++) {
-        uint16_t ptr_off = (uint16_t)((0x5011u - 0x4000u) + ((uint16_t)item_id << 1));
-        uint16_t rec_addr = read_u16_le(base + ptr_off);
-        const uint8_t *rec = base + (rec_addr - 0x4000u);
-        uint8_t tile_count = rec[0];
-        uint16_t byte_count = (uint16_t)tile_count << 4;
-        memcpy(dst, rec + 1, byte_count);
-        dst += byte_count;
-    }
-    SWITCH_ROM(saved_bank);
-}
+/* gfx_print_quest_confirm_text & gfx_load_all_item_sprite_tiles moved to Bank 14 (gfx_screens.c). */
 
 /* Port of Call_000_1bb1_DecodeTileDataBlock / Call_000_1ad3:
  * loads one item's 2x2 tile icon from Bank 6 $5011[item_id] into dst_vram.

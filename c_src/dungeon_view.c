@@ -132,12 +132,27 @@ void gb_anim_record_combat_event(const CombatAnimEvent *ev, void *ctx) {
     }
 }
 
+/* Shared view-layer WRAM state for Bank 19 P5 Quest Clear fly-in & Q1 trophy parade. */
+AnimClearState g_clear_anim;
+uint8_t        g_qc_defeated_cnt;
+uint8_t        g_qc_defeated_mons[99];
+
+static void record_defeated_mon(uint8_t cid) {
+    if (cid != 0u && g_qc_defeated_cnt < 99u) {
+        g_qc_defeated_mons[g_qc_defeated_cnt++] = cid;
+    }
+}
+
 static WorldEvent tramp_player_attack_slot(GameModel *m, uint8_t slot, const DungeonRomSource *rom) {
     uint8_t saved = CURRENT_BANK;
+    uint8_t cid = (slot < DUNGEON_MAX_MONSTERS) ? m->combat.monsters[slot].class_id : 0u;
     WorldEvent ev;
     SWITCH_ROM(CODE_BANK_COMBAT);
     ev = combat_player_attack_slot_ex(m, slot, rom, gb_anim_record_combat_event, NULL);
     SWITCH_ROM(saved);
+    if (cid != 0u && m->combat.monsters[slot].class_id == 0u) {
+        record_defeated_mon(cid);
+    }
     return ev;
 }
 
@@ -145,10 +160,14 @@ static bool tramp_damage_monster_slot(
     GameModel *m, uint8_t slot, uint8_t dmg, bool allow_fx, const DungeonRomSource *rom
 ) {
     uint8_t saved = CURRENT_BANK;
+    uint8_t cid = (slot < DUNGEON_MAX_MONSTERS) ? m->combat.monsters[slot].class_id : 0u;
     bool killed;
     SWITCH_ROM(CODE_BANK_COMBAT);
     killed = combat_damage_monster_slot(m, slot, dmg, allow_fx, rom);
     SWITCH_ROM(saved);
+    if (killed) {
+        record_defeated_mon(cid);
+    }
     if (g_item_anim.in_step != 0u && g_item_anim.spell_ev_cnt < 4u) {
         SpellHitEvent *se = &g_item_anim.spell_ev[g_item_anim.spell_ev_cnt++];
         se->slot   = slot;
@@ -579,13 +598,6 @@ static void load_dungeon_vram_tiles(const GameModel *m) {
     SWITCH_ROM(saved);
 }
 
-static void dv_load_spell_vfx_tiles(uint8_t item_id) {
-    uint8_t saved = CURRENT_BANK;
-    SWITCH_ROM(CODE_BANK_ANIM);
-    anim_load_spell_vfx_tiles(item_id);
-    SWITCH_ROM(saved);
-}
-
 /* Shared Bank-0 metatile address lookup for draw_active_room_bg_ex & dv_vram_draw_cell_dark.
  * Caller must already have ROM switched to CODE_BANK_DUNGEON.
  */
@@ -656,14 +668,6 @@ static void draw_active_room_bg(const GameModel *m) {
     draw_active_room_bg_ex(m, NULL);
 }
 
-static void draw_hud_two_digits_bg(uint16_t vram_addr, uint8_t val) {
-    uint8_t *dst = (uint8_t *)vram_addr;
-    uint8_t tens = (uint8_t)(val / 10u);
-    uint8_t ones = (uint8_t)(val % 10u);
-    dst[0] = (tens > 0u) ? (uint8_t)(0x9Eu + tens) : 0x00u;
-    dst[1] = (uint8_t)(0x9Eu + ones);
-}
-
 static void draw_dungeon_hud_ex(
     const GameModel *m,
     uint8_t hp_val,
@@ -673,56 +677,10 @@ static void draw_dungeon_hud_ex(
     uint8_t buff_id,
     uint8_t buff_turns
 ) {
-    uint8_t face_off = 0u;
-
-    memset((void *)0x9A00u, 0, 64u);
-    dv_write_bank2_data_blocks(0x4027u);
-
-    /* Load active buff icon ($C14B -> $8A80), active item icon ($C514 -> $8AC0), and VFX tiles ($8700) */
-    if (buff_id != 0u) {
-        gfx_load_item_icon_to_vram(buff_id, 0x8A80u);
-    }
-    if (active_item != ITEM_NONE) {
-        gfx_load_item_icon_to_vram(active_item, 0x8AC0u);
-        dv_load_spell_vfx_tiles(active_item);
-    }
-
-    /* HP / MaxHP and Quest progress / target digits (tile base $9E) */
-    draw_hud_two_digits_bg(0x9A02u, hp_val);
-    draw_hud_two_digits_bg(0x9A05u, m->stats.max_hp);
-    draw_hud_two_digits_bg(0x9A25u, prog_val);
-    draw_hud_two_digits_bg(0x9A28u, m->quest.quest_target);
-
-    /* Poison ($C131 -> $96..$99 + turns at $9A2C) or active item ($C514 -> $AC..$AF) */
-    if (active_item != ITEM_NONE) {
-        face_off = 0x1Eu;
-    } else if (poison_val > 0u) {
-        face_off = 0x08u;
-        *(uint8_t *)0x9A2Cu = (uint8_t)(0x9Eu + poison_val);
-    }
-
-    {
-        uint8_t base = (uint8_t)(0x8Eu + face_off);
-        *(uint8_t *)0x9A0Au = base;
-        *(uint8_t *)0x9A2Au = (uint8_t)(base + 1u);
-        *(uint8_t *)0x9A0Bu = (uint8_t)(base + 2u);
-        *(uint8_t *)0x9A2Bu = (uint8_t)(base + 3u);
-    }
-
-    if (buff_id != 0u) {
-        *(uint8_t *)0x9A0Du = 0xA8u;
-        *(uint8_t *)0x9A2Du = 0xA9u;
-        *(uint8_t *)0x9A0Eu = 0xAAu;
-        *(uint8_t *)0x9A2Eu = 0xABu;
-    }
-    if (buff_turns > 0u) {
-        uint8_t tens = (uint8_t)(buff_turns / 10u);
-        uint8_t ones = (uint8_t)(buff_turns % 10u);
-        if (tens > 0u) {
-            *(uint8_t *)0x9A0Fu = (uint8_t)(0x9Eu + tens);
-        }
-        *(uint8_t *)0x9A2Fu = (uint8_t)(0x9Eu + ones);
-    }
+    uint8_t saved = CURRENT_BANK;
+    SWITCH_ROM(CODE_BANK_ANIM);
+    anim_draw_dungeon_hud_ex(m, hp_val, poison_val, prog_val, active_item, buff_id, buff_turns);
+    SWITCH_ROM(saved);
 }
 
 /* Port of Call_000_2ae6_DrawHud + Call_000_2c45 + Call_000_2bc2 (bottom 2 rows $9A00-$9A3F). */
@@ -961,6 +919,10 @@ void dv_prepare_dungeon_for_anim(const GameModel *m, uint8_t item_id) {
 uint8_t gb_anim_try_start_scene(const GameModel *m, const CnStepResult *res) {
     uint8_t saved = CURRENT_BANK;
     uint8_t started;
+    if (res->scene == SCENE_DUNGEON && res->prev_scene != SCENE_DUNGEON) {
+        g_qc_defeated_cnt = 0u;
+        gb_anim_clear_reset_all();
+    }
     SWITCH_ROM(CODE_BANK_ANIM_TRANS);
     started = anim_trans_try_start_scene(m, res);
     SWITCH_ROM(saved);
@@ -978,6 +940,14 @@ uint8_t gb_anim_try_start(
     uint8_t started;
 
     g_item_anim.in_step = 0u;
+    if (prev_run_outcome == RUN_ACTIVE && m->dungeon.run_outcome == RUN_CLEARED) {
+        SWITCH_ROM(CODE_BANK_ANIM_CLEAR);
+        started = anim_clear_try_start(m, res, ebuf, prev_run_outcome);
+        if (started != 0u) {
+            SWITCH_ROM(saved);
+            return started;
+        }
+    }
     SWITCH_ROM(CODE_BANK_ANIM_ITEMS);
     started = anim_items_try_start(m, res, ebuf, prev_run_outcome);
     if (started == 0u &&
@@ -998,20 +968,9 @@ uint8_t gb_anim_try_start(
     return started;
 }
 
-uint8_t gb_anim_tick(const GameModel *m) {
+uint8_t gb_anim_tick(GameModel *m) {
     uint8_t saved = CURRENT_BANK;
     uint8_t ret;
-
-    if (g_trans_anim.kind != TRANS_ANIM_NONE) {
-        SWITCH_ROM(CODE_BANK_ANIM_TRANS);
-        ret = anim_trans_tick(m);
-        if ((ret & ANIM_TICK_HANDOFF_P1) != 0u) {
-            SWITCH_ROM(CODE_BANK_ANIM);
-            ret = anim_handoff_from_item(m);
-        }
-        SWITCH_ROM(saved);
-        return ret;
-    }
 
     if (g_item_anim.kind != ITEM_ANIM_NONE) {
         SWITCH_ROM(CODE_BANK_ANIM_ITEMS);
@@ -1032,10 +991,37 @@ uint8_t gb_anim_tick(const GameModel *m) {
         return ret;
     }
 
+    if (g_trans_anim.kind != TRANS_ANIM_NONE) {
+        SWITCH_ROM(CODE_BANK_ANIM_TRANS);
+        ret = anim_trans_tick(m);
+        if ((ret & ANIM_TICK_HANDOFF_P1) != 0u) {
+            SWITCH_ROM(CODE_BANK_ANIM);
+            ret = anim_handoff_from_item(m);
+        }
+        SWITCH_ROM(saved);
+        return ret;
+    }
+
+    if (g_clear_anim.active == 1u) {
+        SWITCH_ROM(CODE_BANK_ANIM_CLEAR);
+        ret = anim_clear_tick(m);
+        SWITCH_ROM(saved);
+        return ret;
+    }
+
     SWITCH_ROM(CODE_BANK_ANIM);
     ret = anim_tick(m);
     SWITCH_ROM(saved);
     return ret;
+}
+
+void gb_anim_clear_reset_all(void) {
+    disable_interrupts();
+    g_clear_anim.active = 0u;
+    g_vbl_qc_xfr_active = 0u;
+    g_vbl_quad_cnt      = 0u;
+    enable_interrupts();
+    gb_qc_set_scanline_mask(0u);
 }
 
 void gb_anim_reset(void) {
@@ -1043,6 +1029,10 @@ void gb_anim_reset(void) {
     g_anim_ev_cnt              = 0u;
     g_item_anim.kind           = ITEM_ANIM_NONE;
     g_trans_anim.kind          = TRANS_ANIM_NONE;
+    if (g_clear_anim.active == 1u) {
+        g_clear_anim.active = 0u;
+    }
+    gb_qc_set_scanline_mask(0u);
     g_item_anim.in_step        = 0u;
     g_item_anim.used_menu_item = ITEM_NONE;
     g_item_anim.spell_ev_cnt   = 0u;
@@ -1068,13 +1058,52 @@ volatile uint8_t  g_vbl_scroll_dirty;
 volatile uint8_t  g_vbl_scy;
 volatile uint8_t  g_vbl_scx;
 volatile uint8_t  g_vbl_quad_cnt;
-volatile uint16_t g_vbl_quad_addr[2];
-volatile uint8_t  g_vbl_quad_q[8];
+volatile uint16_t g_vbl_quad_addr[4];
+volatile uint8_t  g_vbl_quad_q[16];
 volatile uint8_t  g_vbl_tile_defer;
 volatile uint8_t  g_vbl_tile_cnt;
 volatile uint16_t g_vbl_tile_dst[2];
 uint8_t          *volatile g_vbl_tile_src[2];
 volatile uint16_t g_vbl_clr_addr;
+volatile uint8_t  g_vbl_qc_xfr_active;
+volatile uint8_t  g_vbl_qc_xfr_off;
+volatile uint8_t  g_qc_scanline_mask;
+
+/* Tiny atomic LY=LYC scanline ISR mirroring ASM $0092 when Q1 $C1FD=$FF:
+ * sets BGP=0x00 for y=65..111 and restores BGP=0xE4 at y=112.
+ * Strictly enabled ONLY during Q1 Quest Clear $C009=3 via gb_qc_set_scanline_mask().
+ */
+void gb_lcd_qc_mask_isr(void) {
+    if (g_qc_scanline_mask == 0u) {
+        return;
+    }
+    if (LYC_REG == 65u) {
+        BGP_REG = 0x00u;
+        LYC_REG = 112u;
+    } else {
+        BGP_REG = 0xE4u;
+        LYC_REG = 65u;
+    }
+}
+
+void gb_qc_set_scanline_mask(uint8_t enable) {
+    disable_interrupts();
+    if (enable != 0u) {
+        g_qc_scanline_mask = 1u;
+        LYC_REG  = 65u;
+        STAT_REG = (uint8_t)((STAT_REG & 0x87u) | 0x40u);
+        IF_REG  &= (uint8_t)~LCD_IFLAG;
+        IE_REG  |= LCD_IFLAG;
+    } else {
+        if (g_qc_scanline_mask != 0u) {
+            BGP_REG = 0xE4u;
+        }
+        g_qc_scanline_mask = 0u;
+        IE_REG  &= (uint8_t)~LCD_IFLAG;
+        STAT_REG &= (uint8_t)~0x40u;
+    }
+    enable_interrupts();
+}
 
 void gb_vbl_sync_palettes(void) {
     if (g_vbl_pal_dirty != 0u) {
@@ -1089,14 +1118,21 @@ void gb_vbl_sync_palettes(void) {
         g_vbl_scroll_dirty = 0u;
     }
     if (g_vbl_quad_cnt != 0u) {
-        uint8_t i;
-        for (i = 0u; i < g_vbl_quad_cnt; i++) {
-            uint8_t *dst = (uint8_t *)g_vbl_quad_addr[i];
-            const volatile uint8_t *q = &g_vbl_quad_q[i << 2];
-            dst[0]  = q[0];
-            dst[1]  = q[1];
-            dst[32] = q[2];
-            dst[33] = q[3];
+        uint8_t *dst = (uint8_t *)g_vbl_quad_addr[0];
+        dst[0]  = g_vbl_quad_q[0];
+        dst[1]  = g_vbl_quad_q[1];
+        dst[32] = g_vbl_quad_q[2];
+        dst[33] = g_vbl_quad_q[3];
+        if (g_vbl_quad_cnt > 1u) {
+            uint8_t i;
+            for (i = 1u; i < g_vbl_quad_cnt; i++) {
+                const volatile uint8_t *q = &g_vbl_quad_q[i << 2];
+                dst = (uint8_t *)g_vbl_quad_addr[i];
+                dst[0]  = q[0];
+                dst[1]  = q[1];
+                dst[32] = q[2];
+                dst[33] = q[3];
+            }
         }
         g_vbl_quad_cnt = 0u;
     }
@@ -1114,6 +1150,20 @@ void gb_vbl_sync_palettes(void) {
         p[0x20u] = 0u;
         p[0x21u] = 0u;
         g_vbl_clr_addr = 0u;
+    }
+    if (g_clear_anim.active != 0u) {
+        if (g_qc_scanline_mask != 0u) {
+            BGP_REG = 0xE4u;
+            LYC_REG = 65u;
+        }
+        if (g_vbl_qc_xfr_active != 0u) {
+            memcpy((uint8_t *)(0x9700u + (uint16_t)g_vbl_qc_xfr_off),
+                   &g_tile_anim_d700[g_vbl_qc_xfr_off], 32u);
+            g_vbl_qc_xfr_off = (uint8_t)(g_vbl_qc_xfr_off + 32u);
+            if (g_vbl_qc_xfr_off == 0u) {
+                g_vbl_qc_xfr_active = 0u;
+            }
+        }
     }
 }
 
@@ -1136,6 +1186,10 @@ static void init_room_tile_animations(const GameModel *m) {
 
 void dv_set_ov_mode(uint8_t ov_mode) {
     g_dungeon_ov_mode = ov_mode;
+}
+
+void dv_step_room_tile_animations(void) {
+    step_room_tile_animations();
 }
 
 void dv_enter_room_ex(const GameModel *m, uint8_t flags, uint8_t hud_hp) {
@@ -1182,6 +1236,14 @@ void dungeon_view_sync(GameModel *m) {
     uint8_t dirty = m->dungeon.view_dirty;
 
     if (want_ov != DUNGEON_OV_NONE) {
+        if (want_ov == DUNGEON_OV_OUTCOME_CLEAR && g_clear_anim.active == 2u) {
+            uint8_t saved = CURRENT_BANK;
+            SWITCH_ROM(CODE_BANK_ANIM_CLEAR);
+            anim_clear_tick_settled(m);
+            SWITCH_ROM(saved);
+            m->dungeon.view_dirty = VIEW_DIRTY_NONE;
+            return;
+        }
         g_sprite_last_vbl = VBL_NOW8();
         g_dungeon_anim_tick = g_sprite_last_vbl;
         if (want_ov != g_dungeon_ov_mode) {

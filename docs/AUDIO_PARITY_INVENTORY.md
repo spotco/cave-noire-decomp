@@ -43,7 +43,7 @@ Verified automatically by mandatory suite `audio_parity` ([verify_audio_parity.p
 | `0x1D` | `0x1D` | Fairy Rescue BGM | Fairy Rescue orbit (`anim_items_gb.c` subphase 6, matching Bank 1 `$42A7`; pre-orbit `$20` & post-orbit `$10` `$C03D` fades) | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A6-5a/5b, `visual_parity` V7-8a/8b/8c |
 | `0x1E..0x21` | `0x1E..0x21` | Orb Scan Jingles (`None/Orb/Sword/Shield`) | `ITEM_ORB` use (`$C268`: `7->0x1F, 8->0x20, 9->0x21, else 0x1E`); dismiss runs 32f `$C03D=$10` fade (`TRANS_ANIM_ORB_DISMISS`, Bank 1 `$44F9`) then resumes dungeon BGM (`$6600` -> `0x15`) or `0x2C` | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A3 & A6-6 (scan + `$10` dismiss fade + BGM restore) |
 | `0x25` | — | Game Over BGM | `CN_EV_PLAYER_DIED` (played after `0x00` + `0x3C` 64-tick collapse & 24-VBlank white fade completes, matching ASM `$0C13` → `$70AE`) | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A1 & A3, `visual_parity` V6-6 |
-| `0x26` | — | Quest Clear BGM | `CN_EV_QUEST_CLEARED` (after `0x00` + Bank 2 PCM) | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A1 |
+| `0x26` (`$27..$2B`) | — | Quest Clear BGM (+ L6–L10 all-cleared tier fanfare `$27..$2B` at Bank 1 `$6A7E`) | `CN_EV_QUEST_CLEARED` sky fly-in (`Bank1_6A52`, `anim_clear_gb.c`) | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A1, `visual_parity` V9-1..V9-4 |
 | `0x2C` | — | Stop BGM (`SND_STOP_BGM`) | Pause Opt 2 Mute & Loadout -> Dungeon (stops `ch 3..6` only; SFX `ch 0..2` remain active) | `CYCLE/DURATION-EXACT` (`0.00` RMS) | `audio_parity` A2, `step3_5_1` S2 |
 | `0x00` | — | Stop All (`SND_STOP_ALL`) | Full silence before Quest Clear PCM & Game Over | `APU-EVENT-TIMELINE` | Exercised prior to PCM/Game Over (`audio_parity` A1 & A4; silence gated via `0x2C` in A2 & S2) |
 
@@ -116,6 +116,11 @@ Verified automatically by mandatory suite `audio_parity` ([verify_audio_parity.p
 | `0x4B` | `ch0` (CH1) | `0x80` | Action Blocked / Wall Bump (`CN_EV_ACTION_BLOCKED`) | `audio_parity` A2, A3 |
 | `0x40` | `ch2` (CH4) | `0x80` | Shallow Water Step (`tile == 0x13`) | `sound_gb.c` |
 | `0x41` | `ch0, ch2` (CH1+CH4) | `0x80` | Crumbled Floor Collapse (`0x0F -> 0x0E`, Bank 0 `$0CF3`) | `sound_gb.c` |
+| `0x66` | `ch0, ch2` (CH1+CH4) | `0x90` | P5 Quest Clear Exit Door Ascent (`Bank 0 $0C0E`, after `0x00` Stop All) | `audio_parity` A3; `visual_parity` V9-1..V9-4 |
+| `0x60` / `0x5F` | `ch0` (CH1) | `0x80` | P5 Quest Clear Q2 Gold Tally: 10-gold bag (`0x60`, Bank 1 `$6D17`) & 1-gold coin (`0x5F`, `$6DA7`) | `audio_parity` A3; `visual_parity` V9-2 |
+| `0x61` | `ch0` (CH1) | `0x80` | P5 Quest Clear Q3 Orb Placement (`Bank 1 $6E6D`) | `audio_parity` A3; `visual_parity` V9-3 |
+| `0x6C` | `ch0` (CH1) | `0x80` | P5 Quest Clear Q4 Fairy Fly-Out (`Bank 1 $6EF2`) | `audio_parity` A3; `visual_parity` V9-4 |
+| `0x4D` | `ch0, ch1` (CH1+CH2) | `0x90` | P5 Quest Clear Banner Drop Fanfare (`Bank 1 $6C05`, 32f after Bank 2 25f PCM) | `audio_parity` A3; `visual_parity` V9-1..V9-4 |
 
 ---
 
@@ -169,7 +174,6 @@ The following ASM audio elements are explicitly classified **`NOT-COMPARED`** (u
 
 | Item | Sound ID(s) | Reason / Status |
 |---|---|---|
-| **Result Certificate `"CONTINUE? NO"` fade (P6)** | `$C03D=$18` (`$09B8`) | Belongs to the unported Result Certificate screen (`$C008=9, $C009=6`); ASM `"YES"` -> Guild uses `0x35` with no `$C03D` fade (verified in `audio_parity` A6-7). |
-| **Quest Clear trophy-parade cutscene** | `0x4D`, `0x61`, `0x6C`, `0x62` | Unported multi-second trophy-counting cutscene between Bank 2 PCM voice and settled Quest Clear (`0x26`). |
+| **Result Certificate & `"CONTINUE? NO"` fade (P6)** | `0x62` (`$71D4`), `$C03D=$18` (`$09B8`) | Belong to the unported Result Certificate screen (`$C008=9, $C009=5..6`, `Bank1_7177`); ASM `"YES"` -> Guild uses `0x35` with no `$C03D` fade (verified in `audio_parity` A6-7). |
 | **Master-Clear / Ending sequence (P6)** | `0x22`, `0x18`, `$C03D=$30/$23` | Unported post-L10 ending & staff-roll sequence (`$72F0`/`$7385`). |
 | **ASM 52-frame post-PCM DC hum** | CH3 `NR32=$20` leftover | ASM leaves `NR32=$20` after `PlayPcmVoiceSample` returns; C intentionally clears `NR32_REG = 0x00u;` after `ei` for clean silence between PCM and Quest Clear BGM (`0x26`). |

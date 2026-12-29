@@ -24,6 +24,44 @@ static const uint16_t QC_1D83_RLE[4] = {
     0x5952u, 0x5A17u, 0x5ABBu, 0x5B75u
 };
 
+/* Port of Call_000_1912_PrintSpaces ($1912) for Bank 6 $7C43 Quest Confirm text (Bank 14). */
+static void gs_print_quest_confirm_text(uint8_t quest_type) {
+    uint16_t entry_addr;
+    uint16_t vram_dst;
+    uint8_t hdr[3];
+    uint8_t rows;
+    uint16_t src_addr;
+
+    if (quest_type < 1u || quest_type > 4u) {
+        return;
+    }
+    entry_addr = gfx_read_bank_u16(ASSET_BANK_6, (uint16_t)(0x7C43u + ((uint16_t)quest_type << 1)));
+    gfx_read_bank_bytes(ASSET_BANK_6, entry_addr, hdr, 3u);
+    vram_dst = (uint16_t)hdr[0] | ((uint16_t)hdr[1] << 8);
+    rows     = hdr[2];
+    src_addr = (uint16_t)(entry_addr + 3u);
+    while (rows--) {
+        gfx_read_bank_bytes(ASSET_BANK_6, src_addr, (uint8_t *)vram_dst, 13u);
+        src_addr = (uint16_t)(src_addr + 13u);
+        vram_dst = (uint16_t)(vram_dst + 0x0020u);
+    }
+}
+
+/* Port of Call_001_5eaa_LoopCall1BB1: loads all 31 item icons from Bank 6 $5011 into $8000+ (Bank 14). */
+static void gs_load_all_item_sprite_tiles(void) {
+    uint16_t dst = 0x8000u;
+    uint8_t item_id;
+    for (item_id = 1u; item_id < 0x20u; item_id++) {
+        uint16_t rec_addr = gfx_read_bank_u16(ASSET_BANK_6, (uint16_t)(0x5011u + ((uint16_t)item_id << 1)));
+        uint8_t tile_count = 0u;
+        uint16_t byte_count;
+        gfx_read_bank_bytes(ASSET_BANK_6, rec_addr, &tile_count, 1u);
+        byte_count = (uint16_t)tile_count << 4;
+        gfx_read_bank_bytes(ASSET_BANK_6, (uint16_t)(rec_addr + 1u), (uint8_t *)dst, byte_count);
+        dst = (uint16_t)(dst + byte_count);
+    }
+}
+
 /* Settled Cave Noire Title Screen (Call_000_1ec3 / Call_000_1f15, $C008=1, $C009=2..4).
  * Note: Bank 5 $7E4E and Bank 2 $4000/$4018 carry WRAM $C800-based shadow-map headers
  * in ASM, so we decompress/copy their payloads directly into VRAM $9800+.
@@ -109,7 +147,7 @@ void gfx_load_quest_confirm_screen_for(uint8_t quest_type) {
     core_set_palettes(0xE4u, 0xE4u, 0xD0u);
     gfx_execute_command_stream(ASSET_BANK_6, 0x7005u);
     gfx_decompress_rle_with_dest_banked(ASSET_BANK_6, 0x7B4Cu);
-    gfx_print_quest_confirm_text(quest_type);
+    gs_print_quest_confirm_text(quest_type);
     core_lcd_on();
 }
 
@@ -155,7 +193,7 @@ void gfx_load_item_loadout_screen(void) {
     core_set_palettes(0xE4u, 0xE4u, 0x64u);
     gfx_execute_command_stream(ASSET_BANK_5, 0x6673u);
     gfx_decompress_rle_with_dest_banked(ASSET_BANK_5, 0x6A38u);
-    gfx_load_all_item_sprite_tiles();
+    gs_load_all_item_sprite_tiles();
     core_lcd_on();
 }
 

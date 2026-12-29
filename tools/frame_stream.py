@@ -486,6 +486,7 @@ def compare_frame_streams(
     ignore_pixel_mask: np.ndarray | None = None,
     ignore_sound_ids: set[int] | None = None,
     allow_asm_lyc_split_y: int | None = None,
+    allow_asm_lyc_scroll_dy: int = 0,
     check_palettes: bool = True,
     check_sounds: bool = True,
     oam_phase_check: Callable[[list[FrameRecord], list[FrameRecord]], tuple[bool, str]] | None = None,
@@ -574,7 +575,7 @@ def compare_frame_streams(
         ):
             sy = allow_asm_lyc_split_y
             top_js: list[int] = []
-            bot_js: list[int] = []
+            bot_js: list[tuple[int, bool]] = []
             for d in range(-max_local_lag, max_local_lag + 1):
                 j = i + best_lag + d
                 if 0 <= j < c_dur:
@@ -587,10 +588,18 @@ def compare_frame_streams(
                     if 128 >= sy:
                         bot_bg[128 - sy :, 136:] = False
                     if int(bot_bg.sum()) == 0:
-                        bot_js.append(j)
+                        bot_js.append((j, False))
+                    elif allow_asm_lyc_scroll_dy != 0:
+                        dy = abs(allow_asm_lyc_scroll_dy)
+                        if (
+                            dy < 16
+                            and int(np.any(a_act[i].fb[sy : 144 - dy] != c_act[j].fb[sy + dy : 144], axis=2).sum()) == 0
+                            and int(np.any(a_act[i].fb[144 - dy : 144] != c_act[j].fb[144 - 16 : 144 - 16 + dy], axis=2).sum()) == 0
+                        ):
+                            bot_js.append((j, True))
             matched_split = False
             for top_j in top_js:
-                for bot_j in bot_js:
+                for bot_j, scrolled in bot_js:
                     # Strictly require a chronological pre-step -> post-step palette transition!
                     # Note: PyBoy reads rBGP/rOBP0/rOBP1 at end-of-VBlank, so when C updates
                     # palettes atomically inside VBlank at the end of frame top_j, top_j's fb
@@ -609,6 +618,9 @@ def compare_frame_streams(
                         and bool(np.any(c_act[top_j].fb[sy:] != c_act[bot_j].fb[sy:]))
                     ):
                         continue
+                    if scrolled:
+                        matched_split = True
+                        break
                     # Also prove every pixel in the [128:, 136:] OBP1 floor-digit box
                     # equals either c_act[top_j] (pre-step OBP1) or c_act[bot_j] (post-step BGP)!
                     dm_t = np.any(a_act[i].fb[128:, 136:] != c_act[top_j].fb[128:, 136:], axis=2)

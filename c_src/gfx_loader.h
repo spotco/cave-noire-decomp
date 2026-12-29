@@ -14,8 +14,6 @@ void gfx_execute_command_stream(uint8_t bank, uint16_t gb_addr);
 void gfx_decompress_rle_banked(uint8_t bank, uint16_t dst_vram, uint16_t src_gb_addr);
 void gfx_decompress_rle_with_dest_banked(uint8_t bank, uint16_t src_gb_addr);
 void gfx_copy_raw_banked(uint8_t bank, uint16_t dst_vram, uint16_t src_gb_addr, uint16_t len);
-void gfx_print_quest_confirm_text(uint8_t quest_type);
-void gfx_load_all_item_sprite_tiles(void);
 void gfx_load_item_icon_to_vram(uint8_t item_id, uint16_t dst_vram);
 void gfx_read_item_name_chars(uint8_t item_id, uint8_t out_chars[8]);
 void gfx_read_bank1_sprite_text_oam(uint8_t out[68]);

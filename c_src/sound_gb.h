@@ -78,6 +78,7 @@
 #define SND_SFX_WARP             0x4Au
 #define SND_SFX_BLOCKED          0x4Bu
 #define SND_SFX_CHEST_OPEN       0x4Cu
+#define SND_SFX_QC_BANNER        0x4Du /* Quest Clear banner drop fanfare (Bank 1 $6C05) */
 #define SND_SFX_BANNER_BELL      0x4Eu /* B1F floor-entry banner chime ($08EB) */
 #define SND_SFX_FLIGHT           0x4Fu
 #define SND_SFX_PLAYER_POISON    0x50u /* Monster applies poison ($5B2F) */
@@ -91,14 +92,18 @@
 #define SND_SFX_HOLE_CRASH       0x5Cu /* Hole landing crash ($3540) */
 #define SND_SFX_PLAYER_HIT_MD    0x5Du /* Player-hits-Monster 5..11 dmg ($5B1D) */
 #define SND_SFX_CHANGE           0x5Eu
+#define SND_SFX_QC_GOLD_COIN     0x5Fu /* Q2 Quest Clear 1-gold coin tally (Bank 1 $6D25) */
+#define SND_SFX_QC_GOLD_BAG      0x60u /* Q2 Quest Clear 10-gold bag tally (Bank 1 $6CCC) */
+#define SND_SFX_QC_ORB_PLACE     0x61u /* Q3 Quest Clear orb placement (Bank 1 $6E8C) */
 #define SND_SFX_STAT_UP          0x63u /* Heal / Heal_B / Antidote / Attack / Defense */
 #define SND_SFX_STAT_DOWN        0x64u /* Equip drop stat decrement (Bank 1 $5DE3) */
 #define SND_SFX_HP_UP            0x65u /* MaxHP up ($12) */
-#define SND_SFX_VICTORY          0x66u
+#define SND_SFX_VICTORY          0x66u /* Exit Door ascent jingle (Bank 0 $0C0E) */
 #define SND_SFX_FAIRY_VANISH     0x67u /* Fairy vanishes active-room monsters ($425D) */
 #define SND_SFX_MON_HIT_0        0x69u /* Monster-hits-Player 0 dmg ($5B34) */
 #define SND_SFX_MON_HIT_SM       0x6Au /* Monster-hits-Player 1..5 dmg ($5B3A) */
 #define SND_SFX_MON_HIT_LG       0x6Bu /* Monster-hits-Player >=12 dmg ($5B43) */
+#define SND_SFX_QC_FAIRY_POP     0x6Cu /* Q4 Quest Clear fairy fly-out (Bank 1 $6EF5) */
 #define SND_SFX_FAIRY_UNLOCK     0x6Du /* Fairy Cage unlock ($576E) */
 #define SND_SFX_LOW_HP_2         0x6Eu
 #define SND_SFX_LOW_HP_3         0x6Fu

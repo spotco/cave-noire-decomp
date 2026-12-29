@@ -735,22 +735,30 @@ def scenario_v5_item_menu_popups_and_outcomes(
             th.tap_c(c, layout, "a", acceptable_scenes=(10,), acceptable_substates=(0,), label="v5b_item_dismiss")
 
             # Trigger Quest Clear outcome screen via Exit Door ($11): step onto $11 then press A
+            c_syms = th.load_noi_symbols(th.C_NOI_PATH)
             c.write_u8(layout.addr("dungeon.quest_complete"), 1)
             c.write_u8(layout.addr("dungeon.quest_progress"), c.read_u8(layout.addr("quest.quest_target")))
+            for ki in range(c.read_u8(layout.addr("quest.quest_target"))):
+                c.write_u8(c_syms["_g_qc_defeated_mons"] + ki, 2 + ki)
+            c.write_u8(c_syms["_g_qc_defeated_cnt"], c.read_u8(layout.addr("quest.quest_target")))
             pr2 = c.read_u8(layout.addr("dungeon.player_row"))
             pc2 = c.read_u8(layout.addr("dungeon.player_col"))
             c.write_u8(room0 + pr2 * 10 + (pc2 + 1), 0x11)  # Exit Door right of player
             c.tap("right", 6, 15)
-            c.tap("a", 6, 80)  # Wait past 60-frame Bank 2 PCM voice on Quest Clear
+            c.tap("a", 6, 10)
+            th.wait_c_ready(c, layout, acceptable_scenes=(10,), acceptable_substates=(0, 1, 2, 3, 4, 5, 6, 7, 8, 9), min_ticks=3, max_frames=1200, label="v5b_quest_clear")
+            c.tick(40)
             rec.exact("V5b Exit Door enters RUN_CLEARED (2)", c.read_u8(layout.addr("dungeon.run_outcome")), 2)
             fb_clear = _capture_fb(c)
             rec.smoke("V5b Quest Clear screen non-blank (>=3 shades)", _distinct_shades(c) >= 3)
 
             # Reset to active dungeon and trigger Game Over via Lava ($19)
+            c.write_u8(c_syms["_g_clear_anim"], 0)
             c.write_u8(layout.addr("dungeon.run_outcome"), 0)
             c.write_u8(room0 + pr2 * 10 + pc2, 0x19)  # Lava left of player
             c.tick(20)  # Let dungeon_view_sync() finish reloading dungeon VRAM after injected outcome reset
-            c.tap("left", 6, 15)
+            c.tap("left", 6, 10)
+            th.wait_c_ready(c, layout, acceptable_scenes=(10,), acceptable_substates=(0, 1, 2, 3, 4, 5, 6, 7, 8, 9), min_ticks=3, max_frames=400, label="v5b_lava_gameover")
             rec.exact("V5b Lava enters RUN_GAME_OVER (1)", c.read_u8(layout.addr("dungeon.run_outcome")), 1)
             fb_over = _capture_fb(c)
             rec.exact(

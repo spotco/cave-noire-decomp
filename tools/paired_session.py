@@ -350,7 +350,7 @@ def _compare_framebuffers_incremental(
     falling back to the exact `verify_dual_parity.compare_settled_framebuffers`
     classification (including Stage 2 136f Mode-3 rotation, surgical `$9497`/`$936F`
     original-ROM quirks, `ANIM-FROZEN-PHASE` reticule OAM, settled Quest Clear
-    `0/23,040 px` on Q2/Q3/Q4 + bounded Q1 trophy box, and `NOT-COMPARED` only
+    `0/23,040 px` across ALL 4 quests (Q1–Q4, incl. Q1 trophy parade), and `NOT-COMPARED` only
     for pre-title Konami/intro crawl (`$C008=0` or `$C008=1, $C009<2`).
     """
     if visual_mode == "off":

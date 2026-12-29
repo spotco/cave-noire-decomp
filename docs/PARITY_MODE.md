@@ -114,9 +114,9 @@ Both builds are **strictly test-only** and never replace the unmodified referenc
 | Targeting (`TARGET_ADJ`, `AIM_CURSOR`, `ADJ_ITEM`) | **ANIM-FROZEN-PHASE (`0 px` outside frozen monsters + 4/4 reticule OAM)** | Freeze correctness verified independently on **both** idle frame 0 & frame 1 (`0 px` drift over 32f on both ASM & C, `P3-V1`); cross-game frozen phase kept strictly separate from freeze correctness |
 | Live Dungeon (`warp == $FF` rooms with BG tile `0x49`) | **EXPLICITLY EXCEPTED (surgical `$9497`)** | Original 1991 ROM `$2A6A`/`$2A90` (`ld [bc], a`) writes `0x20` to VRAM `$9497` when `$C427 == $FF` (Theme 0 `0xE7->0x20` cols `{0,1,5,6,7}`, Theme 3 `0x54->0x20` cols `{1,2,3,5}`). Requires all other 15 bytes of tile `0x49` identical; `0 px` diff everywhere else. Verified by `P3-V2` reproducer (`scratch/test_failures/dual_parity/vram_9497_quirk_repro/`) and `P6-N7b` nearby-corruption negative control |
 | Game Over (`Bank1_70AE`) | **EXPLICITLY EXCEPTED (surgical 8 px `$936F`)** | Bank 6 `$7D0F` RLE is 879 bytes (`$9000..$936E`), leaving stale `$936F=0xFF` in ASM vs `0x00` in C (`BG(15,10)==0x36`). Strictly masks ONLY `y=127, x=80..87` (8 px); asserts `0/23,032 px` everywhere else |
-| Heal Stat Popup (`$C125=$0E`) | **EXPLICITLY EXCEPTED (portrait box)** | `402 px` Heal smile expression inside top-right portrait box `y<64, x>=104`; asserts `0 px` across all stats/name/footer outside that box |
-| Quest Clear (`Bank1_6A52` / `Bank1_6B95`) | **NOT COMPARED (honest visual gap)** | ASM runs the multi-stage animated `Bank1_6B95` celebration cutscene (`280` BG tile diffs + 8 OAM sprites); C renders the base `Call_000_1c9d` Quest Clear portrait/scroll backdrop. Full-screen settled visual equivalence is **not** claimed (the old `<= 3000 px` tolerance was removed) |
-| Title Intro Crawl & Mid-Transition Cutscenes | **NOT COMPARED** | ASM ~21s Konami/Title crawl, multi-frame fades, "B 1F" floor banners, and synchronous combat/Fairy rescue animations are outside settled action-boundary comparison |
+| Heal Stat Popup (`$C125=$0E`) | **EXACT / ANIM-CYCLE (`0/23,040 px`)** | Full-screen `0/23,040 px` (including 6-sprite portrait reaction & 1-pt/16f stat roll-up via `anim_trans_gb.c`) |
+| Quest Clear (`Bank1_6A52` / `Bank1_6B95` / `Bank1_6F8B`, Q1–Q4) | **EXACT / ANIM-CYCLE & FRAME-STREAM-EXACT (`0/23,040 px`)** | Ported in `c_src/anim_clear_gb.c` (Bank 19): full pre-settled sky fly-in (`$C009=1..3`), Bank 2 25f PCM, Q1 LY scanline mask (`$0092`) & 128f cycling Monster Trophy Parade, Q2 bags/coins, Q3 orbs, Q4 fairies — **`0/23,040 px` across ALL 4 quests (ZERO trophy-box mask!)** |
+| Title Intro Crawl (P4) & Post-Dismiss Result Certificate / Ending (P6) | **NOT COMPARED** | ASM ~21s Konami/Title crawl (`$C008=0..1`) and post-dismiss Result Certificate (`$C008=9, $C009=5..6`) / Master Ending (`$C008=$0B`) remain outside comparison |
 
 ### 3.3 Concrete Bugs Found & Fixed by Dual Parity (All Added as Mandatory Regressions)
 
@@ -225,7 +225,7 @@ Both builds are **strictly test-only** and never replace the unmodified referenc
   - Paired interactive play is **step-based at semantic action boundaries** (one discrete keypress per turn/menu action), not continuous 60 fps held-button real-time streaming.
   - **Audio parity** is not yet compared during paired interactive play (`audio_compared: false` in `ComparisonPolicy`; live audio remains gated independently by `step3_5_1_hardening` S2).
   - **Remaining unmapped/non-comparable internals** (documented in [`docs/STATE_PARITY_INVENTORY.md`](STATE_PARITY_INVENTORY.md)): per-class ASM monster scratch bytes `+$0B..+$0F` (`ai_state`/telegraph counters, compared `GB_C <-> NATIVE_C` and behaviorally via movement/combat outcomes vs ASM), per-tick `anim_state` toggle, `profile.name_len` outside `step3_4_5f_persistence`, and transient single-frame cutscene/animation scratch. This is **not** a claim of exhaustive whole-WRAM equivalence.
-  - **Visual gaps:** `CLEARED` (Bank 1 `$6B95` celebration cutscene) and `TITLE` crawl remain `NOT-COMPARED`.
+  - **Visual gaps:** `TITLE` crawl (P4) and post-dismiss Result Certificate / Master Ending (P6) remain `NOT-COMPARED` (settled & fly-in `CLEARED` across ALL 4 quests Q1–Q4 are now verified `0/23,040 px`).
 
 ---
 

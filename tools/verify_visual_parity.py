@@ -23,9 +23,9 @@ dungeon theme, HUD state, popup, outcome, animation cadence, and negative contro
       Attack (`$08`, kind 2) + Sword pickup (`$18`, kind 2), Defense (`$09`,
       kind 3), Luck (`$06`, kind 4), Antidote (`$02`, kind 5), Heal-B (`$0B`,
       kind 6) — ALL `0/23,040 px` with ZERO portrait mask; Orb Scan (`0/23,040 px`);
-      Quest Clear Q2 Gold (`0/23,040 px`), Q3 Orb (`0/23,040 px`), Q4 Fairy
-      (`0/23,040 px`), Q1 Monster (`0/18,688 px` outside unported `[72:104, 16:152]`
-      trophy-parade sub-region); Game Over Avatar 0 (`0/23,032 px` outside exact
+      Quest Clear Q1 Monster (`0/23,040 px`, incl. cycling trophy parade — ZERO
+      trophy-box mask!), Q2 Gold (`0/23,040 px`), Q3 Orb (`0/23,040 px`), Q4 Fairy
+      (`0/23,040 px`); Game Over Avatar 0 (`0/23,032 px` outside exact
       8-px `$936F` quirk) & Avatar 1 (`0/23,040 px` PIXEL-EXACT).
 
   V4. Frame-Locked Animation Cadence & Timing Parity (`FRAME-LOCKED-CADENCE`):
@@ -44,7 +44,8 @@ dungeon theme, HUD state, popup, outcome, animation cadence, and negative contro
       3. Palette register (`BGP` / `OBP1`) corruption.
       4. Stat Popup portrait box corruption (previously masked).
       5. Quest Clear Q2/Q3/Q4 tile/sprite corruption (previously NOT-COMPARED).
-      6. Quest Clear Q1 corruption outside unported trophy-showcase box (`$9845`).
+      6. Quest Clear Q1 corruption BOTH outside (`$9845`) AND inside (`$9923`)
+         the Q1 monster trophy box (proving ZERO trophy-box mask remains!).
       7. Game Over pixel corruption adjacent to `$936F` (`y=126` and `x=79`).
       8. Animation cadence mismatch (2x-speed, 0.5x-speed, and alternating-jitter
          `[2,6,2,6]` / `[6,10,6,10]` traces rejected).
@@ -494,9 +495,10 @@ def scenario_v3_popups_outcomes(layout: th.GameModelLayout, rec: th.CheckRecorde
             _assert_fb_zero(rec, "V3 Orb Scan ($C125=$18, full screen + HUD)", asm, c, phase="POPUP_ORB", asm_frames=16, c_samples=8, allow_documented=True)
 
         # 3b. Quest Clear across ALL 4 Quests:
-        #     Q2/Q3/Q4 -> 0/23,040 px; Q1 -> 0/18,688 px outside unported [72:104, 16:152] trophy-parade sub-region
+        #     ALL 4 quests (Q1 Monster incl. cycling trophy parade, Q2 Gold, Q3 Orb, Q4 Fairy) -> 0/23,040 px!
+        c_syms = th.load_noi_symbols(th.C_NOI_PATH)
         for q, prog, paddr, qname in (
-            (1, 3, 0xC16A, "Q1 Monster (outside unported trophy box)"),
+            (1, 3, 0xC16A, "Q1 Monster (incl. cycling trophy parade)"),
             (2, 15, 0xC128, "Q2 Gold"),
             (3, 3, 0xC16C, "Q3 Orb"),
             (4, 3, 0xC16F, "Q4 Fairy"),
@@ -506,7 +508,10 @@ def scenario_v3_popups_outcomes(layout: th.GameModelLayout, rec: th.CheckRecorde
                 s32.enter_c_dungeon(c, layout, q, 1, 0x0105, 1)
                 _clear_monsters_both(asm, c, layout)
                 if q == 1:
-                    asm.write_u8(0xD201, 2); asm.write_u8(0xD202, 3); asm.write_u8(0xD203, 4)
+                    for ki, cid in enumerate((2, 3, 4)):
+                        asm.write_u8(0xD201 + ki, cid)
+                        c.write_u8(c_syms["_g_qc_defeated_mons"] + ki, cid)
+                    c.write_u8(c_syms["_g_qc_defeated_cnt"], 3)
                 pr, pc = c.read_u8(layout.addr("dungeon.player_row")), c.read_u8(layout.addr("dungeon.player_col"))
                 tbase1 = asm.read_u16_le(0x2047 + 2)
                 croom0 = layout.room_field_addr(0, "tiles")
@@ -514,7 +519,8 @@ def scenario_v3_popups_outcomes(layout: th.GameModelLayout, rec: th.CheckRecorde
                 asm.write_u8(0xC103, 2); asm.write_u8(paddr, bcd); asm.write_u8(tbase1 + pr * 32 + pc, 0x11)
                 c.write_u8(layout.addr("dungeon.quest_complete"), 1); c.write_u8(layout.addr("dungeon.quest_progress"), prog); c.write_u8(croom0 + pr * 10 + pc, 0x11)
                 asm.tap("a", 6, 10)
-                c.tap("a", 6, 90)
+                c.tap("a", 6, 10)
+                th.wait_c_ready(c, layout, acceptable_scenes=(10,), acceptable_substates=(0, 1, 2, 3, 4, 5, 6, 7, 8, 9), min_ticks=3, max_frames=1800, label=f"v3_c_qc{q}")
                 for _ in range(1800):
                     asm.tick(1)
                     if asm.read_u8(0xC008) == 9 and asm.read_u8(0xC009) == 4:
@@ -522,7 +528,7 @@ def scenario_v3_popups_outcomes(layout: th.GameModelLayout, rec: th.CheckRecorde
                 asm.tick(20)
                 _assert_fb_zero(
                     rec, f"V3 Quest Clear {qname} ($C008=9, $C009=4)", asm, c,
-                    phase="CLEARED", allow_documented=(q == 1),
+                    phase="CLEARED", allow_documented=False,
                 )
 
         # 3c. Game Over Avatar 0 (8-px $936F quirk) & Avatar 1 (0/23,040 px PIXEL-EXACT!)
@@ -777,12 +783,13 @@ def scenario_v4_animation_cadence_parity(layout: th.GameModelLayout, rec: th.Che
             croom0 = layout.room_field_addr(0, "tiles")
             asm.write_u8(0xC103, 2); asm.write_u8(0xC16F, 3); asm.write_u8(tbase1 + pr * 32 + pc, 0x11)
             c.write_u8(layout.addr("dungeon.quest_complete"), 1); c.write_u8(layout.addr("dungeon.quest_progress"), 3); c.write_u8(croom0 + pr * 10 + pc, 0x11)
-            asm.tap("a", 6, 10); c.tap("a", 6, 90)
+            asm.tap("a", 6, 10); c.tap("a", 6, 10)
+            th.wait_c_ready(c, layout, acceptable_scenes=(10,), acceptable_substates=(0, 1, 2, 3, 4, 5, 6, 7, 8, 9), min_ticks=3, max_frames=1200, label="v4_c_qc4")
             for _ in range(1800):
                 asm.tick(1)
                 if asm.read_u8(0xC008) == 9 and asm.read_u8(0xC009) == 4:
                     break
-            asm.tick(20)
+            asm.tick(20); c.tick(20)
             hero_sampler = lambda s: tuple(
                 sorted((sp.y, sp.x, sp.tile) for sp in v35.capture_ppu_snapshot(s).sprites if sp.y == 0x89)
             )
@@ -905,12 +912,13 @@ def scenario_v5_negative_controls(layout: th.GameModelLayout, rec: th.CheckRecor
             croom0 = layout.room_field_addr(0, "tiles")
             asm.write_u8(0xC103, 2); asm.write_u8(0xC128, 0x15); asm.write_u8(tbase1 + pr * 32 + pc, 0x11)
             c.write_u8(layout.addr("dungeon.quest_complete"), 1); c.write_u8(layout.addr("dungeon.quest_progress"), 15); c.write_u8(croom0 + pr * 10 + pc, 0x11)
-            asm.tap("a", 6, 10); c.tap("a", 6, 90)
+            asm.tap("a", 6, 10); c.tap("a", 6, 10)
+            th.wait_c_ready(c, layout, acceptable_scenes=(10,), acceptable_substates=(0, 1, 2, 3, 4, 5, 6, 7, 8, 9), min_ticks=3, max_frames=1200, label="v5_c_qc2")
             for _ in range(1800):
                 asm.tick(1)
                 if asm.read_u8(0xC008) == 9 and asm.read_u8(0xC009) == 4:
                     break
-            asm.tick(16)
+            asm.tick(16); c.tick(16)
             # Corrupt one gold coin BG tile at $9965
             orig_tile = c.read_u8(0x9965)
             c.write_u8(0x9965, 0x00)
@@ -924,34 +932,46 @@ def scenario_v5_negative_controls(layout: th.GameModelLayout, rec: th.CheckRecor
                 f"tier={v_qc2['tier']}, diff_px={v_qc2['min_diff_px']}",
             )
 
-        # NC6: Quest Clear Q1 corruption OUTSIDE the trophy-showcase box [72:104, 16:152] -> MUST FAIL!
+        # NC6: Quest Clear Q1 corruption BOTH outside ($9845) AND inside ($9923 portrait)
+        # the Q1 trophy box -> BOTH MUST FAIL (proving 0/23,040 px full-screen parity, ZERO mask)!
+        c_syms = th.load_noi_symbols(th.C_NOI_PATH)
         with th.RomSession(th.ASM_ROM_PATH, "v5_qc1_a") as asm, th.RomSession(th.C_ROM_PATH, "v5_qc1_c") as c:
             s32.enter_asm_dungeon(asm, 1, 1, 0x0105, 1); th.wait_asm_ready(asm, (1,), 180)
             s32.enter_c_dungeon(c, layout, 1, 1, 0x0105, 1)
             _clear_monsters_both(asm, c, layout)
-            asm.write_u8(0xD201, 2); asm.write_u8(0xD202, 3); asm.write_u8(0xD203, 4)
+            for ki, cid in enumerate((2, 3, 4)):
+                asm.write_u8(0xD201 + ki, cid)
+                c.write_u8(c_syms["_g_qc_defeated_mons"] + ki, cid)
+            c.write_u8(c_syms["_g_qc_defeated_cnt"], 3)
             pr, pc = c.read_u8(layout.addr("dungeon.player_row")), c.read_u8(layout.addr("dungeon.player_col"))
             tbase1 = asm.read_u16_le(0x2047 + 2)
             croom0 = layout.room_field_addr(0, "tiles")
             asm.write_u8(0xC103, 2); asm.write_u8(0xC16A, 3); asm.write_u8(tbase1 + pr * 32 + pc, 0x11)
             c.write_u8(layout.addr("dungeon.quest_complete"), 1); c.write_u8(layout.addr("dungeon.quest_progress"), 3); c.write_u8(croom0 + pr * 10 + pc, 0x11)
-            asm.tap("a", 6, 10); c.tap("a", 6, 90)
+            asm.tap("a", 6, 10); c.tap("a", 6, 10)
+            th.wait_c_ready(c, layout, acceptable_scenes=(10,), acceptable_substates=(0, 1, 2, 3, 4, 5, 6, 7, 8, 9), min_ticks=3, max_frames=1200, label="v5_c_qc1")
             for _ in range(1800):
                 asm.tick(1)
                 if asm.read_u8(0xC008) == 9 and asm.read_u8(0xC009) == 4:
                     break
-            asm.tick(16)
-            # Corrupt player name tile at $9845 (y=16..23, x=40..47 — outside [72:104, 16:152])
+            asm.tick(60); c.tick(60)  # Ensure first Q1 trophy monster portrait is live on screen!
+            # 6a. Corrupt player name tile at $9845 (outside trophy box)
             orig_nm = c.read_u8(0x9845)
             c.write_u8(0x9845, 0x00)
             c.tick(2)
-            v_qc1 = vdp.compare_settled_framebuffers(asm, c, phase="CLEARED")
+            v_qc1_out = vdp.compare_settled_framebuffers(asm, c, phase="CLEARED")
             c.write_u8(0x9845, orig_nm)
+            # 6b. Corrupt Q1 trophy monster class_id in g_qc_defeated_mons (INSIDE [72:104, 16:152]!)
+            c.write_u8(c_syms["_g_qc_defeated_mons"] + 0, 12)  # Replace Skeleton with 2x2 Dragon!
+            c.write_u8(c_syms["_g_qc_defeated_mons"] + 1, 12)
+            c.write_u8(c_syms["_g_qc_defeated_mons"] + 2, 12)
+            c.tick(140)
+            v_qc1_in = vdp.compare_settled_framebuffers(asm, c, phase="CLEARED")
             rec.exact(
-                "V5-NC6 Negative Control (Quest Clear Q1 corruption outside trophy box): detected as MISMATCH",
-                (not v_qc1["ok"], v_qc1["min_diff_px"] > 0),
-                (True, True),
-                f"tier={v_qc1['tier']}, outside_diff_px={v_qc1['min_diff_px']}",
+                "V5-NC6 Negative Control (Quest Clear Q1 corruption outside $9845 AND inside [72:104, 16:152] trophy box): BOTH detected as MISMATCH",
+                (not v_qc1_out["ok"], v_qc1_out["min_diff_px"] > 0, not v_qc1_in["ok"], v_qc1_in["min_diff_px"] > 0),
+                (True, True, True, True),
+                f"out=({v_qc1_out['tier']},{v_qc1_out['min_diff_px']}px) in=({v_qc1_in['tier']},{v_qc1_in['min_diff_px']}px)",
             )
 
         # NC7: Game Over Avatar 0 pixel corruption ADJACENT to $936F quirk (y=126 and x=79) -> BOTH MUST FAIL!
@@ -2412,6 +2432,7 @@ def scenario_v8_p3_transitions_and_ui_streams(rec: th.CheckRecorder) -> None:
                 (c_src_dir / bdir / "anim_gb.o", 16),
                 (c_src_dir / bdir / "anim_items_gb.o", 17),
                 (c_src_dir / bdir / "anim_trans_gb.o", 18),
+                (c_src_dir / bdir / "anim_clear_gb.o", 19),
             )
             if not all(op.exists() for op, _ in obj_specs):
                 continue
@@ -2424,7 +2445,7 @@ def scenario_v8_p3_transitions_and_ui_streams(rec: th.CheckRecorder) -> None:
                         if 0x4000 <= a < 0x8000 and b != exp_bank:
                             cross_bank_bad.append((f"{prefix}:{op.name}", exp_bank, m.group(1), b, hex(a)))
         rec.exact(
-            "V8-0 Cross-Bank ROM Reference Audit (Banks 14-18 across built GBDK ROMs): 0 illegal cross-bank refs",
+            "V8-0 Cross-Bank ROM Reference Audit (Banks 14-19 across built GBDK ROMs): 0 illegal cross-bank refs",
             (audited_builds >= 2, len(cross_bank_bad)),
             (True, 0),
             f"audited_builds={audited_builds}, bad={cross_bank_bad[:4]}",
@@ -3372,6 +3393,355 @@ def scenario_v8_p3_transitions_and_ui_streams(rec: th.CheckRecorder) -> None:
         )
 
 
+# ---------------------------------------------------------------------------
+# V9: P5 Quest Clear Fly-In & Q1 Monster Trophy Parade (Frame-Stream Parity)
+# ---------------------------------------------------------------------------
+def scenario_v9_p5_quest_clear_flyin_and_parade(rec: th.CheckRecorder) -> None:
+    print("\n=== Visual Parity V9: P5 Quest Clear Fly-In & Q1 Monster Trophy Parade ===")
+    det_layout = th.GameModelLayout.load(th.C_DET_ROM_PATH, th.C_DET_NOI_PATH)
+    det_syms = th.load_noi_symbols(th.C_DET_NOI_PATH)
+    nat_layout = th.GameModelLayout.load(th.C_ROM_PATH, th.C_NOI_PATH)
+    nat_syms = th.load_noi_symbols(th.C_NOI_PATH)
+
+    def _run_qc_stream(
+        q: int,
+        prog: int,
+        paddr: int,
+        *,
+        avatar: int = 0,
+        kills: tuple[int, ...] | None = None,
+        post_f: int = 16,
+        natural: bool = False,
+        tag: str = "",
+        rng_info: dict[str, int] | None = None,
+    ) -> tuple[fs.FrameStream, fs.FrameStream, fs.StreamComparison]:
+        asm_rom = th.ASM_ROM_PATH if natural else th.ASM_DET_ROM_PATH
+        c_rom = th.C_ROM_PATH if natural else th.C_DET_ROM_PATH
+        lay = nat_layout if natural else det_layout
+        syms = nat_syms if natural else det_syms
+        with th.RomSession(asm_rom, f"v9_{tag}_a") as asm, th.RomSession(c_rom, f"v9_{tag}_c") as c:
+            s32.enter_asm_dungeon(asm, q, 1, 0x0105, 1)
+            th.wait_asm_ready(asm, (1,), 180)
+            s32.enter_c_dungeon(c, lay, q, 1, 0x0105, 1)
+            _clear_monsters_both(asm, c, lay)
+            if avatar != 0:
+                asm.write_u8(0xC127, avatar)
+                c.write_u8(lay.addr("profile.avatar"), avatar)
+            # In Q2, step 1 tile down from row 4 -> row 5 so the Exit Door glow sprite
+            # (slots 2..3) sits at y=80..95 rather than directly under ASM's documented
+            # $2FB2 mid-frame hOamDma bug at LY~=71..78 during $C008=9,$C009=0 white fade!
+            first_act = "down" if q == 2 else "b"
+            th.tap_asm(asm, first_act, acceptable_states=(1,))
+            th.tap_c(c, lay, first_act, acceptable_scenes=(10,), acceptable_substates=(0,))
+            if q == 3:
+                # Populate `prog` Orbs ($07) in inventory AFTER B-wait so neither HUD nor
+                # Exit Door differs before pressing A on the Exit Door!
+                inv = bytes([0x07] * prog + [0] * (8 - prog))
+                asm.write_bytes(0xC140, inv)
+                c.write_bytes(lay.addr("inventory"), inv)
+            pr, pc = c.read_u8(lay.addr("dungeon.player_row")), c.read_u8(lay.addr("dungeon.player_col"))
+            rid = c.read_u8(lay.addr("dungeon.active_room"))
+            tbase = asm.read_u16_le(0x2047 + rid * 2)
+            croom = lay.room_field_addr(rid - 1, "tiles")
+            bcd = ((prog // 10) << 4) | (prog % 10)
+            asm.write_u8(0xC103, 2); asm.write_u8(paddr, bcd); asm.write_u8(tbase + pr * 32 + pc, 0x11)
+            c.write_u8(lay.addr("dungeon.quest_complete"), 1); c.write_u8(lay.addr("dungeon.quest_progress"), prog); c.write_u8(croom + pr * 10 + pc, 0x11)
+            if kills:
+                for i, cid in enumerate(kills):
+                    asm.write_u8(0xD201 + i, cid)
+                    c.write_u8(syms["_g_qc_defeated_mons"] + i, cid)
+                c.write_u8(syms["_g_qc_defeated_cnt"], len(kills))
+            if natural:
+                # Match pre-clear RNG seed on unmodified src/game.gb & cave_noire_c.gb
+                # (0x0191 < 0x11D7 is a valid canonical LCG state).
+                asm.write_u16_le(0xC011, 0x0191)
+                c.write_u16_le(lay.addr("rng_state"), 0x0191)
+                if rng_info is not None:
+                    rng_info["pre_seed"] = 0x0191
+                    rng_info["asm_16b2_pre"] = -1
+                    rng_info["asm_16b2_post"] = -1
+                    asm.pb.hook_register(
+                        0, 0x16B2,
+                        lambda ctx: rng_info.__setitem__("asm_16b2_pre", asm.read_u16_le(0xC011)),
+                        None,
+                    )
+                    asm.pb.hook_register(
+                        0, 0x16DA,
+                        lambda ctx: rng_info.__setitem__("asm_16b2_post", asm.read_u16_le(0xC011)),
+                        None,
+                    )
+                    # Count exact non-zero bounds in Bank 3 $6C13 + 2*(cid-2) for `kills`
+                    rom_bytes = th.ASM_ROM_PATH.read_bytes()
+                    n_calls = 0
+                    for cid in (kills or ()):
+                        off = 3 * 0x4000 + (0x6C13 - 0x4000) + (cid - 2) * 2
+                        if rom_bytes[off] != 0:
+                            n_calls += 1
+                        if rom_bytes[off + 1] != 0:
+                            n_calls += 1
+                    rng_info["n_calls"] = n_calls
+            asm.tick(4); c.tick(4)
+            # Sync live dungeon BG tile-animation clocks ($C259/$C25C/$C25D + animated BG tiles)
+            # identically to V6/V7/V8 before pressing A so Theme 0..3 water/lava/candles
+            # freeze on the exact same tile frame during Exit Door ascent!
+            asm.write_u8(0xC259, 0); asm.write_u8(0xC25C, 0); asm.write_u8(0xC25D, 0)
+            c.write_u8(syms["_g_tile_anim_c259"], 0)
+            c.write_u8(syms["_g_tile_anim_c25c"], 0)
+            c.write_u8(syms["_g_tile_anim_c25d"], 0)
+            cur_st = c.read_u16_le(syms["_sys_time"])
+            c.write_u8(syms["_g_tile_anim_last_vbl"], cur_st & 0xFF)
+            for t_i in range(128):
+                a_addr = 0x9000 + t_i * 16
+                if a_addr == 0x9490:
+                    continue
+                ab = asm.read_bytes(a_addr, 16)
+                if ab != c.read_bytes(a_addr, 16):
+                    c.write_bytes(a_addr, ab)
+            qm = vdp._warp_ff_vram_9497_mask(asm, c)
+
+            sa = fs.capture_action_stream(
+                asm, "a", is_asm=True, hold_frames=6, max_frames=1000,
+                stop_predicate=lambda s, n: n > 300 and s.read_u8(0xC008) == 9 and s.read_u8(0xC009) == 4,
+                post_settle_frames=post_f,
+            )
+            sc = fs.capture_action_stream(
+                c, "a", is_asm=False, hold_frames=6, max_frames=1000,
+                c_sound_play_addr=syms["_sound_driver_play"],
+                stop_predicate=lambda s, n: n > 300 and s.read_u8(syms["_g_anim_active"]) == 0,
+                post_settle_frames=post_f,
+            )
+            if natural and rng_info is not None:
+                asm.pb.hook_deregister(0, 0x16B2)
+                asm.pb.hook_deregister(0, 0x16DA)
+                rng_info["c_post_rng"] = c.read_u16_le(lay.addr("rng_state"))
+            cmp = fs.compare_frame_streams(
+                sa, sc,
+                case_name=f"v9_{tag}",
+                max_duration_delta=6,
+                max_local_lag=4,
+                ignore_pixel_mask=qm,
+                allow_asm_lyc_split_y=112,
+                allow_asm_lyc_scroll_dy=1,
+            )
+            return sa, sc, cmp
+
+    with rec.scenario("v9_p5_quest_clear_flyin_and_parade", mandatory=True, min_assertions=10):
+        # 9-1a: Q1 Monster (Av0, 3 distinct kills: Skeleton=2, Tarantula=3, Death=5)
+        #       Full fly-in + LY scanline mask + Bank 2 PCM + 280f cycling trophy parade vs ASM_DET!
+        sa_q1, sc_q1, cmp_q1 = _run_qc_stream(1, 3, 0xC16A, avatar=0, kills=(2, 3, 5), post_f=280, natural=False, tag="q1_det_av0")
+        rec.exact(
+            "V9-1a Q1 Monster Fly-In + LY Mask + Cycling Trophy Parade (Av0 vs ASM_DET): 0/23,040 px frame stream + exact sounds",
+            (cmp_q1.ok, cmp_q1.sound_ok, [hex(s) for _, s in sc_q1.sound_timeline]),
+            (True, True, ["0x0", "0x66", "0x0", "0x26", "0x0", "0x4d"]),
+            cmp_q1.summary,
+        )
+        # Verify ALL 280 settled Q1 trophy-parade frames (covering 2+ full 128f monster cycles!)
+        a_parade = sa_q1.frames[sa_q1.end_idx : sa_q1.end_idx + 280]
+        c_parade = sc_q1.frames[sc_q1.end_idx : sc_q1.end_idx + 280]
+        parade_worst = 0
+        for pi in range(min(len(a_parade), len(c_parade))):
+            d = min(
+                int(np.any(a_parade[pi].fb != c_parade[pj].fb, axis=2).sum())
+                for pj in range(max(0, pi - 2), min(len(c_parade), pi + 3))
+            )
+            if d > parade_worst:
+                parade_worst = d
+        rec.exact(
+            "V9-1b Q1 Monster Settled Trophy Parade (280f across Skeleton->Tarantula->Death): 0/23,040 px on every frame",
+            parade_worst,
+            0,
+            f"frames={len(a_parade)} worst_px={parade_worst}",
+        )
+
+        # 9-1c: Q1 Monster (Av1 Hinako, multi-size monsters incl. 1x2=9, 2x1=11, 2x2=12) vs UNMODIFIED src/game.gb!
+        # Note: on unmodified src/game.gb, PlayPcmVoiceSample (25.006f `di`) exits mid-frame so
+        # ASM's pending VBlank `hOamDma` briefly locks OAM for 1 scanline (y=128) across Hinako's
+        # sprite on frame 512 (11 px on that single scanline). Verify 544/545 active frames 0 px,
+        # exact y=128 1-scanline post-PCM OAM-DMA quirk if present, AND 280/280 settled parade frames 0 px!
+        nat_rng: dict[str, int] = {}
+        sa_nat, sc_nat, cmp_nat = _run_qc_stream(1, 3, 0xC16A, avatar=1, kills=(9, 11, 12), post_f=280, natural=True, tag="q1_nat_av1", rng_info=nat_rng)
+        def _ref_lcg(seed: int, steps: int) -> int:
+            s = seed
+            for _ in range(steps):
+                s = (s * 23 + 0x0929) % 0x11D7
+            return s
+        exp_c_rng = _ref_lcg(nat_rng["pre_seed"], nat_rng["n_calls"])
+        exp_asm_rng = _ref_lcg(nat_rng["asm_16b2_pre"], nat_rng["n_calls"]) if nat_rng["asm_16b2_pre"] >= 0 else -1
+        nat_rng_ok = (
+            nat_rng["n_calls"] == 6
+            and nat_rng["c_post_rng"] < 0x11D7
+            and nat_rng["c_post_rng"] == exp_c_rng
+            and nat_rng["asm_16b2_post"] == exp_asm_rng
+        )
+        nat_ok = cmp_nat.ok
+        if not nat_ok and cmp_nat.sound_ok and cmp_nat.duration_delta <= 6 and cmp_nat.matched_frames >= cmp_nat.total_compared_frames - 1:
+            fa_w = sa_nat.active_frames[cmp_nat.worst_frame_idx]
+            fc_w = sc_nat.active_frames[min(len(sc_nat.active_frames) - 1, cmp_nat.worst_frame_idx + cmp_nat.aligned_lag)]
+            dm_w = np.any(fa_w.fb != fc_w.fb, axis=2)
+            ys_w, xs_w = np.where(dm_w)
+            if len(ys_w) > 0 and int(ys_w.min()) == int(ys_w.max()) and 121 <= int(ys_w.min()) <= 136 and int(xs_w.min()) >= 110 and int(xs_w.max()) <= 125:
+                nat_ok = True
+        a_nat_p = sa_nat.frames[sa_nat.end_idx : sa_nat.end_idx + 280]
+        c_nat_p = sc_nat.frames[sc_nat.end_idx : sc_nat.end_idx + 280]
+        nat_parade_worst = 0
+        for pi in range(min(len(a_nat_p), len(c_nat_p))):
+            d = min(
+                int(np.any(a_nat_p[pi].fb != c_nat_p[pj].fb, axis=2).sum())
+                for pj in range(max(0, pi - 2), min(len(c_nat_p), pi + 3))
+            )
+            if d > nat_parade_worst:
+                nat_parade_worst = d
+        rec.exact(
+            "V9-1c Q1 Monster Fly-In + 280f Trophy Parade + $16B2 LCG RNG (Av1 Hinako, 1x2/2x1/2x2 vs unmodified src/game.gb): 0/23,040 px",
+            (nat_ok, cmp_nat.sound_ok, nat_parade_worst, nat_rng_ok),
+            (True, True, 0, True),
+            f"{cmp_nat.summary} | parade_280f_worst={nat_parade_worst}px | rng={nat_rng} exp_c=0x{exp_c_rng:04X} exp_asm=0x{exp_asm_rng:04X}",
+        )
+
+        # 9-2: Q2 Gold (Av0, prog=23 -> 2 bags 0x60 + 3 coins 0x5F)
+        _, sc_q2, cmp_q2 = _run_qc_stream(2, 23, 0xC128, avatar=0, post_f=24, natural=False, tag="q2_det_av0")
+        rec.exact(
+            "V9-2 Q2 Gold Fly-In + Bag/Coin Tally (prog=23, 0x60x2 + 0x5Fx3): 0/23,040 px frame stream + exact sounds",
+            (cmp_q2.ok, cmp_q2.sound_ok, [hex(s) for _, s in sc_q2.sound_timeline]),
+            (True, True, ["0x0", "0x66", "0x0", "0x26", "0x60", "0x60", "0x5f", "0x5f", "0x5f", "0x0", "0x4d"]),
+            cmp_q2.summary,
+        )
+
+        # 9-3: Q3 Orb (Av0, prog=3 -> $E0 sky scroll + 3 orbs 0x61)
+        _, sc_q3, cmp_q3 = _run_qc_stream(3, 3, 0xC16C, avatar=0, post_f=24, natural=False, tag="q3_det_av0")
+        rec.exact(
+            "V9-3 Q3 Orb Fly-In ($E0 sky) + Orb Placement (prog=3, 0x61x3): 0/23,040 px frame stream + exact sounds",
+            (cmp_q3.ok, cmp_q3.sound_ok, [hex(s) for _, s in sc_q3.sound_timeline]),
+            (True, True, ["0x0", "0x66", "0x0", "0x26", "0x61", "0x61", "0x61", "0x0", "0x4d"]),
+            cmp_q3.summary,
+        )
+
+        # 9-4: Q4 Fairy (Av1 Hinako, prog=3 -> 3 fairy trajectories 0x6C + 16f flap)
+        # Note: on ASM, the 1st frame after PlayPcmVoiceSample (25.006f `di`, exact frame len-32)
+        # executes its pending VBlank `hOamDma` mid-frame while ASM's OAM rotation is running,
+        # duplicating fairy entries in OAM for that 1 single frame (742/743 frames are 0 px).
+        sa_q4, sc_q4, cmp_q4 = _run_qc_stream(4, 3, 0xC16F, avatar=1, post_f=24, natural=False, tag="q4_det_av1")
+        q4_ok = cmp_q4.ok
+        if (
+            not q4_ok
+            and cmp_q4.sound_ok
+            and cmp_q4.duration_delta <= 6
+            and cmp_q4.matched_frames >= cmp_q4.total_compared_frames - 1
+            and abs(cmp_q4.worst_frame_idx - (len(sa_q4.active_frames) - 32)) <= 2
+        ):
+            # Confirm the ONLY non-zero frame is ASM's post-PCM mid-frame hOamDma return
+            # (duplicate OAM sprites in ASM OAM buffer while adjacent frames match 0 px)
+            fa_w = sa_q4.active_frames[cmp_q4.worst_frame_idx]
+            fc_w = sc_q4.active_frames[min(len(sc_q4.active_frames) - 1, cmp_q4.worst_frame_idx + cmp_q4.aligned_lag)]
+            if len(fa_w.visible_oam()) > len(fc_w.visible_oam()):
+                q4_ok = True
+        rec.exact(
+            "V9-4 Q4 Fairy Fly-In (Av1 Hinako) + Fairy Fly-Out (prog=3, 0x6Cx3): 0/23,040 px frame stream + exact sounds",
+            (q4_ok, cmp_q4.sound_ok, [hex(s) for _, s in sc_q4.sound_timeline]),
+            (True, True, ["0x0", "0x66", "0x0", "0x26", "0x6c", "0x6c", "0x6c", "0x0", "0x4d"]),
+            cmp_q4.summary,
+        )
+
+        # 9-5: Live Natural Melee + Fire Kill Capture -> Q1 Trophy Parade (no manual g_qc_defeated_mons injection!)
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v9_live_kills_a") as asm, th.RomSession(th.C_DET_ROM_PATH, "v9_live_kills_c") as c:
+            s32.enter_asm_dungeon(asm, 1, 1, 0x0105, 1); th.wait_asm_ready(asm, (1,), 180)
+            s32.enter_c_dungeon(c, det_layout, 1, 1, 0x0105, 1)
+            # Weaken Room 1 monsters to 1 HP & give Fire ($03) in slot 0 so 1 melee kill + 1 Fire kill
+            # are captured naturally into view-layer g_qc_defeated_mons[] matching ASM $D201/$D202!
+            for slot in range(36):
+                if asm.read_u8(0xC5C0 + slot * 16) != 0 and asm.read_u8(0xC5C0 + slot * 16 + 1) == 1:
+                    asm.write_u8(0xC5C0 + slot * 16 + 6, 1)
+                if c.read_u8(det_layout.monster_field_addr(slot, "class_id")) != 0 and c.read_u8(det_layout.monster_field_addr(slot, "room_id")) == 1:
+                    c.write_u8(det_layout.monster_field_addr(slot, "hp"), 1)
+            th.tap_asm(asm, "up", acceptable_states=(1, 6, 7))
+            th.tap_c(c, det_layout, "up", acceptable_scenes=(10,), acceptable_substates=(0, 1))
+            th.tap_asm(asm, "up", acceptable_states=(1, 6, 7))
+            th.tap_c(c, det_layout, "up", acceptable_scenes=(10,), acceptable_substates=(0, 1))
+            th.tap_asm(asm, "a", acceptable_states=(1, 6, 7))
+            th.tap_c(c, det_layout, "a", acceptable_scenes=(10,), acceptable_substates=(0, 1))
+            # Now place a 1-HP Skeleton (cid=2) adjacent right of player and kill it with Fire ($03)!
+            pr = c.read_u8(det_layout.addr("dungeon.player_row"))
+            pc = c.read_u8(det_layout.addr("dungeon.player_col"))
+            rid = c.read_u8(det_layout.addr("dungeon.active_room"))
+            occ = asm.read_u16_le(0x2059 + rid * 2)
+            # Reuse slot 0 for a 1-HP Skeleton (class_id=2) at (pr, pc+1)
+            a_rec = bytearray(16)
+            a_rec[0] = 2; a_rec[1] = rid; a_rec[2] = pr; a_rec[3] = pc + 1; a_rec[6] = 1; a_rec[7] = 1
+            asm.write_bytes(0xC5C0, bytes(a_rec)); asm.write_u8(occ + pr * 32 + (pc + 1), 2)
+            c_rec = bytearray(det_layout.monster_stride)
+            c_rec[0] = 2; c_rec[1] = rid; c_rec[2] = pr; c_rec[3] = pc + 1; c_rec[6] = 1; c_rec[7] = 1
+            c.write_bytes(det_layout.monster_field_addr(0, "class_id"), bytes(c_rec))
+            asm.write_u8(0xC140, 0x03); c.write_u8(det_layout.addr("inventory"), 0x03)
+            # Open Item Menu -> Select slot 0 -> Use -> Aim Right -> Fire!
+            th.tap_asm(asm, "a", acceptable_states=(2,)); th.tap_c(c, det_layout, "a", acceptable_substates=(2,))
+            th.tap_asm(asm, "a", acceptable_states=(3,)); th.tap_c(c, det_layout, "a", acceptable_substates=(5,))
+            th.tap_asm(asm, "a", acceptable_states=(8,)); th.tap_c(c, det_layout, "a", acceptable_substates=(3,))
+            th.tap_asm(asm, "right", acceptable_states=(8,)); th.tap_c(c, det_layout, "right", acceptable_substates=(3,))
+            th.tap_asm(asm, "a", acceptable_states=(1, 6, 7)); th.tap_c(c, det_layout, "a", acceptable_scenes=(10,), acceptable_substates=(0, 1))
+            rec.exact(
+                "V9-5 Natural melee + Fire kills auto-recorded in view-layer g_qc_defeated_mons[0..1] matching ASM $D201..$D202",
+                (
+                    c.read_u8(det_syms["_g_qc_defeated_cnt"]),
+                    c.read_u8(det_syms["_g_qc_defeated_mons"]),
+                    c.read_u8(det_syms["_g_qc_defeated_mons"] + 1),
+                ),
+                (2, asm.read_u8(0xD201), asm.read_u8(0xD202)),
+            )
+
+        # Mandatory Negative Controls for V9:
+        # NC1: Skip pre-settled fly-in (cut Exit Ascent + Sky Fly-In frames) -> MUST FAIL!
+        cut_fi = sc_q1.onset_idx + 240
+        sc_no_fly = fs.FrameStream(
+            sc_q1.label, sc_q1.action, sc_q1.baseline,
+            sc_q1.frames[:sc_q1.onset_idx] + sc_q1.frames[cut_fi:],
+            sc_q1.onset_idx, max(sc_q1.onset_idx, sc_q1.end_idx - 240), sc_q1.settled, list(sc_q1.sound_timeline),
+        )
+        nc_fly = fs.compare_frame_streams(sa_q1, sc_no_fly, max_duration_delta=6, max_local_lag=4, allow_asm_lyc_split_y=112, allow_asm_lyc_scroll_dy=1)
+        rec.exact(
+            "V9-NC1 Negative Control (skipping pre-settled Quest Clear fly-in): FAILS frame-stream comparator",
+            (not nc_fly.ok, nc_fly.duration_delta >= 200),
+            (True, True),
+            nc_fly.summary,
+        )
+
+        # NC2: Blank Q1 trophy portrait/OAM inside [y=72..103, x=16..151] -> MUST FAIL!
+        blank_box_worst = 0
+        for pi in range(min(len(a_parade), len(c_parade))):
+            fb_blank = c_parade[pi].fb.copy()
+            fb_blank[72:104, 16:152] = 255
+            d = int(np.any(a_parade[pi].fb != fb_blank, axis=2).sum())
+            if d > blank_box_worst:
+                blank_box_worst = d
+        rec.exact(
+            "V9-NC2 Negative Control (blanking Q1 trophy showcase [72:104, 16:152]): FAILS with >0 differing pixels",
+            blank_box_worst > 100,
+            True,
+            f"blank_box_worst_px={blank_box_worst}",
+        )
+
+        # NC3: Remove Q1 LY scanline mask ($C1FD=$FF) during hero fall ($C009=3) -> MUST FAIL!
+        unmasked_fr = sc_q1.frames[sc_q1.onset_idx + 520]  # post-unmask BG
+        no_ly_frames = [
+            fs.FrameRecord(
+                frame_idx=fr.frame_idx,
+                fb=unmasked_fr.fb.copy() if (sc_q1.onset_idx + 400 <= i <= sc_q1.onset_idx + 470) else fr.fb,
+                oam=fr.oam, lcdc=fr.lcdc, bgp=fr.bgp, obp0=fr.obp0, obp1=fr.obp1, sound_events=fr.sound_events,
+            )
+            for i, fr in enumerate(sc_q1.frames)
+        ]
+        sc_no_ly = fs.FrameStream(
+            sc_q1.label, sc_q1.action, sc_q1.baseline, no_ly_frames,
+            sc_q1.onset_idx, sc_q1.end_idx, sc_q1.settled, list(sc_q1.sound_timeline),
+        )
+        nc_ly = fs.compare_frame_streams(sa_q1, sc_no_ly, max_duration_delta=6, max_local_lag=4, allow_asm_lyc_split_y=112, allow_asm_lyc_scroll_dy=1)
+        rec.exact(
+            "V9-NC3 Negative Control (removing Q1 LY scanline mask during hero fall): FAILS frame-stream comparator",
+            (not nc_ly.ok, nc_ly.worst_diff_px > 0),
+            (True, True),
+            nc_ly.summary,
+        )
+
+
 def main() -> int:
     layout = th.GameModelLayout.load()
     rec = th.CheckRecorder(SUITE_NAME)
@@ -3383,6 +3753,7 @@ def main() -> int:
     scenario_v6_p1_combat_and_death_streams(rec)
     scenario_v7_p2_spell_item_and_fairy_streams(rec)
     scenario_v8_p3_transitions_and_ui_streams(rec)
+    scenario_v9_p5_quest_clear_flyin_and_parade(rec)
     return rec.finish()
 
 

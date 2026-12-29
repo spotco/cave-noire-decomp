@@ -174,7 +174,7 @@ def _measure_quest_clear_pcm(rom_path: Path, layout: th.GameModelLayout | None, 
             pb.memory[layout.addr("dungeon.quest_complete")] = 1
             pb.memory[layout.addr("dungeon.quest_progress")] = 3
             pb.memory[croom0 + pr * 10 + pc] = 0x11
-            scan_frames = 90
+            scan_frames = 620
 
         pb.button_press("a")
         ch3_frames = 0
@@ -452,7 +452,7 @@ def _build_mutated_gb_rom(
         "main.o", "core.o", "gfx_loader.o", "gfx_screens.o", "menu_logic.o", "menu_view.o",
         "dungeon_engine.o", "combat_monsters.o", "items_sram.o", "player_world.o",
         "game_turn.o", "cn_data.o", "cn_core.o", "sram_io.o", "dungeon_view.o",
-        "dungeon_overlay.o", "anim_gb.o", "anim_items_gb.o", "anim_trans_gb.o", "sound_gb.o", "model_layout.o",
+        "dungeon_overlay.o", "anim_gb.o", "anim_items_gb.o", "anim_trans_gb.o", "anim_clear_gb.o", "sound_gb.o", "model_layout.o",
         "assets_bank1.o", "assets_bank2.o", "assets_bank3.o", "assets_bank4.o",
         "assets_bank5.o", "assets_bank6.o", "assets_bank7.o",
     ]
@@ -722,12 +722,18 @@ def scenario_s3_popups_outcomes_and_multiframe_anims(
             rec.exact("S3 Orb Scan dismissed cleanly to EXPLORE", (asm.read_u8(0xC125), c.read_u8(layout.addr("combat.substate"))), (1, 0))
 
             # 5. Quest Clear Outcome (`Bank1_6B95`, settled $C008=9, $C009=4):
-            #    Verify Q1 Monster settled screen matches 0 px outside the bounded trophy-showcase box [72:104, 16:152].
+            #    Verify Q1 Monster settled screen matches FULL-SCREEN 0/23,040 px (ZERO trophy-box mask!).
+            c_syms = th.load_noi_symbols(th.C_NOI_PATH)
             asm.write_u8(0xC103, 2); asm.write_u8(0xC16A, 3); asm.write_u8(tbase1 + (pr - 2) * 32 + pc, 0x11)
             asm.write_u8(0xD201, 2); asm.write_u8(0xD202, 3); asm.write_u8(0xD203, 4)
             c.write_u8(layout.addr("dungeon.quest_complete"), 1); c.write_u8(layout.addr("dungeon.quest_progress"), 3); c.write_u8(croom0 + (pr - 2) * 10 + pc, 0x11)
+            c.write_u8(c_syms["_g_qc_defeated_mons"] + 0, 2)
+            c.write_u8(c_syms["_g_qc_defeated_mons"] + 1, 3)
+            c.write_u8(c_syms["_g_qc_defeated_mons"] + 2, 4)
+            c.write_u8(c_syms["_g_qc_defeated_cnt"], 3)
             asm.tap("a", 6, 10)
-            c.tap("a", 6, 90)  # Wait past Bank 2 PCM voice on Quest Clear so real Quest Clear screen is up
+            c.tap("a", 6, 10)
+            th.wait_c_ready(c, layout, acceptable_scenes=(10,), acceptable_substates=(0, 1, 2, 3, 4, 5, 6, 7, 8, 9), min_ticks=3, max_frames=1200, label="s3_c_qc_settle")
             asm_reached_clear = False
             for _ in range(1800):
                 asm.tick(1)
@@ -735,22 +741,20 @@ def scenario_s3_popups_outcomes_and_multiframe_anims(
                     asm_reached_clear = True
                     break
             asm.tick(16)
-            trophy_box = np.zeros((144, 160), dtype=bool)
-            trophy_box[72:104, 16:152] = True
             a_fbs = [v35._capture_fb(asm)]
-            for _ in range(36):
+            for _ in range(72):
                 asm.tick(2)
                 a_fbs.append(v35._capture_fb(asm))
             c_fbs = [v35._capture_fb(c)]
-            for _ in range(36):
+            for _ in range(72):
                 c.tick(2)
                 c_fbs.append(v35._capture_fb(c))
-            best_out = min(int((np.any(af != cf, axis=2) & (~trophy_box)).sum()) for af in a_fbs for cf in c_fbs)
+            best_diff = min(int(np.any(af != cf, axis=2).sum()) for af in a_fbs for cf in c_fbs)
             rec.equiv(
-                "S3 Quest Clear Q1 (`Bank1_6B95` $C009=4): 0 px diff outside trophy-showcase box [72:104, 16:152]",
-                (asm_reached_clear, c.read_u8(layout.addr("dungeon.run_outcome")), best_out),
+                "S3 Quest Clear Q1 (`Bank1_6B95` $C009=4): FULL-SCREEN 0/23,040 px (incl. cycling trophy parade)",
+                (asm_reached_clear, c.read_u8(layout.addr("dungeon.run_outcome")), best_diff),
                 (True, 2, 0),
-                f"outside_trophy_px={best_out}",
+                f"full_screen_diff_px={best_diff}",
             )
             c.tap("a", 6, 20)
             rec.exact("S3 Quest Clear dismisses cleanly to SCENE_GUILD (1)", c.read_u8(layout.addr("scene")), 1)
@@ -962,7 +966,7 @@ def scenario_s4_natural_e2e_quest_and_game_over(
                             borders = {(r, cc) for r in range(8) for cc in range(10) if (r in (0, 7) or cc in (0, 9)) and rm.tiles[r][cc] not in SOLID}
                             btn = bfs_dir(rm.tiles, pr, pc, borders, set()) or "b"
                 c.tap(btn, 4, 8)
-                th.wait_c_ready(c, layout, max_frames=720)
+                th.wait_c_ready(c, layout, max_frames=1200)
                 inputs.append(btn)
 
             rec.exact(
@@ -972,8 +976,8 @@ def scenario_s4_natural_e2e_quest_and_game_over(
                 f"start_rng=0x{start_rng:04X}, inputs={len(inputs)}, floor={c.read_u8(layout.addr('current_floor'))}, hp={c.read_u8(layout.addr('stats.hp'))}",
             )
             rec.exact("S4a natural kills reached target 3/3", c.read_u8(layout.addr("dungeon.quest_progress")), 3)
-            # Wait past 60-frame Bank 2 PCM voice on Quest Clear, then dismiss back to Guild
-            c.tick(75)
+            # P5 fly-in & Bank 2 PCM have already settled on $C009=4; dismiss back to Guild
+            c.tick(20)
             c.tap("a", 6, 20)
             rec.exact("S4a Quest Clear returned cleanly to SCENE_GUILD (1)", c.read_u8(layout.addr("scene")), 1)
             saved_sram = c.read_sram(0x200)

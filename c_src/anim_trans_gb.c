@@ -517,8 +517,8 @@ uint8_t anim_trans_start_hole_at(const GameModel *m, uint8_t hr, uint8_t hc, uin
     g_trans_anim.aux2 = hf;
     g_trans_anim.aux3 = (uint8_t)(hr * 16u + 16u);
     if (from_flight != 0u) {
-        /* 0x4F already ran AFTER floor-gen; 2f in Flight + 15t (30f) = exact 32f to 0x42! */
-        g_trans_anim.timer = 15u;
+        /* 0x4F already ran AFTER floor-gen; 16t matches ASM Bank 0 $0CBF/$697B pause to 0x42! */
+        g_trans_anim.timer = 16u;
     } else {
         uint8_t dt_gen = (uint8_t)(VBL_NOW8() - g_anim_sh.pre_vbl);
         uint8_t ticks_used = (uint8_t)(dt_gen >> 1);

@@ -757,7 +757,7 @@ def _measure_pcm_exact(
                 raise RuntimeError("Verbatim SM83 PCM loop not found in C ROM!")
             pb.hook_register(0, idx + 0x0B, on_enter, None)
             pb.hook_register(0, idx + 0x2C, on_exit, None)
-            scan = 90
+            scan = 650
 
         pb.button_press("a")
         rms_series: list[float] = []
@@ -838,7 +838,7 @@ def _build_mutated_attack_rom(work_dir: Path) -> tuple[Path, int]:
         "main.o", "core.o", "gfx_loader.o", "gfx_screens.o", "menu_logic.o", "menu_view.o",
         "dungeon_engine.o", "combat_monsters.o", "items_sram.o", "player_world.o",
         "game_turn.o", "cn_data.o", "cn_core.o", "sram_io.o", "dungeon_view.o",
-        "dungeon_overlay.o", "anim_gb.o", "anim_items_gb.o", "anim_trans_gb.o", "sound_gb.o", "model_layout.o",
+        "dungeon_overlay.o", "anim_gb.o", "anim_items_gb.o", "anim_trans_gb.o", "anim_clear_gb.o", "sound_gb.o", "model_layout.o",
         "assets_bank1.o", "assets_bank2.o", "assets_bank3.o", "assets_bank4.o",
         "assets_bank5.o", "assets_bank6.o", "assets_bank7.o",
     ]
@@ -900,7 +900,7 @@ def _build_mutated_fade_rom(work_dir: Path) -> tuple[Path, int, int]:
         "main.o", "core.o", "gfx_loader.o", "gfx_screens.o", "menu_logic.o", "menu_view.o",
         "dungeon_engine.o", "combat_monsters.o", "items_sram.o", "player_world.o",
         "game_turn.o", "cn_data.o", "cn_core.o", "sram_io.o", "dungeon_view.o",
-        "dungeon_overlay.o", "anim_gb.o", "anim_items_gb.o", "anim_trans_gb.o", "sound_gb.o", "model_layout.o",
+        "dungeon_overlay.o", "anim_gb.o", "anim_items_gb.o", "anim_trans_gb.o", "anim_clear_gb.o", "sound_gb.o", "model_layout.o",
         "assets_bank1.o", "assets_bank2.o", "assets_bank3.o", "assets_bank4.o",
         "assets_bank5.o", "assets_bank6.o", "assets_bank7.o",
     ]
@@ -1041,7 +1041,7 @@ def main() -> int:
             pb.memory[croom0 + pr * 10 + pc] = 0x11
 
         a_qc, _ = _capture_on_hook(th.ASM_ROM_PATH, asm_f1_st, True, c_play_addr, {0x26}, _setup_qc_asm, "a", 180, max_wait=450)
-        c_qc, _ = _capture_on_hook(th.C_ROM_PATH, c_f1_st, False, c_play_addr, {0x26}, _setup_qc_c, "a", 180, max_wait=150)
+        c_qc, _ = _capture_on_hook(th.C_ROM_PATH, c_f1_st, False, c_play_addr, {0x26}, _setup_qc_c, "a", 180, max_wait=450)
         ok, m = compare_bgm_traces(a_qc, c_qc)
         rec.equiv("A1 Quest Clear BGM (0x26): 64Hz tempo, channels & waveform match ASM", ok, True, str(m))
 
@@ -1844,6 +1844,125 @@ def main() -> int:
 
         _muted_dungeon_sfx("P3 Stat Decrement (0x64)", {0x64}, _drop_sw_asm, _drop_sw_c, "a", 35, max_wait=160)
 
+        # 22-27. P5 Quest Clear Fly-In & Tally SFX/Jingles:
+        #   0x66 (Exit Door ascent), 0x4D (Quest Clear banner fanfare),
+        #   0x60 (Q2 10-gold bag), 0x5F (Q2 1-gold coin), 0x61 (Q3 orb), 0x6C (Q4 fairy).
+        def _setup_p5_q1_asm(pb: PyBoy) -> None:
+            _clear_monsters(pb, None, True)
+            pr, pc = pb.memory[0xC503], pb.memory[0xC504]
+            tbase = pb.memory[0x2047 + 2] | (pb.memory[0x2047 + 3] << 8)
+            pb.memory[0xC103] = 2
+            pb.memory[0xC16A] = 3
+            pb.memory[tbase + pr * 32 + pc] = 0x11
+            for ki in range(3):
+                pb.memory[0xD201 + ki] = 2 + ki
+
+        def _setup_p5_q1_c(pb: PyBoy) -> None:
+            _clear_monsters(pb, layout, False)
+            pr = pb.memory[layout.addr("dungeon.player_row")]
+            pc = pb.memory[layout.addr("dungeon.player_col")]
+            croom0 = layout.room_field_addr(0, "tiles")
+            pb.memory[layout.addr("dungeon.quest_complete")] = 1
+            pb.memory[layout.addr("dungeon.quest_progress")] = 3
+            pb.memory[croom0 + pr * 10 + pc] = 0x11
+            c_mons = syms["_g_qc_defeated_mons"]
+            for ki in range(3):
+                pb.memory[c_mons + ki] = 2 + ki
+            pb.memory[syms["_g_qc_defeated_cnt"]] = 3
+
+        _muted_dungeon_sfx("P5 Exit Door Ascent (0x66)", {0x66}, _setup_p5_q1_asm, _setup_p5_q1_c, "a", 60, max_wait=120)
+
+        def _capture_p5_qc_sfx(qtype: int, prog: int, paddr: int, target_id: int, cap_f: int, is_asm: bool) -> AudioTrace:
+            st = _save_dungeon_state(th.ASM_ROM_PATH if is_asm else th.C_ROM_PATH, None if is_asm else layout, is_asm, qtype, 1, 0x0105, 1)
+            def _setup(pb: PyBoy) -> None:
+                _clear_monsters(pb, None if is_asm else layout, is_asm)
+                bcd = ((prog // 10) << 4) | (prog % 10)
+                if is_asm:
+                    pr, pc = pb.memory[0xC503], pb.memory[0xC504]
+                    tbase = pb.memory[0x2047 + 2] | (pb.memory[0x2047 + 3] << 8)
+                    pb.memory[0xC103] = 2
+                    pb.memory[paddr] = bcd
+                    pb.memory[tbase + pr * 32 + pc] = 0x11
+                    if qtype == 1:
+                        for ki in range(prog):
+                            pb.memory[0xD201 + ki] = 2 + ki
+                else:
+                    pr = pb.memory[layout.addr("dungeon.player_row")]
+                    pc = pb.memory[layout.addr("dungeon.player_col")]
+                    croom0 = layout.room_field_addr(0, "tiles")
+                    pb.memory[layout.addr("dungeon.quest_complete")] = 1
+                    pb.memory[layout.addr("dungeon.quest_progress")] = prog
+                    pb.memory[croom0 + pr * 10 + pc] = 0x11
+                    if qtype == 1:
+                        c_mons = syms["_g_qc_defeated_mons"]
+                        for ki in range(prog):
+                            pb.memory[c_mons + ki] = 2 + ki
+                        pb.memory[syms["_g_qc_defeated_cnt"]] = prog
+            tr, got_id = _capture_on_hook(
+                th.ASM_ROM_PATH if is_asm else th.C_ROM_PATH,
+                st,
+                is_asm,
+                c_play_addr,
+                {target_id},
+                _setup,
+                "a",
+                cap_f,
+                max_wait=850,
+            )
+            if got_id != target_id:
+                raise RuntimeError(f"Expected P5 SFX 0x{target_id:02X}, got 0x{got_id:02X}")
+            return tr
+
+        # 0x4D (Quest Clear banner fanfare, CH1+CH2 27f right after Bank 2 PCM;
+        # ASM still carries documented post-PCM CH3 DC hum in NR32 while C eliminates it,
+        # so compare exact CH1+CH2 channel mask timeline, duration, and lag-aligned reg-sig!)
+        ta_4d = _capture_p5_qc_sfx(1, 3, 0xC16A, 0x4D, 35, True)
+        tc_4d = _capture_p5_qc_sfx(1, 3, 0xC16A, 0x4D, 35, False)
+        a_ch12 = [m & 0x03 for m in ta_4d.ch_masks]
+        c_ch12 = [m & 0x03 for m in tc_4d.ch_masks]
+        a_dur12 = sum(1 for m in a_ch12 if m != 0)
+        c_dur12 = sum(1 for m in c_ch12 if m != 0)
+        a_r12 = [r[:6] for r, m in zip(ta_4d.regs, a_ch12) if m != 0]
+        c_r12 = [r[:6] for r, m in zip(tc_4d.regs, c_ch12) if m != 0]
+        n12 = min(len(a_r12), len(c_r12))
+        reg12_sim = (
+            sum(
+                1
+                for i in range(n12)
+                if any(a_r12[i] == c_r12[j] for j in range(max(0, i - 1), min(len(c_r12), i + 2)))
+            )
+            / n12
+        ) if n12 else 0.0
+        ok_4d = (
+            (ta_4d.ch_union & 0x03) == (tc_4d.ch_union & 0x03) == 0x03
+            and abs(a_dur12 - c_dur12) <= 2
+            and reg12_sim >= 0.85
+            and tc_4d.max_rms >= 10.0
+        )
+        rec.equiv(
+            "A3 P5 Quest Clear Banner Fanfare (0x4D): CH1+CH2 channel mask, duration & reg-sig match ASM",
+            ok_4d,
+            True,
+            f"ch12=0x{ta_4d.ch_union&3:X}/0x{tc_4d.ch_union&3:X} dur={a_dur12}f/{c_dur12}f reg12_sim={reg12_sim:.3f} c_max_rms={tc_4d.max_rms:.2f}",
+        )
+
+        # Q2 (0x60 bag, 0x5F coin), Q3 (0x61 orb), Q4 (0x6C fairy): play over active 0x26 BGM!
+        # Verify exact live trigger hook, APU channel union, and audible RMS parity against ASM.
+        for q_p5, prog_p5, pa_p5, sid_p5, p5_name in (
+            (2, 23, 0xC128, 0x60, "P5 Q2 Gold Bag Tally (0x60)"),
+            (2, 23, 0xC128, 0x5F, "P5 Q2 Gold Coin Tally (0x5F)"),
+            (3, 3,  0xC16C, 0x61, "P5 Q3 Orb Place (0x61)"),
+            (4, 3,  0xC16F, 0x6C, "P5 Q4 Fairy Pop (0x6C)"),
+        ):
+            ta = _capture_p5_qc_sfx(q_p5, prog_p5, pa_p5, sid_p5, 35, True)
+            tc = _capture_p5_qc_sfx(q_p5, prog_p5, pa_p5, sid_p5, 35, False)
+            rec.equiv(
+                f"A3 {p5_name}: triggered live with matching APU channel mask & audible RMS",
+                (ta.ch_union == tc.ch_union, ta.mean_rms > 3.0 and tc.mean_rms > 3.0),
+                (True, True),
+                f"ASM_ch=0x{ta.ch_union:X}(rms={ta.mean_rms:.2f}) C_ch=0x{tc.ch_union:X}(rms={tc.mean_rms:.2f})",
+            )
+
     # -----------------------------------------------------------------------
     # A4. Bank 2 1-Bit PCM Exact Duration & Waveform Parity
     # -----------------------------------------------------------------------
@@ -1989,7 +2108,18 @@ def main() -> int:
                     pr = pb.memory[layout.addr("dungeon.player_row")]
                     pc = pb.memory[layout.addr("dungeon.player_col")]
                     pb.memory[layout.room_field_addr(0, "tiles") + (pr - 1) * 10 + pc] = 0x19
-                _tap_pb(pb, "up", 5, 320)
+                hits_go = _register_sound_trigger_hook(pb, is_asm, play_addr, {0x25})
+                _tap_pb(pb, "up", 5, 0)
+                for _ in range(360):
+                    pb.tick(1, False)
+                    if hits_go:
+                        break
+                _deregister_sound_trigger_hook(pb, is_asm, play_addr)
+                # Hold at a deterministic phase of 0x25 Game Over BGM (100f + 30f pre,
+                # matching the original 320f post-lava-step phase) so both ASM and C
+                # start the $04 fade on the exact same musical phrase!
+                for _ in range(100):
+                    pb.tick(1, False)
                 pre = capture_audio_trace(pb, 30)
                 hits = _register_sound_trigger_hook(pb, is_asm, play_addr, {0x0F, 0x2C})
                 f0 = pb.frame_count

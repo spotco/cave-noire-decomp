@@ -31,6 +31,7 @@
 #define CODE_BANK_ANIM       16u
 #define CODE_BANK_ANIM_ITEMS 17u
 #define CODE_BANK_ANIM_TRANS 18u
+#define CODE_BANK_ANIM_CLEAR 19u
 
 /* Single-instruction atomic 8-bit VBlank counter read on SM83 (eliminates
  * non-atomic 16-bit sys_time tearing across 0xXXFF -> 0x(XX+1)00 boundaries).
@@ -211,6 +212,26 @@ typedef struct {
     VisMonster    post_change_mons[ANIM_MAX_VIS_MONSTERS];
 } AnimItemState;
 
+typedef struct {
+    uint8_t  active;     /* 0=inactive, 1=pre-settled fly-in ($C009=0..3), 2=settled ($C009=4) */
+    uint8_t  stage;
+    uint8_t  sub;        /* ASM $C152 */
+    uint16_t cnt;        /* ASM $C039/$C03A */
+    uint8_t  fade_step;  /* ASM $C036 */
+    uint8_t  fade_cnt;   /* ASM $C037 */
+    uint8_t  scy;        /* ASM $C01D */
+    uint8_t  c1f0;
+    uint8_t  c1f1;
+    uint8_t  c1f2;
+    uint8_t  c1f3;
+    uint8_t  c1f4;
+    uint8_t  c1f5;
+    uint8_t  c1f6;
+    uint8_t  c1f7;
+    uint8_t  started;
+    uint8_t  last_vbl;
+} AnimClearState;
+
 /* Shared dungeon view VRAM/tile-anim state (defined in dungeon_view.c WRAM). */
 extern uint8_t  g_monster_vram_base[28];
 extern uint8_t  g_tile_anim_d700[256];
@@ -232,6 +253,11 @@ extern AnimOamEntry    g_oam_next[40];
 extern AnimSharedState g_anim_sh;
 extern AnimItemState   g_item_anim;
 extern AnimTransState  g_trans_anim;
+extern AnimClearState  g_clear_anim;
+
+/* View-layer defeated monster class_id log (mirrors ASM $D201..$D263 for Q1 trophy parade). */
+extern uint8_t         g_qc_defeated_cnt;
+extern uint8_t         g_qc_defeated_mons[99];
 
 /* Exact ASM $C015-$C01E VBlank palette, scroll & tear-free VRAM staging */
 extern volatile uint8_t  g_vbl_pal_dirty;
@@ -242,14 +268,19 @@ extern volatile uint8_t  g_vbl_scroll_dirty;
 extern volatile uint8_t  g_vbl_scy;
 extern volatile uint8_t  g_vbl_scx;
 extern volatile uint8_t  g_vbl_quad_cnt;
-extern volatile uint16_t g_vbl_quad_addr[2];
-extern volatile uint8_t  g_vbl_quad_q[8];
+extern volatile uint16_t g_vbl_quad_addr[4];
+extern volatile uint8_t  g_vbl_quad_q[16];
 extern volatile uint8_t  g_vbl_tile_defer;
 extern volatile uint8_t  g_vbl_tile_cnt;
 extern volatile uint16_t g_vbl_tile_dst[2];
 extern uint8_t          *volatile g_vbl_tile_src[2];
 extern volatile uint16_t g_vbl_clr_addr;
+extern volatile uint8_t  g_vbl_qc_xfr_active;
+extern volatile uint8_t  g_vbl_qc_xfr_off;
+extern volatile uint8_t  g_qc_scanline_mask;
 void gb_vbl_sync_palettes(void);
+void gb_lcd_qc_mask_isr(void);
+void gb_qc_set_scanline_mask(uint8_t enable);
 
 /* Bank-0 helpers exposed by dungeon_view.c for Bank 16, Bank 17 & Bank 18. */
 #define DV_ENTER_FULL  0x01u
@@ -261,6 +292,7 @@ void dv_vram_draw_cell(const GameModel *m, uint8_t r, uint8_t c);
 void dv_prepare_dungeon_for_anim(const GameModel *m, uint8_t item_id);
 void dv_write_bank2_data_blocks(uint16_t gb_addr);
 void dv_set_ov_mode(uint8_t ov_mode);
+void dv_step_room_tile_animations(void);
 void dv_enter_room_ex(const GameModel *m, uint8_t flags, uint8_t hud_hp);
 void dv_enter_stat_popup_screen(const GameModel *m);
 void gb_anim_step_tile_anim_once(void);
@@ -271,6 +303,15 @@ void gb_anim_record_combat_event(const CombatAnimEvent *ev, void *ctx);
 /* Bank-16 entrypoints (always invoke via Bank-0 wrappers in dungeon_view.c!). */
 void    anim_load_dungeon_vram_tiles(const GameModel *m);
 void    anim_load_spell_vfx_tiles(uint8_t item_id);
+void    anim_draw_dungeon_hud_ex(
+    const GameModel *m,
+    uint8_t hp_val,
+    uint8_t poison_val,
+    uint8_t prog_val,
+    uint8_t active_item,
+    uint8_t buff_id,
+    uint8_t buff_turns
+);
 void    anim_step_room_tile_anim_once(void);
 void    anim_step_room_tile_animations(void);
 void    anim_dungeon_update_sprites(const GameModel *m);
@@ -307,6 +348,16 @@ uint8_t anim_trans_try_start(
 );
 uint8_t anim_trans_tick(const GameModel *m);
 
+/* Bank-19 entrypoints (always invoke via Bank-0 wrappers in dungeon_view.c!). */
+uint8_t anim_clear_try_start(
+    const GameModel     *m,
+    const CnStepResult  *res,
+    const CnEventBuffer *ebuf,
+    uint8_t              prev_run_outcome
+);
+uint8_t anim_clear_tick(GameModel *m);
+void    anim_clear_tick_settled(const GameModel *m);
+
 /* Bank-0 trampolines in dungeon_view.c for main.c. */
 void    gb_anim_begin_step(const GameModel *m, uint8_t input);
 uint8_t gb_anim_try_start_scene(const GameModel *m, const CnStepResult *res);
@@ -317,7 +368,8 @@ uint8_t gb_anim_try_start(
     uint8_t              input,
     uint8_t              prev_run_outcome
 );
-uint8_t gb_anim_tick(const GameModel *m);
+uint8_t gb_anim_tick(GameModel *m);
 void    gb_anim_reset(void);
+void    gb_anim_clear_reset_all(void);
 
 #endif /* CAVE_NOIRE_ANIM_GB_H */

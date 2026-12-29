@@ -187,6 +187,72 @@ void anim_load_spell_vfx_tiles(uint8_t item_id) {
     }
 }
 
+static void hud_two_digits_bg(uint16_t vram_addr, uint8_t val) {
+    uint8_t *dst = (uint8_t *)vram_addr;
+    uint8_t ones;
+    uint8_t tens = divmod10_u8(val, &ones);
+    dst[0] = (tens > 0u) ? (uint8_t)(0x9Eu + tens) : 0x00u;
+    dst[1] = (uint8_t)(0x9Eu + ones);
+}
+
+void anim_draw_dungeon_hud_ex(
+    const GameModel *m,
+    uint8_t hp_val,
+    uint8_t poison_val,
+    uint8_t prog_val,
+    uint8_t active_item,
+    uint8_t buff_id,
+    uint8_t buff_turns
+) {
+    uint8_t face_off = 0u;
+
+    memset((void *)0x9A00u, 0, 64u);
+    dv_write_bank2_data_blocks(0x4027u);
+
+    if (buff_id != 0u) {
+        gfx_load_item_icon_to_vram(buff_id, 0x8A80u);
+    }
+    if (active_item != ITEM_NONE) {
+        gfx_load_item_icon_to_vram(active_item, 0x8AC0u);
+        anim_load_spell_vfx_tiles(active_item);
+    }
+
+    hud_two_digits_bg(0x9A02u, hp_val);
+    hud_two_digits_bg(0x9A05u, m->stats.max_hp);
+    hud_two_digits_bg(0x9A25u, prog_val);
+    hud_two_digits_bg(0x9A28u, m->quest.quest_target);
+
+    if (active_item != ITEM_NONE) {
+        face_off = 0x1Eu;
+    } else if (poison_val > 0u) {
+        face_off = 0x08u;
+        *(uint8_t *)0x9A2Cu = (uint8_t)(0x9Eu + poison_val);
+    }
+
+    {
+        uint8_t base = (uint8_t)(0x8Eu + face_off);
+        *(uint8_t *)0x9A0Au = base;
+        *(uint8_t *)0x9A2Au = (uint8_t)(base + 1u);
+        *(uint8_t *)0x9A0Bu = (uint8_t)(base + 2u);
+        *(uint8_t *)0x9A2Bu = (uint8_t)(base + 3u);
+    }
+
+    if (buff_id != 0u) {
+        *(uint8_t *)0x9A0Du = 0xA8u;
+        *(uint8_t *)0x9A2Du = 0xA9u;
+        *(uint8_t *)0x9A0Eu = 0xAAu;
+        *(uint8_t *)0x9A2Eu = 0xABu;
+    }
+    if (buff_turns > 0u) {
+        uint8_t ones;
+        uint8_t tens = divmod10_u8(buff_turns, &ones);
+        if (tens > 0u) {
+            *(uint8_t *)0x9A0Fu = (uint8_t)(0x9Eu + tens);
+        }
+        *(uint8_t *)0x9A2Fu = (uint8_t)(0x9Eu + ones);
+    }
+}
+
 /* -------------------------------------------------------------------------
  * Shared 30 Hz BG Tile Animations (moved from Bank 0 dungeon_view.c)
  * ------------------------------------------------------------------------- */
@@ -1408,9 +1474,12 @@ static uint8_t step_anim_30hz(const GameModel *m) {
         if (g_timer > 0u) {
             return ANIM_TICK_RUNNING;
         }
-        /* Transition to 24-VBlank 4-step white palette fade (Bank 1 $70BF / $3105) */
+        /* Transition to 24-VBlank 4-step white palette fade (Bank 1 $70BF / $3105)
+         * plus exact 2-VBlank white-blanking hold ($70CD Call_000_0e2d + LoadVram)
+         * so C matches ASM's 9-frame all-white tail and exact 159f 0x3C->0x25 span.
+         */
         g_phase = APHASE_DEATH_FADE;
-        g_timer = 24u;
+        g_timer = 26u;
         return ANIM_TICK_RUNNING;
     }
 
@@ -1419,29 +1488,30 @@ static uint8_t step_anim_30hz(const GameModel *m) {
 
 static uint8_t anim_tick_one_vbl(const GameModel *m) {
     /* APHASE_DEATH_FADE runs at full 60 Hz (4 steps x 6 VBlanks = 24 VBlanks,
-     * matching ASM Bank 1 $70AE Call_000_0260_SetC001C002ToTwo + $3105).
+     * matching ASM Bank 1 $70AE Call_000_0260_SetC001C002ToTwo + $3105, plus
+     * 2 VBlanks of all-white hold matching ASM $70CD WaitClear + $70DA LoadVram).
      * Palettes are staged into g_vbl_bgp/obp0/obp1 (ASM $C015/$C016/$C017) so
      * hardware registers update atomically inside VBlank with zero mid-frame tearing,
      * while 30 Hz BG tile animations continue running (matching ASM $C259/$9480).
      */
     if (g_phase == APHASE_DEATH_FADE) {
-        if (g_timer == 24u) {
+        if (g_timer == 26u) {
             g_vbl_bgp = 0xE4u; g_vbl_obp0 = 0xE4u; g_vbl_obp1 = 0xD0u; g_vbl_pal_dirty = 1u;
-        } else if (g_timer == 18u) {
+        } else if (g_timer == 20u) {
             g_vbl_bgp = 0x90u; g_vbl_obp0 = 0x90u; g_vbl_obp1 = 0x90u; g_vbl_pal_dirty = 1u;
-        } else if (g_timer == 12u) {
+        } else if (g_timer == 14u) {
             g_vbl_bgp = 0x40u; g_vbl_obp0 = 0x40u; g_vbl_obp1 = 0x40u; g_vbl_pal_dirty = 1u;
-        } else if (g_timer == 6u) {
+        } else if (g_timer == 8u) {
             g_vbl_bgp = 0x00u; g_vbl_obp0 = 0x00u; g_vbl_obp1 = 0x00u; g_vbl_pal_dirty = 1u;
         }
-        if ((g_timer & 1u) != 0u && g_timer > 3u) {
+        if ((g_timer & 1u) != 0u && g_timer > 5u) {
             g_vbl_tile_defer = 1u;
             anim_step_room_tile_anim_once();
             g_vbl_tile_defer = 0u;
         }
         g_timer--;
-        /* With verbatim SM83 RLE, Game Over loads at exact ASM speed (~2f),
-         * so run the full 24-VBlank 4-step white fade ($3105) to completion.
+        /* With verbatim SM83 RLE, Game Over loads in ~1f, so 8f white fade + 1f load
+         * matches ASM's exact 9-frame all-white tail ($3105 + $70CD..$70EA).
          */
         if (g_timer == 0u) {
             g_vbl_pal_dirty = 0u;

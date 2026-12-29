@@ -1181,8 +1181,11 @@ uint8_t sound_dispatch_step(
     }
 
     if (has_quest_cleared != 0u) {
-        sound_driver_play(SND_STOP_ALL);
-        return 1u;
+        if (prev->anim_active == 0u) {
+            sound_driver_play(SND_STOP_ALL);
+            return 1u;
+        }
+        return 0u;
     }
 
     /* 3. Dispatch semantic dungeon events */

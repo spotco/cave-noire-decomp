@@ -75,6 +75,7 @@ void main(void) {
      */
     disable_interrupts();
     add_VBL(gb_vbl_sync_palettes);
+    add_LCD(gb_lcd_qc_mask_isr);
     add_low_priority_TIM(gb_sound_timer_isr);
     TMA_REG = 0x00u;
     TAC_REG = 0x07u;
@@ -237,6 +238,7 @@ void main(void) {
                 if (res.prev_scene == SCENE_DUNGEON) {
                     if (res.scene != SCENE_DUNGEON) {
                         gb_anim_reset();
+                        gb_anim_clear_reset_all();
                         if (prev_run_outcome == RUN_GAME_OVER &&
                             gb_anim_try_start_scene(&g_game, &res) != 0u) {
                             sprev.anim_active = 1u;
