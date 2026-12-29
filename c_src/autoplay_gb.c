@@ -92,17 +92,17 @@ void gb_autoplay_init(uint8_t target_quest, uint8_t target_level) {
 
 uint8_t gb_autoplay_choose_input(const CnGame *g) {
     uint8_t saved = CURRENT_BANK;
-    uint16_t v0 = sys_time;
-    uint16_t dv;
+    uint8_t v0 = *(volatile const uint8_t *)&sys_time;
+    uint8_t dv;
     uint8_t act;
 
     SWITCH_ROM(CODE_BANK_AI);
     act = cn_ai_choose_input_ex(&g_ai_state, g, &GB_AI_VIEW_OPS);
     SWITCH_ROM(saved);
 
-    dv = (uint16_t)(sys_time - v0);
+    dv = (uint8_t)(*(volatile const uint8_t *)&sys_time - v0);
     g_ai_decisions++;
-    g_ai_last_vbl_frames = (dv > 255u) ? 255u : (uint8_t)dv;
+    g_ai_last_vbl_frames = dv;
     if (g_ai_last_vbl_frames > g_ai_max_vbl_frames) {
         g_ai_max_vbl_frames = g_ai_last_vbl_frames;
     }

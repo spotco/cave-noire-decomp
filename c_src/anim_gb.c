@@ -78,7 +78,7 @@ static uint8_t    g_drop_fp;
 static uint8_t    g_oam_buf_mode;  /* 0=write shadow_OAM directly, 1=write g_oam_next */
 static uint8_t    g_settle_flags;  /* Deferred return flags for APHASE_SETTLE_FLUSH */
 static uint8_t    g_anim_started;  /* 0 until first anim_tick() anchors g_anim_last_vbl */
-static uint16_t   g_anim_last_vbl; /* Hardware VBlank clock lock (prevents missed-VBlank drift) */
+static uint8_t    g_anim_last_vbl; /* Atomic 8-bit VBlank clock lock */
 
 /* Convenience aliases into shared WRAM struct (zero code bloat, zero WRAM duplication) */
 #define g_pre_active_room g_anim_sh.pre_active_room
@@ -306,12 +306,12 @@ void anim_step_room_tile_anim_once(void) {
 }
 
 void anim_step_room_tile_animations(void) {
-    uint16_t now = sys_time;
-    uint8_t steps = (uint8_t)((uint16_t)(now - g_tile_anim_last_vbl) >> 1);
+    uint8_t now = VBL_NOW8();
+    uint8_t steps = (uint8_t)((uint8_t)(now - g_tile_anim_last_vbl) >> 1);
     if (steps == 0u) {
         return;
     }
-    g_tile_anim_last_vbl = (uint16_t)(g_tile_anim_last_vbl + ((uint16_t)steps << 1));
+    g_tile_anim_last_vbl = (uint8_t)(g_tile_anim_last_vbl + (uint8_t)(steps << 1));
     if (steps > 4u) {
         steps = 4u;
     }
@@ -385,10 +385,10 @@ void anim_dungeon_update_sprites(const GameModel *m) {
     uint8_t i;
 
     {
-        uint16_t now = sys_time;
+        uint8_t now = VBL_NOW8();
         uint8_t dt = (uint8_t)(now - g_sprite_last_vbl);
         g_sprite_last_vbl = now;
-        g_dungeon_anim_tick = (uint8_t)now;
+        g_dungeon_anim_tick = now;
         if (m->combat.substate == SUBSTATE_EXPLORE) {
             g_monster_anim_tick = (uint8_t)(g_monster_anim_tick + dt);
         }
@@ -814,8 +814,8 @@ static uint8_t advance_next_event(const GameModel *m) {
         vmemcpy((uint8_t *)0x9A2Du, bot, 3u);
     }
     g_phase              = APHASE_IDLE;
-    g_sprite_last_vbl    = sys_time;
-    g_tile_anim_last_vbl = sys_time;
+    g_sprite_last_vbl    = VBL_NOW8();
+    g_tile_anim_last_vbl = g_sprite_last_vbl;
     {
         uint8_t ret = ANIM_TICK_DONE;
         if (g_pending_exit != 0u) {
@@ -848,7 +848,7 @@ void anim_begin_step(const GameModel *m, uint8_t input) {
     g_item_anim.spell_ev_cnt   = 0u;
     g_item_anim.post_change_cnt = 0u;
     g_item_anim.in_step        = 1u;
-    g_anim_sh.pre_vbl          = sys_time;
+    g_anim_sh.pre_vbl          = VBL_NOW8();
     if (m->scene != SCENE_DUNGEON || m->dungeon.run_outcome != RUN_ACTIVE) {
         g_pre_active_room = 0u;
         return;
@@ -871,6 +871,7 @@ void anim_begin_step(const GameModel *m, uint8_t input) {
     g_anim_sh.pre_is_dark      = m->dungeon.is_dark_floor;
     g_anim_sh.hide_player_on_death = 0u;
     g_anim_sh.pre_substate     = m->combat.substate;
+    g_anim_sh.pre_popup_kind   = m->combat.popup_kind;
     g_anim_sh.pre_pending_item = m->combat.pending_item_id;
     g_anim_sh.pre_cursor_r     = m->combat.cursor_row;
     g_anim_sh.pre_cursor_c     = m->combat.cursor_col;
@@ -1048,7 +1049,7 @@ uint8_t anim_try_start(
 
     g_anim_active   = 1u;
     g_anim_started  = 0u;
-    g_anim_last_vbl = sys_time;
+    g_anim_last_vbl = VBL_NOW8();
     /* Exact ASM Bank 0 $34C5 Call_000_32a3 -> $0B46 -> $0C13: when walking out a
      * room-exit border cell dies to lethal poison before room fade, player OAM
      * slots 0..1 were already hidden by $32A3!
@@ -1075,12 +1076,12 @@ uint8_t anim_try_start(
         g_oam_hi_water = hi;
     }
     (void)advance_next_event(m);
-    if (g_vbl_sub == 1u || (uint8_t)(sys_time - g_anim_sh.pre_vbl) >= 3u) {
+    if (g_vbl_sub == 1u || (uint8_t)(VBL_NOW8() - g_anim_sh.pre_vbl) >= 3u) {
         g_vbl_tile_defer = 1u;
         anim_step_room_tile_anim_once();
         g_vbl_tile_defer = 0u;
     }
-    g_anim_last_vbl = sys_time;
+    g_anim_last_vbl = VBL_NOW8();
     return 1u;
 }
 
@@ -1098,7 +1099,7 @@ uint8_t anim_handoff_from_item(const GameModel *m) {
     g_ev_idx        = 0u;
     g_vbl_sub       = 0u;
     g_anim_started  = 0u;
-    g_anim_last_vbl = sys_time;
+    g_anim_last_vbl = VBL_NOW8();
 
     /* Reflect pre-monster poison tick (status_tick_turn) before counterattacks */
     if (g_anim_ev_cnt == 0u && g_pending_death != 0u) {
@@ -1152,7 +1153,7 @@ uint8_t anim_handoff_from_item(const GameModel *m) {
         anim_step_room_tile_anim_once();
         g_vbl_tile_defer = 0u;
     }
-    g_anim_last_vbl = sys_time;
+    g_anim_last_vbl = VBL_NOW8();
     return ANIM_TICK_RUNNING;
 }
 
@@ -1256,8 +1257,8 @@ static uint8_t step_anim_30hz(const GameModel *m) {
             }
         }
         g_phase              = APHASE_IDLE;
-        g_sprite_last_vbl    = sys_time;
-        g_tile_anim_last_vbl = sys_time;
+        g_sprite_last_vbl    = VBL_NOW8();
+        g_tile_anim_last_vbl = g_sprite_last_vbl;
         return g_settle_flags;
     }
 
@@ -1484,13 +1485,13 @@ static uint8_t anim_tick_one_vbl(const GameModel *m) {
 }
 
 uint8_t anim_tick(const GameModel *m) {
-    uint16_t now;
+    uint8_t now;
     uint8_t dt;
 
     if (g_anim_active == 0u) {
         return ANIM_TICK_DONE;
     }
-    now = sys_time;
+    now = VBL_NOW8();
     if (g_anim_started == 0u) {
         /* Anchor VBlank clock to exact onset (g_anim_last_vbl captured at the end
          * of anim_try_start). Preserve dt==2 if a heavy turn crossed 1 VBlank

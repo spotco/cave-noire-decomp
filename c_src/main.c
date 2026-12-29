@@ -277,6 +277,10 @@ void main(void) {
                          (last_bg_scene == SCENE_LEVEL_SELECT && res.scene == SCENE_QUEST_SELECT) ||
                          (last_bg_scene == SCENE_CONFIG_AVATAR && res.scene == SCENE_CONFIG_NAME) ||
                          (last_bg_scene == SCENE_CONFIG_NAME && res.scene == SCENE_CONFIG_AVATAR));
+                    /* Exact Bank 0 $02DF: Title START triggers $C03D=$04 fade before Guild load */
+                    if (res.prev_scene == SCENE_TITLE && res.scene == SCENE_GUILD) {
+                        gb_sound_fade_out(0x04u);
+                    }
                     /* Menu confirm SFX fires immediately on button press (matching ASM),
                      * while Title -> Guild starts Guild BGM after screen load with LCD ON.
                      */

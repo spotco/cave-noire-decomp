@@ -435,7 +435,7 @@ static void tr_begin_common(uint8_t kind) {
     g_trans_anim.sub_cnt  = 0u;
     g_trans_anim.vbl_sub  = 0u;
     g_trans_anim.started  = 0u;
-    g_trans_anim.last_vbl = sys_time;
+    g_trans_anim.last_vbl = VBL_NOW8();
     g_anim_active         = 1u;
 }
 
@@ -450,7 +450,7 @@ uint8_t anim_trans_try_start_scene(const GameModel *m, const CnStepResult *res) 
         tr_load_floor_banner(m->current_floor, 0x64u);
         gb_sound_play(SND_SFX_BANNER_BELL); /* Exact $08EB: 0x4E */
         g_trans_anim.timer    = 66u; /* Locks 0x3F/0x53 at f=68 matching ASM $08F0 */
-        g_trans_anim.last_vbl = sys_time;
+        g_trans_anim.last_vbl = VBL_NOW8();
         return 1u;
     }
 
@@ -464,7 +464,7 @@ uint8_t anim_trans_try_start_scene(const GameModel *m, const CnStepResult *res) 
         g_trans_anim.sub_cnt  = 0u;
         /* Apply step 0 (E4/E4/D0) immediately on press (matching ASM $0A37) */
         tr_stage_palettes(0xE4u, 0xE4u, 0xD0u);
-        g_trans_anim.last_vbl = sys_time;
+        g_trans_anim.last_vbl = VBL_NOW8();
         return 1u;
     }
 
@@ -502,7 +502,7 @@ uint8_t anim_trans_start_lava(const GameModel *m) {
     tr_clear_player_tile_row_pair(lf, cloaked, 1u);
     gb_sound_play(SND_STOP_ALL);
     gb_sound_play(SND_SFX_LAVA_BURN);
-    g_trans_anim.last_vbl = sys_time;
+    g_trans_anim.last_vbl = VBL_NOW8();
     return 1u;
 }
 
@@ -520,7 +520,7 @@ uint8_t anim_trans_start_hole_at(const GameModel *m, uint8_t hr, uint8_t hc, uin
         /* 0x4F already ran AFTER floor-gen; 2f in Flight + 15t (30f) = exact 32f to 0x42! */
         g_trans_anim.timer = 15u;
     } else {
-        uint8_t dt_gen = (uint8_t)(sys_time - g_anim_sh.pre_vbl);
+        uint8_t dt_gen = (uint8_t)(VBL_NOW8() - g_anim_sh.pre_vbl);
         uint8_t ticks_used = (uint8_t)(dt_gen >> 1);
         uint8_t t_i;
         g_vbl_tile_defer = 0u;
@@ -537,7 +537,7 @@ uint8_t anim_trans_start_hole_at(const GameModel *m, uint8_t hr, uint8_t hc, uin
     tr_set_oam(0u, g_trans_anim.aux3, (uint8_t)(hc * 16u + 8u), pt, 0x00u);
     tr_set_oam(1u, g_trans_anim.aux3, (uint8_t)(hc * 16u + 16u), (uint8_t)(pt + 2u), 0x00u);
     tr_commit_oam();
-    g_trans_anim.last_vbl = sys_time;
+    g_trans_anim.last_vbl = VBL_NOW8();
     return 1u;
 }
 
@@ -607,7 +607,7 @@ uint8_t anim_trans_try_start(
             /* Exact Bank 0 $0CE4-$0CF8: 20-tick $C14A crumble countdown:
              * 10 ticks -> 0x41 + redraw $0F->$0E -> 10 ticks -> Subphase 0 (16t -> 0x42)!
              */
-            uint8_t dt_gen = (uint8_t)(sys_time - g_anim_sh.pre_vbl);
+            uint8_t dt_gen = (uint8_t)(VBL_NOW8() - g_anim_sh.pre_vbl);
             uint8_t ticks_used = (uint8_t)(dt_gen >> 1);
             g_trans_anim.subphase = 5u;
             g_trans_anim.timer    = (ticks_used >= 9u) ? 1u : (uint8_t)(10u - ticks_used);
@@ -629,8 +629,8 @@ uint8_t anim_trans_try_start(
         if (bgm_changed != 0u) {
             gb_sound_fade_out(0x28u); /* Exact Bank 0 $0B92: $C03D = $28 */
         }
-        g_trans_anim.timer    = (m->dungeon.is_dark_floor != 0u) ? 119u : 118u; /* Exact Bank 0 $0DA8 */
-        g_trans_anim.last_vbl = sys_time;
+        g_trans_anim.timer    = 118u; /* Exact Bank 0 $0DA8: 120f "B NF" banner (lit & dark) */
+        g_trans_anim.last_vbl = VBL_NOW8();
         return 1u;
     }
 
@@ -699,7 +699,7 @@ uint8_t anim_trans_try_start(
                 tr_hide_oam(1u);
                 tr_commit_oam();
             }
-            g_trans_anim.last_vbl = sys_time;
+            g_trans_anim.last_vbl = VBL_NOW8();
             return 1u;
         }
     }
@@ -772,7 +772,19 @@ uint8_t anim_trans_try_start(
         } else {
             g_trans_anim.timer = (from_pickup != 0u) ? 0x3Cu : 0x3Eu;
         }
-        g_trans_anim.last_vbl = sys_time;
+        g_trans_anim.last_vbl = VBL_NOW8();
+        return 1u;
+    }
+
+    /* 6. Orb Scan ($C125=$18) Popup Dismiss ($44F9-$451C): $C03D=$10 + 16t (32f) -> $6600 BGM */
+    if (g_anim_sh.pre_substate == SUBSTATE_POPUP &&
+        g_anim_sh.pre_popup_kind == POPUP_ORB_SCAN &&
+        m->combat.substate == SUBSTATE_EXPLORE) {
+        tr_begin_common(TRANS_ANIM_ORB_DISMISS);
+        gb_sound_fade_out(0x10u); /* Exact Bank 1 $44F9: $C03D = $10 */
+        g_trans_anim.timer    = 16u; /* Exact Bank 1 $44FC: $C039 = $10 (16t @ 30Hz = 32f) */
+        g_trans_anim.vbl_sub  = 0u;
+        g_trans_anim.last_vbl = VBL_NOW8();
         return 1u;
     }
 
@@ -805,7 +817,7 @@ static uint8_t tr_step_room_or_warp_30hz(const GameModel *m) {
         g_trans_anim.subphase = 1u;
         g_trans_anim.step     = 0u;
         g_trans_anim.sub_cnt  = 0u;
-        g_trans_anim.last_vbl = sys_time;
+        g_trans_anim.last_vbl = VBL_NOW8();
         return ANIM_TICK_RUNNING;
     }
 
@@ -828,8 +840,8 @@ static uint8_t tr_step_room_or_warp_30hz(const GameModel *m) {
         /* Fade-in settled! Hand off to Bank 16 P1 if any monster attacked on arrival. */
         if (g_anim_ev_cnt > 0u || m->dungeon.run_outcome == RUN_GAME_OVER) {
             g_trans_anim.kind    = TRANS_ANIM_NONE;
-            g_tile_anim_last_vbl = (uint16_t)(sys_time - 1u);
-            g_sprite_last_vbl    = sys_time;
+            g_tile_anim_last_vbl = (uint8_t)(VBL_NOW8() - 1u);
+            g_sprite_last_vbl    = VBL_NOW8();
             tr_snapshot_monsters(m, m->dungeon.active_room);
             g_anim_sh.vis_pr = m->dungeon.player_row;
             g_anim_sh.vis_pc = m->dungeon.player_col;
@@ -854,8 +866,8 @@ static uint8_t tr_step_room_or_warp_30hz(const GameModel *m) {
     tr_hud_write_center(0u, m->combat.poison_turns);
     tr_hud_write_buff(m->combat.active_buff, m->combat.buff_turns);
     g_trans_anim.kind    = TRANS_ANIM_NONE;
-    g_tile_anim_last_vbl = (uint16_t)(sys_time - 1u);
-    g_sprite_last_vbl    = sys_time;
+    g_tile_anim_last_vbl = (uint8_t)(VBL_NOW8() - 1u);
+    g_sprite_last_vbl    = VBL_NOW8();
     return ANIM_TICK_DONE;
 }
 
@@ -884,7 +896,7 @@ static uint8_t tr_tick_one_vbl(const GameModel *m) {
             gb_sound_play(SND_STOP_BGM);
             g_trans_anim.subphase = 2u;
             g_trans_anim.timer    = 1u;
-            g_trans_anim.last_vbl = sys_time;
+            g_trans_anim.last_vbl = VBL_NOW8();
             return ANIM_TICK_RUNNING;
         }
         if (g_trans_anim.timer > 0u) {
@@ -911,7 +923,7 @@ static uint8_t tr_tick_one_vbl(const GameModel *m) {
                 tr_clear_tilemap_lcd(0xD0u);
                 g_trans_anim.subphase = 1u;
                 g_trans_anim.timer    = 2u;
-                g_trans_anim.last_vbl = sys_time;
+                g_trans_anim.last_vbl = VBL_NOW8();
                 return ANIM_TICK_RUNNING;
             }
         } else if (g_trans_anim.timer > 0u) {
@@ -957,7 +969,7 @@ static uint8_t tr_tick_one_vbl(const GameModel *m) {
             tr_clear_tilemap_lcd(0xE4u);
             g_trans_anim.subphase = 2u;
             g_trans_anim.timer    = 1u;
-            g_trans_anim.last_vbl = sys_time;
+            g_trans_anim.last_vbl = VBL_NOW8();
             return ANIM_TICK_RUNNING;
         }
         if (g_trans_anim.timer > 0u) {
@@ -1149,7 +1161,7 @@ static uint8_t tr_tick_one_vbl(const GameModel *m) {
                 }
                 g_trans_anim.subphase = 2u;
                 g_trans_anim.timer    = 117u; /* Exact ASM $78 parity locks 0x5C/f=410/f=546 */
-                g_trans_anim.last_vbl = sys_time;
+                g_trans_anim.last_vbl = VBL_NOW8();
                 return ANIM_TICK_RUNNING;
             }
             if (g_trans_anim.step < 19u) {
@@ -1198,7 +1210,7 @@ static uint8_t tr_tick_one_vbl(const GameModel *m) {
             g_trans_anim.subphase = 3u;
             g_trans_anim.timer    = 0x51u; /* 40t SCX=±2 + 1t SCX=0 stunned + 40t '4' */
             g_trans_anim.vbl_sub  = 0u;
-            g_trans_anim.last_vbl = sys_time;
+            g_trans_anim.last_vbl = VBL_NOW8();
             return ANIM_TICK_RUNNING;
         }
 
@@ -1216,8 +1228,8 @@ static uint8_t tr_tick_one_vbl(const GameModel *m) {
                     }
                     if (m->dungeon.run_outcome == RUN_GAME_OVER || m->stats.hp == 0u) {
                         g_trans_anim.kind              = TRANS_ANIM_NONE;
-                        g_tile_anim_last_vbl           = (uint16_t)(sys_time - 1u);
-                        g_sprite_last_vbl              = sys_time;
+                        g_tile_anim_last_vbl           = (uint8_t)(VBL_NOW8() - 1u);
+                        g_sprite_last_vbl              = VBL_NOW8();
                         g_anim_sh.vis_pr               = m->dungeon.player_row;
                         g_anim_sh.vis_pc               = m->dungeon.player_col;
                         g_anim_sh.vis_pf               = m->dungeon.player_facing;
@@ -1269,8 +1281,8 @@ static uint8_t tr_tick_one_vbl(const GameModel *m) {
             g_trans_anim.vbl_sub = 1u;
             tr_hud_write_center(0u, m->combat.poison_turns);
             g_trans_anim.kind    = TRANS_ANIM_NONE;
-            g_tile_anim_last_vbl = (uint16_t)(sys_time - 1u);
-            g_sprite_last_vbl    = sys_time;
+            g_tile_anim_last_vbl = (uint8_t)(VBL_NOW8() - 1u);
+            g_sprite_last_vbl    = VBL_NOW8();
             return ANIM_TICK_DONE;
         }
         g_trans_anim.vbl_sub = 0u;
@@ -1375,17 +1387,64 @@ static uint8_t tr_tick_one_vbl(const GameModel *m) {
         return ANIM_TICK_RUNNING;
     }
 
+    /* 8. Orb Scan Popup Dismiss ($44F9-$451C): 16t @ 30Hz (32f) with $C03D=$10 -> $6600 resume */
+    if (k == TRANS_ANIM_ORB_DISMISS) {
+        if (g_trans_anim.vbl_sub == 0u) {
+            g_trans_anim.vbl_sub = 1u;
+            g_vbl_tile_defer = 1u;
+            gb_anim_step_tile_anim_once();
+            g_vbl_tile_defer = 0u;
+            if (g_trans_anim.timer > 0u) {
+                g_trans_anim.timer--;
+            }
+            if (g_trans_anim.timer == 0u) {
+                gb_sound_play_dungeon_bgm(m, 1u); /* Exact Bank 1 $4516: Call_000_314e ($6600) */
+                g_trans_anim.kind = TRANS_ANIM_NONE;
+                if (g_anim_ev_cnt > 0u || m->dungeon.run_outcome == RUN_GAME_OVER) {
+                    g_tile_anim_last_vbl = (uint8_t)(VBL_NOW8() - 1u);
+                    g_sprite_last_vbl    = VBL_NOW8();
+                    /* Preserve anim_begin_step()'s pre-turn vis_mons so non-attacking
+                     * monsters stay at pre-turn coordinates during P1 counterattack.
+                     */
+                    g_anim_sh.vis_pr        = m->dungeon.player_row;
+                    g_anim_sh.vis_pc        = m->dungeon.player_col;
+                    g_anim_sh.vis_pf        = m->dungeon.player_facing;
+                    g_anim_sh.vis_hp        = g_anim_sh.pre_hp;
+                    g_anim_sh.vis_poison    = g_anim_sh.pre_poison;
+                    g_anim_sh.vis_progress  = g_anim_sh.pre_progress;
+                    g_anim_sh.pending_death = (uint8_t)(m->dungeon.run_outcome == RUN_GAME_OVER);
+                    g_anim_sh.vis_fl_tens   = tr_divmod10(m->current_floor, &g_anim_sh.vis_fl_ones);
+                    g_anim_sh.oam_hi_water  = 40u;
+                    memcpy(g_oam_next, (const void *)shadow_OAM, sizeof(g_oam_next));
+                    return ANIM_TICK_HANDOFF_P1;
+                }
+                tr_hud_write_two_digits(0x9A02u, m->stats.hp);
+                tr_hud_write_center(0u, m->combat.poison_turns);
+                tr_hud_write_buff(m->combat.active_buff, m->combat.buff_turns);
+                if (m->stats.hp < g_anim_sh.pre_hp && m->stats.hp >= 1u && m->stats.hp <= 3u) {
+                    gb_sound_play_low_hp(m->stats.hp);
+                }
+                g_tile_anim_last_vbl = (uint8_t)(VBL_NOW8() - 1u);
+                g_sprite_last_vbl    = VBL_NOW8();
+                return ANIM_TICK_DONE;
+            }
+        } else {
+            g_trans_anim.vbl_sub = 0u;
+        }
+        return ANIM_TICK_RUNNING;
+    }
+
     return ANIM_TICK_DONE;
 }
 
 uint8_t anim_trans_tick(const GameModel *m) {
-    uint16_t now;
+    uint8_t now;
     uint8_t dt;
 
     if (g_trans_anim.kind == TRANS_ANIM_NONE) {
         return ANIM_TICK_DONE;
     }
-    now = sys_time;
+    now = VBL_NOW8();
     if (g_trans_anim.started == 0u) {
         g_trans_anim.started  = 1u;
         dt = (uint8_t)(now - g_trans_anim.last_vbl);

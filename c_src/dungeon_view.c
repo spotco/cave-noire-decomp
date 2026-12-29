@@ -31,7 +31,7 @@
 uint8_t  g_monster_vram_base[28];
 uint8_t  g_dungeon_anim_tick;
 uint8_t  g_monster_anim_tick;
-uint16_t g_sprite_last_vbl;
+uint8_t  g_sprite_last_vbl;
 
 /* Active dungeon overlay screen mode (DUNGEON_OV_*) and inventory snapshot
  * so Item Menu slot icons refresh immediately when an item is dropped.
@@ -45,7 +45,7 @@ static uint8_t g_dungeon_ov_inv[MODEL_INVENTORY_SIZE];
 uint8_t  g_tile_anim_d700[256];
 uint8_t  g_tile_anim_d800[64];
 uint8_t  g_tile_anim_mode;
-uint16_t g_tile_anim_last_vbl;
+uint8_t  g_tile_anim_last_vbl;
 uint8_t  g_tile_anim_c259;
 uint8_t  g_tile_anim_c25c;
 uint8_t  g_tile_anim_c25d;
@@ -982,6 +982,7 @@ uint8_t gb_anim_try_start(
     started = anim_items_try_start(m, res, ebuf, prev_run_outcome);
     if (started == 0u &&
         (g_anim_ev_cnt == 0u ||
+         g_anim_sh.pre_substate == SUBSTATE_POPUP ||
          m->dungeon.active_room != g_anim_sh.pre_active_room ||
          m->current_floor != g_anim_sh.pre_floor ||
          res->world_event == WORLD_EVENT_WARPED ||
@@ -1126,7 +1127,7 @@ static void init_room_tile_animations(const GameModel *m) {
         mode = gb_rom_read_u8(ASSET_BANK_3, addr, 0);
     }
     g_tile_anim_mode = mode;
-    g_tile_anim_last_vbl = sys_time;
+    g_tile_anim_last_vbl = VBL_NOW8();
     g_tile_anim_c259 = 0u;
     g_tile_anim_c25c = 0u;
     g_tile_anim_c25d = 0u;
@@ -1146,7 +1147,7 @@ void dv_enter_room_ex(const GameModel *m, uint8_t flags, uint8_t hud_hp) {
     }
     g_dungeon_ov_mode   = DUNGEON_OV_NONE;
     g_monster_anim_tick = 0u;
-    g_sprite_last_vbl   = sys_time;
+    g_sprite_last_vbl   = VBL_NOW8();
     g_vbl_pal_dirty     = 0u;
     core_lcd_off();
     if ((flags & DV_ENTER_FULL) != 0u) {
@@ -1181,8 +1182,8 @@ void dungeon_view_sync(GameModel *m) {
     uint8_t dirty = m->dungeon.view_dirty;
 
     if (want_ov != DUNGEON_OV_NONE) {
-        g_sprite_last_vbl = sys_time;
-        g_dungeon_anim_tick = (uint8_t)g_sprite_last_vbl;
+        g_sprite_last_vbl = VBL_NOW8();
+        g_dungeon_anim_tick = g_sprite_last_vbl;
         if (want_ov != g_dungeon_ov_mode) {
             g_dungeon_ov_mode = want_ov;
             memcpy(g_dungeon_ov_inv, m->inventory, MODEL_INVENTORY_SIZE);

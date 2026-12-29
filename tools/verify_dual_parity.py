@@ -2025,9 +2025,15 @@ def scenario_p3_visual_hardening(
             qc_vis = compare_settled_framebuffers(asm, c, phase="CLEARED")
             rec.exact(
                 "P3-V3 Quest Clear Q1 settled screen ($C009=4): 0 px outside exact trophy box [72:104, 16:152]",
-                (qc_vis["ok"], qc_vis["tier"], qc_vis["min_diff_px"]),
-                (True, "DOCUMENTED-EXCEPTION", 0),
-                qc_vis.get("exception_note", ""),
+                (
+                    asm.read_u8(0xC008) == 9 and asm.read_u8(0xC009) == 4,
+                    c.read_u8(layout.addr("dungeon.run_outcome")) == 2,
+                    qc_vis["ok"],
+                    qc_vis["tier"] in ("PIXEL-EXACT", "DOCUMENTED-EXCEPTION"),
+                    qc_vis["min_diff_px"],
+                ),
+                (True, True, True, True, 0),
+                qc_vis.get("exception_note", f"tier={qc_vis['tier']}"),
             )
 
 

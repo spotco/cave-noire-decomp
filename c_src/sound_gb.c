@@ -1350,14 +1350,15 @@ uint8_t sound_dispatch_step(
                     case ITEM_KEY:
                         if (prev->anim_active == 0u) sound_driver_play(SND_SFX_FAIRY_UNLOCK);
                         break;
-                    case ITEM_ORB: {
-                        uint8_t orb_res = m->combat.last_orb_scan_result;
-                        if (orb_res == 7u)      sound_driver_play(SND_BGM_ORB_SCAN_ORB);
-                        else if (orb_res == 8u) sound_driver_play(SND_BGM_ORB_SCAN_SWORD);
-                        else if (orb_res == 9u) sound_driver_play(SND_BGM_ORB_SCAN_SHIELD);
-                        else                    sound_driver_play(SND_BGM_ORB_SCAN_NONE);
+                    case ITEM_ORB:
+                        if (prev->anim_active == 0u && prev->prev_popup_kind != POPUP_ORB_SCAN) {
+                            uint8_t orb_res = m->combat.last_orb_scan_result;
+                            if (orb_res == 7u)      sound_driver_play(SND_BGM_ORB_SCAN_ORB);
+                            else if (orb_res == 8u) sound_driver_play(SND_BGM_ORB_SCAN_SWORD);
+                            else if (orb_res == 9u) sound_driver_play(SND_BGM_ORB_SCAN_SHIELD);
+                            else                    sound_driver_play(SND_BGM_ORB_SCAN_NONE);
+                        }
                         break;
-                    }
                     default:
                         break;
                 }
@@ -1381,8 +1382,11 @@ uint8_t sound_dispatch_step(
                 }
                 break;
             case CN_EV_SUBSTATE_CHANGED:
-                /* Restore dungeon BGM (or silence if muted) after dismissing Orb Scan popup */
-                if (ev->a == SUBSTATE_POPUP && prev->prev_popup_kind == POPUP_ORB_SCAN &&
+                /* Restore dungeon BGM (or silence if muted) after dismissing Orb Scan popup
+                 * (when TRANS_ANIM_ORB_DISMISS is active, Bank 18 resumes BGM after 32f $C03D=$10 fade).
+                 */
+                if (prev->anim_active == 0u &&
+                    ev->a == SUBSTATE_POPUP && prev->prev_popup_kind == POPUP_ORB_SCAN &&
                     ev->b == SUBSTATE_EXPLORE) {
                     if (m->ui.bgm_muted != 0u) {
                         sound_driver_play(SND_STOP_BGM);

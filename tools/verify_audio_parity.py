@@ -36,6 +36,14 @@ Scenarios:
       4. Mute-leak detection (NC4 RMS > 0.05 in muted window FAILS).
       5. Disposable-ROM wrong-SFX mutation (NC5 `audio_mut_wrong_attack_sfx`: mutating
          `SND_SFX_ATTACK` to `SND_SFX_STAT_UP` 0x63 FAILS live A3 Attack comparison).
+  A6. P8 Live Gameplay BGM Fade Transitions ($C03D `gb_sound_fade_out`) & Live NC:
+      End-to-end live gameplay transitions compared against ASM (`sound_emulated=True`):
+      Title START ($04), Game Over dismiss ($04), Stairs Lit->Dark BGM switch ($28),
+      Lethal Hole fall ($28), Fairy Rescue pre-orbit ($20) & post-orbit ($10),
+      Orb Scan popup dismiss ($10), ASM Quest Clear Result NO ($18) vs YES / C Guild
+      return, plus mandatory disposable-ROM live fade-disable negative control
+      (`audio_mut_disable_live_fade`: replacing `gb_sound_fade_out(0x04u)` with a
+      direct `SND_STOP_BGM` cut FAILS the progressive mid-fade detector).
 
 Usage:
     python tools/verify_audio_parity.py
@@ -851,6 +859,68 @@ def _build_mutated_attack_rom(work_dir: Path) -> tuple[Path, int]:
         raise RuntimeError(f"Mutated GB ROM link failed:\n{lnk.stdout}")
     mut_syms = th.load_noi_symbols(work_dir / "c_src" / "cave_noire_c.noi")
     return out_rom, mut_syms["_sound_driver_play"]
+
+
+def _build_mutated_fade_rom(work_dir: Path) -> tuple[Path, int, int]:
+    """Mutate Game Over dismiss in `anim_trans_gb.c` from `gb_sound_fade_out(0x04u)`
+    to a direct cut `gb_sound_play(SND_STOP_BGM)` (0x2C) in a disposable C ROM.
+    """
+    c_src_orig = th.REPO_ROOT / "c_src"
+    shutil.copytree(
+        c_src_orig,
+        work_dir / "c_src",
+        ignore=shutil.ignore_patterns("build", "build_det", "build_autoplay", "*.gb", "*.ihx", "*.map", "*.noi", "*.sym", "*.cdb", "*.ram"),
+    )
+    orig_build = c_src_orig / "build"
+    mut_build = work_dir / "c_src" / "build"
+    mut_build.mkdir(parents=True, exist_ok=True)
+    for obj in orig_build.glob("*.o"):
+        shutil.copy2(obj, mut_build / obj.name)
+
+    tr_path = work_dir / "c_src" / "anim_trans_gb.c"
+    src = tr_path.read_text(encoding="utf-8")
+    target = "gb_sound_fade_out(0x04u); /* Exact $0A2D: $C03D = $04 */"
+    replacement = "gb_sound_play(SND_STOP_BGM); /* MUTATED: direct BGM cut instead of $C03D fade */"
+    if src.count(target) != 1:
+        raise RuntimeError(f"Expected 1 occurrence of Game Over fade_out in anim_trans_gb.c, found {src.count(target)}")
+    tr_path.write_text(src.replace(target, replacement, 1), encoding="utf-8", newline="\n")
+
+    comp = subprocess.run(
+        ["lcc", "-Wf-bo18", "-c", "-o", str(mut_build / "anim_trans_gb.o"), "anim_trans_gb.c"],
+        cwd=str(work_dir / "c_src"),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        check=False,
+    )
+    if comp.returncode != 0:
+        raise RuntimeError(f"Mutated anim_trans_gb.c compile failed:\n{comp.stdout}")
+
+    obj_order = [
+        "main.o", "core.o", "gfx_loader.o", "gfx_screens.o", "menu_logic.o", "menu_view.o",
+        "dungeon_engine.o", "combat_monsters.o", "items_sram.o", "player_world.o",
+        "game_turn.o", "cn_data.o", "cn_core.o", "sram_io.o", "dungeon_view.o",
+        "dungeon_overlay.o", "anim_gb.o", "anim_items_gb.o", "anim_trans_gb.o", "sound_gb.o", "model_layout.o",
+        "assets_bank1.o", "assets_bank2.o", "assets_bank3.o", "assets_bank4.o",
+        "assets_bank5.o", "assets_bank6.o", "assets_bank7.o",
+    ]
+    out_rom = work_dir / "c_src" / "cave_noire_c.gb"
+    lnk = subprocess.run(
+        [
+            "lcc", "-Wm-yt0x1B", "-Wm-yo32", "-Wm-ya1", "-Wm-ynCAVENOIRE_C", "-Wl-j",
+            "-o", str(out_rom),
+            *[str(mut_build / o) for o in obj_order],
+        ],
+        cwd=str(work_dir / "c_src"),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        check=False,
+    )
+    if lnk.returncode != 0:
+        raise RuntimeError(f"Mutated fade GB ROM link failed:\n{lnk.stdout}")
+    mut_syms = th.load_noi_symbols(work_dir / "c_src" / "cave_noire_c.noi")
+    return out_rom, mut_syms["_sound_driver_play"], mut_syms["_g_snd_fade_rate"]
 
 
 # ---------------------------------------------------------------------------
@@ -1897,6 +1967,721 @@ def main() -> int:
                 (mut_id == 0x63, ok_mut),
                 (True, False),
                 str(m_mut),
+            )
+
+    # -----------------------------------------------------------------------
+    # A6. P8 Live Gameplay BGM Fade Transitions ($C03D) & Live Negative Control
+    # -----------------------------------------------------------------------
+    print("\n=== A6: P8 Live Gameplay BGM Fade Transitions ($C03D) & Live Negative Control ===")
+    with rec.scenario("a6_p8_live_bgm_fades", mandatory=True, min_assertions=11):
+        def _measure_game_over_fade(
+            rom_path: Path, st_bytes: bytes, is_asm: bool, play_addr: int, fade_addr: int
+        ) -> dict[str, Any]:
+            pb = _open_audio_pb(rom_path)
+            try:
+                pb.load_state(io.BytesIO(st_bytes))
+                _clear_monsters(pb, layout, is_asm)
+                if is_asm:
+                    pr, pc = pb.memory[0xC503], pb.memory[0xC504]
+                    tbase = pb.memory[0x2047 + 2] | (pb.memory[0x2047 + 3] << 8)
+                    pb.memory[tbase + (pr - 1) * 32 + pc] = 0x19
+                else:
+                    pr = pb.memory[layout.addr("dungeon.player_row")]
+                    pc = pb.memory[layout.addr("dungeon.player_col")]
+                    pb.memory[layout.room_field_addr(0, "tiles") + (pr - 1) * 10 + pc] = 0x19
+                _tap_pb(pb, "up", 5, 320)
+                pre = capture_audio_trace(pb, 30)
+                hits = _register_sound_trigger_hook(pb, is_asm, play_addr, {0x0F, 0x2C})
+                f0 = pb.frame_count
+                pb.button_press("a")
+                rms_l: list[float] = []
+                rates: list[int] = []
+                fsteps: list[int] = []
+                for k in range(45):
+                    if k == 4:
+                        pb.button_release("a")
+                    pb.tick(1, False)
+                    _, _, _, rms, _ = _sample_frame(pb)
+                    rms_l.append(rms)
+                    rates.append(pb.memory[0xC03D] if is_asm else pb.memory[fade_addr])
+                    fsteps.append(pb.memory[0xD0DB] if is_asm else pb.memory[fade_addr + 2])
+                _deregister_sound_trigger_hook(pb, is_asm, play_addr)
+                guild_f = next((f - f0 for f, s in hits if s == 0x0F), -1)
+                sil_frames = [i for i, r in enumerate(rms_l[: max(1, guild_f)]) if r <= 0.05]
+                first_sil = sil_frames[0] if sil_frames else -1
+                mid_rms = float(np.mean(rms_l[8:18]))
+                early_rms = float(np.mean(rms_l[1:7]))
+                return {
+                    "rate_seen": max(rates) if rates else 0,
+                    "max_fstep": max(fsteps) if fsteps else 0,
+                    "pre_rms": round(pre.mean_rms, 2),
+                    "early_rms": round(early_rms, 2),
+                    "mid_rms": round(mid_rms, 2),
+                    "first_sil": first_sil,
+                    "sil_count": len(sil_frames),
+                    "guild_f": guild_f,
+                }
+            finally:
+                pb.stop(save=False)
+
+        def _check_game_over_fade_ok(d: dict[str, Any]) -> bool:
+            return (
+                d["rate_seen"] == 0x04
+                and d["max_fstep"] >= 4
+                and d["pre_rms"] > 6.0
+                and d["early_rms"] > 6.0
+                and 1.5 < d["mid_rms"] < d["pre_rms"] * 0.85
+                and 16 <= d["first_sil"] <= 23
+                and d["sil_count"] >= 13
+                and 33 <= d["guild_f"] <= 39
+            )
+
+        # A6-1. Title START ($04, Bank 0 $02E1) -> Guild (0x0F)
+        def _measure_title_fade(rom_path: Path, is_asm: bool) -> dict[str, Any]:
+            pb = _open_audio_pb(rom_path)
+            try:
+                hits_t = _register_sound_trigger_hook(pb, is_asm, c_play_addr, {0x19})
+                for _ in range(2500 if is_asm else 120):
+                    pb.tick(1, False)
+                    if hits_t:
+                        break
+                _deregister_sound_trigger_hook(pb, is_asm, c_play_addr)
+                for _ in range(45):
+                    pb.tick(1, False)
+                hits_g = _register_sound_trigger_hook(pb, is_asm, c_play_addr, {0x0F})
+                f0 = pb.frame_count
+                pb.button_press("start")
+                fade_frames = 0
+                max_fstep = 0
+                rate_seen = 0
+                bgp_vals: set[int] = set()
+                for k in range(20):
+                    if k == 4:
+                        pb.button_release("start")
+                    pb.tick(1, False)
+                    r = pb.memory[0xC03D] if is_asm else pb.memory[c_fade_addr]
+                    fs = pb.memory[0xD0DB] if is_asm else pb.memory[c_fade_addr + 2]
+                    if r != 0:
+                        fade_frames += 1
+                        rate_seen = r
+                    if fs > max_fstep:
+                        max_fstep = fs
+                    bgp_vals.add(pb.memory[0xFF47])
+                _deregister_sound_trigger_hook(pb, is_asm, c_play_addr)
+                guild_f = next((f - f0 for f, s in hits_g if s == 0x0F), -1)
+                return {
+                    "rate_seen": rate_seen,
+                    "fade_frames": fade_frames,
+                    "max_fstep": max_fstep,
+                    "guild_f": guild_f,
+                    "bgp_ok": bgp_vals == {0xE4},
+                }
+            finally:
+                pb.stop(save=False)
+
+        a_tf = _measure_title_fade(th.ASM_ROM_PATH, True)
+        c_tf = _measure_title_fade(th.C_ROM_PATH, False)
+        rec.equiv(
+            "A6-1 Live Title START ($04, $02E1) -> Guild (0x0F): rate=0x04, fstep 0->1 across LCD-off load, BGP=0xE4",
+            (
+                a_tf["rate_seen"] == 0x04 and c_tf["rate_seen"] == 0x04,
+                a_tf["max_fstep"] >= 1 and c_tf["max_fstep"] >= 1,
+                abs(a_tf["fade_frames"] - c_tf["fade_frames"]) <= 2,
+                5 <= a_tf["guild_f"] <= 10 and 5 <= c_tf["guild_f"] <= 10,
+                a_tf["bgp_ok"] and c_tf["bgp_ok"],
+            ),
+            (True, True, True, True, True),
+            f"ASM={a_tf} | C={c_tf}",
+        )
+
+        # A6-2. Game Over Dismiss ($04, Bank 0 $0A2F) -> Guild (0x0F)
+        a_gof = _measure_game_over_fade(th.ASM_ROM_PATH, asm_f1_st, True, c_play_addr, c_fade_addr)
+        c_gof = _measure_game_over_fade(th.C_ROM_PATH, c_f1_st, False, c_play_addr, c_fade_addr)
+        rec.equiv(
+            "A6-2 Live Game Over Dismiss ($04, $0A2F) -> Guild (0x0F): progressive mid-fade attenuation & silence frame match ASM",
+            (
+                _check_game_over_fade_ok(a_gof),
+                _check_game_over_fade_ok(c_gof),
+                abs(a_gof["first_sil"] - c_gof["first_sil"]) <= 3,
+                abs(a_gof["guild_f"] - c_gof["guild_f"]) <= 2,
+            ),
+            (True, True, True, True),
+            f"ASM={a_gof} | C={c_gof}",
+        )
+
+        # A6-3. Stairs Lit -> Dark BGM Switch ($28, Bank 0 $0B94, F3 -> F4 seed 0x07BA)
+        asm_f3_st = _save_dungeon_state(th.ASM_ROM_PATH, None, True, 1, 3, 0x07BA, 1)
+        c_f3_st = _save_dungeon_state(th.C_ROM_PATH, layout, False, 1, 3, 0x07BA, 1)
+
+        def _measure_stairs_fade(rom_path: Path, st_bytes: bytes, is_asm: bool) -> dict[str, Any]:
+            pb = _open_audio_pb(rom_path)
+            try:
+                pb.load_state(io.BytesIO(st_bytes))
+                _clear_monsters(pb, layout, is_asm)
+                if is_asm:
+                    pr, pc = pb.memory[0xC503], pb.memory[0xC504]
+                    tbase = pb.memory[0x2047 + 2] | (pb.memory[0x2047 + 3] << 8)
+                    pb.memory[tbase + pr * 32 + pc] = 0x10
+                else:
+                    pr = pb.memory[layout.addr("dungeon.player_row")]
+                    pc = pb.memory[layout.addr("dungeon.player_col")]
+                    pb.memory[layout.room_field_addr(0, "tiles") + pr * 10 + pc] = 0x10
+                hits = _register_sound_trigger_hook(pb, is_asm, c_play_addr, {0x3F, 0x10})
+                f0 = pb.frame_count
+                pb.button_press("a")
+                rate_seen = 0
+                steps_seen: set[int] = set()
+                fade_start = -1
+                fade_end = -1
+                for k in range(175):
+                    if k == 4:
+                        pb.button_release("a")
+                    pb.tick(1, False)
+                    r = pb.memory[0xC03D] if is_asm else pb.memory[c_fade_addr]
+                    fs = pb.memory[0xD0DB] if is_asm else pb.memory[c_fade_addr + 2]
+                    if r == 0x28:
+                        rate_seen = r
+                        if fade_start < 0:
+                            fade_start = k
+                        steps_seen.add(fs)
+                    elif fade_start >= 0 and fade_end < 0:
+                        fade_end = k
+                _deregister_sound_trigger_hook(pb, is_asm, c_play_addr)
+                sfx_f = next((f - f0 for f, s in hits if s == 0x3F), -1)
+                dark_f = next((f - f0 for f, s in hits if s == 0x10), -1)
+                return {
+                    "rate_seen": rate_seen,
+                    "steps": sorted(steps_seen),
+                    "fade_dur": (fade_end - fade_start) if fade_end > fade_start >= 0 else -1,
+                    "sfx_f": sfx_f,
+                    "dark_f": dark_f,
+                }
+            finally:
+                pb.stop(save=False)
+
+        a_stf = _measure_stairs_fade(th.ASM_ROM_PATH, asm_f3_st, True)
+        c_stf = _measure_stairs_fade(th.C_ROM_PATH, c_f3_st, False)
+        rec.equiv(
+            "A6-3 Live Stairs Lit->Dark BGM Switch ($28, $0B94): rate=0x28, fstep 0->1->2->3 over banner -> 0x10 Dark BGM",
+            (
+                a_stf["rate_seen"] == 0x28 and c_stf["rate_seen"] == 0x28,
+                a_stf["steps"] == [0, 1, 2, 3] and c_stf["steps"] == [0, 1, 2, 3],
+                125 <= a_stf["fade_dur"] <= 145 and 125 <= c_stf["fade_dur"] <= 145,
+                a_stf["sfx_f"] >= 0 and c_stf["sfx_f"] >= 0,
+                a_stf["dark_f"] > a_stf["sfx_f"] and c_stf["dark_f"] > c_stf["sfx_f"],
+            ),
+            (True, True, True, True, True),
+            f"ASM={a_stf} | C={c_stf}",
+        )
+
+        # A6-4. Lethal Hole Fall ($28, Bank 0 $0D31, HP=4): full 5-step fade to silence during landing shake
+        def _measure_hole_fade(rom_path: Path, st_bytes: bytes, is_asm: bool) -> dict[str, Any]:
+            pb = _open_audio_pb(rom_path)
+            try:
+                pb.load_state(io.BytesIO(st_bytes))
+                _clear_monsters(pb, layout, is_asm)
+                if is_asm:
+                    pb.memory[0xC120] = 0x04
+                    pr, pc = pb.memory[0xC503], pb.memory[0xC504]
+                    tbase = pb.memory[0x2047 + 2] | (pb.memory[0x2047 + 3] << 8)
+                    pb.memory[tbase + (pr - 1) * 32 + pc] = 0x0E
+                else:
+                    pb.memory[layout.addr("stats.hp")] = 4
+                    pr = pb.memory[layout.addr("dungeon.player_row")]
+                    pc = pb.memory[layout.addr("dungeon.player_col")]
+                    pb.memory[layout.room_field_addr(0, "tiles") + (pr - 1) * 10 + pc] = 0x0E
+                hits = _register_sound_trigger_hook(pb, is_asm, c_play_addr, {0x42, 0x5C, 0x3C})
+                f0 = pb.frame_count
+                pb.button_press("up")
+                fade_start = -1
+                fade_end = -1
+                rate_seen = 0
+                steps_seen: set[int] = set()
+                rms_l: list[float] = []
+                for k in range(430):
+                    if k == 4:
+                        pb.button_release("up")
+                    pb.tick(1, False)
+                    r = pb.memory[0xC03D] if is_asm else pb.memory[c_fade_addr]
+                    fs = pb.memory[0xD0DB] if is_asm else pb.memory[c_fade_addr + 2]
+                    _, _, _, rms, _ = _sample_frame(pb)
+                    rms_l.append(rms)
+                    if r == 0x28:
+                        rate_seen = r
+                        if fade_start < 0:
+                            fade_start = k
+                        steps_seen.add(fs)
+                    elif fade_start >= 0 and fade_end < 0:
+                        fade_end = k
+                _deregister_sound_trigger_hook(pb, is_asm, c_play_addr)
+                death_f = next((f - f0 for f, s in hits if s == 0x3C), -1)
+                sil_after = (
+                    [i for i in range(fade_end, min(len(rms_l), death_f)) if rms_l[i] <= 0.05]
+                    if (fade_end > 0 and death_f > fade_end)
+                    else []
+                )
+                return {
+                    "rate_seen": rate_seen,
+                    "fade_start": fade_start,
+                    "fade_dur": (fade_end - fade_start) if fade_end > fade_start >= 0 else -1,
+                    "steps": sorted(steps_seen),
+                    "sil_count": len(sil_after),
+                    "death_f": death_f,
+                    "snds": [(f - f0, hex(s)) for f, s in hits],
+                }
+            finally:
+                pb.stop(save=False)
+
+        a_hf = _measure_hole_fade(th.ASM_ROM_PATH, asm_f1_st, True)
+        c_hf = _measure_hole_fade(th.C_ROM_PATH, c_f1_st, False)
+        rec.equiv(
+            "A6-4 Live Lethal Hole Fall ($28, $0D31, HP=4): exact 5-step fade-out (~187f) -> silence before 0x3C death",
+            (
+                a_hf["rate_seen"] == 0x28 and c_hf["rate_seen"] == 0x28,
+                a_hf["steps"] == [0, 1, 2, 3, 4] and c_hf["steps"] == [0, 1, 2, 3, 4],
+                abs(a_hf["fade_start"] - c_hf["fade_start"]) <= 4,
+                180 <= a_hf["fade_dur"] <= 194 and 180 <= c_hf["fade_dur"] <= 194,
+                a_hf["sil_count"] >= 25 and c_hf["sil_count"] >= 25,
+                abs(a_hf["death_f"] - c_hf["death_f"]) <= 5,
+            ),
+            (True, True, True, True, True, True),
+            f"ASM={a_hf} | C={c_hf}",
+        )
+
+        # A6-5. Fairy Rescue Pre-Orbit ($20, Bank 1 $4220) & Post-Orbit ($10, Bank 1 $435B)
+        asm_q4_st = _save_dungeon_state(th.ASM_ROM_PATH, None, True, 4, 1, 0x0105, 1)
+        c_q4_st = _save_dungeon_state(th.C_ROM_PATH, layout, False, 4, 1, 0x0105, 1)
+
+        def _measure_fairy_fades(rom_path: Path, st_bytes: bytes, is_asm: bool) -> dict[str, Any]:
+            pb = _open_audio_pb(rom_path)
+            try:
+                pb.load_state(io.BytesIO(st_bytes))
+                _clear_monsters(pb, layout, is_asm)
+                if is_asm:
+                    pr, pc = pb.memory[0xC503], pb.memory[0xC504]
+                    tbase = pb.memory[0x2047 + 2] | (pb.memory[0x2047 + 3] << 8)
+                    pb.memory[tbase + (pr - 1) * 32 + pc] = 0x22
+                    pb.memory[0xC140] = 0x14
+                    pb.memory[0xC16F] = 0
+                else:
+                    pr = pb.memory[layout.addr("dungeon.player_row")]
+                    pc = pb.memory[layout.addr("dungeon.player_col")]
+                    pb.memory[layout.room_field_addr(0, "tiles") + (pr - 1) * 10 + pc] = 0x22
+                    pb.memory[layout.addr("inventory")] = 0x14
+                    pb.memory[layout.addr("dungeon.quest_progress")] = 0
+                _tap_pb(pb, "a", 5, 22)
+                _tap_pb(pb, "a", 5, 22)
+                _tap_pb(pb, "a", 5, 22)
+                _tap_pb(pb, "up", 5, 16)
+                hits = _register_sound_trigger_hook(pb, is_asm, c_play_addr, {0x6D, 0x1D, 0x17})
+                pb.button_press("a")
+                c3d_ev: list[tuple[int, int]] = []
+                prev_r = 0
+                rms_l: list[float] = []
+                ch_l: list[int] = []
+                for k in range(740):
+                    if k == 4:
+                        pb.button_release("a")
+                    pb.tick(1, False)
+                    r = pb.memory[0xC03D] if is_asm else pb.memory[c_fade_addr]
+                    if r != prev_r:
+                        c3d_ev.append((k, r))
+                        prev_r = r
+                    ch, _, _, rms, _ = _sample_frame(pb)
+                    rms_l.append(rms)
+                    ch_l.append(ch)
+                _deregister_sound_trigger_hook(pb, is_asm, c_play_addr)
+                pre_s = next((k for k, v in c3d_ev if v == 0x20), -1)
+                pre_e = next((k for k, v in c3d_ev if k > pre_s and v == 0), -1) if pre_s >= 0 else -1
+                post_s = next((k for k, v in c3d_ev if v == 0x10), -1)
+                post_e = next((k for k, v in c3d_ev if k > post_s and v == 0), -1) if post_s >= 0 else -1
+                pre_seg = rms_l[pre_s : pre_s + 170] if pre_s >= 0 else []
+                pre_ch4_after_s1 = any((c & 8) != 0 for c in ch_l[pre_s + 40 : pre_s + 150]) if pre_s >= 0 else True
+                pre_sil = [i for i, r in enumerate(pre_seg) if r <= 0.05]
+                post_seg = rms_l[post_s : post_s + 95] if post_s >= 0 else []
+                post_sil = [i for i, r in enumerate(post_seg) if r <= 0.05]
+                return {
+                    "pre_dur": (pre_e - pre_s) if pre_e > pre_s >= 0 else -1,
+                    "pre_early": round(float(np.mean(pre_seg[35:65])), 2) if len(pre_seg) >= 150 else 0.0,
+                    "pre_late": round(float(np.mean(pre_seg[115:145])), 2) if len(pre_seg) >= 150 else 0.0,
+                    "pre_ch4_after_s1": pre_ch4_after_s1,
+                    "pre_sil_first": pre_sil[0] if pre_sil else -1,
+                    "pre_sil_cnt": len(pre_sil),
+                    "post_dur": (post_e - post_s) if post_e > post_s >= 0 else -1,
+                    "post_early": round(float(np.mean(post_seg[0:20])), 2) if len(post_seg) >= 80 else 0.0,
+                    "post_mid": round(float(np.mean(post_seg[30:60])), 2) if len(post_seg) >= 80 else 0.0,
+                    "post_sil_first": post_sil[0] if post_sil else -1,
+                    "post_sil_cnt": len(post_sil),
+                    "snd_ids": [hex(s) for _, s in hits],
+                }
+            finally:
+                pb.stop(save=False)
+
+        a_fr = _measure_fairy_fades(th.ASM_ROM_PATH, asm_q4_st, True)
+        c_fr = _measure_fairy_fades(th.C_ROM_PATH, c_q4_st, False)
+        rec.equiv(
+            "A6-5a Live Fairy Rescue Pre-Orbit ($20, $4220): CH4 perc stop, progressive attenuation & exact silence (~+153f) match ASM",
+            (
+                145 <= a_fr["pre_dur"] <= 155 and 145 <= c_fr["pre_dur"] <= 155,
+                (not a_fr["pre_ch4_after_s1"]) and (not c_fr["pre_ch4_after_s1"]),
+                a_fr["pre_early"] > a_fr["pre_late"] > 0.5 and c_fr["pre_early"] > c_fr["pre_late"] > 0.5,
+                abs(a_fr["pre_sil_first"] - c_fr["pre_sil_first"]) <= 4,
+                a_fr["pre_sil_cnt"] >= 14 and c_fr["pre_sil_cnt"] >= 14,
+            ),
+            (True, True, True, True, True),
+            f"ASM={a_fr} | C={c_fr}",
+        )
+        rec.equiv(
+            "A6-5b Live Fairy Rescue Post-Orbit ($10, $435B): progressive attenuation & exact silence (+75f, ~22f) match ASM",
+            (
+                71 <= a_fr["post_dur"] <= 79 and 71 <= c_fr["post_dur"] <= 79,
+                a_fr["post_early"] > a_fr["post_mid"] > 0.5 and c_fr["post_early"] > c_fr["post_mid"] > 0.5,
+                abs(a_fr["post_sil_first"] - c_fr["post_sil_first"]) <= 3,
+                a_fr["post_sil_cnt"] >= 18 and c_fr["post_sil_cnt"] >= 18,
+            ),
+            (True, True, True, True),
+            f"ASM={a_fr} | C={c_fr}",
+        )
+
+        # A6-6. Orb Scan Popup Dismiss ($10, Bank 1 $44F9) -> 32f fade -> 0x15 Dungeon BGM Resume
+        def _measure_orb_dismiss_fade(rom_path: Path, st_bytes: bytes, is_asm: bool) -> dict[str, Any]:
+            pb = _open_audio_pb(rom_path)
+            try:
+                pb.load_state(io.BytesIO(st_bytes))
+                _clear_monsters(pb, layout, is_asm)
+                if is_asm:
+                    pb.memory[0xC140] = 0x07
+                else:
+                    pb.memory[layout.addr("inventory")] = 0x07
+                _tap_pb(pb, "a", 5, 22)
+                _tap_pb(pb, "a", 5, 22)
+                _tap_pb(pb, "a", 5, 50)
+                hits = _register_sound_trigger_hook(pb, is_asm, c_play_addr, {0x15})
+                f0 = pb.frame_count
+                pb.button_press("a")
+                fade_start = -1
+                fade_end = -1
+                steps_seen: set[int] = set()
+                rms_l: list[float] = []
+                for k in range(45):
+                    if k == 4:
+                        pb.button_release("a")
+                    pb.tick(1, False)
+                    r = pb.memory[0xC03D] if is_asm else pb.memory[c_fade_addr]
+                    fs = pb.memory[0xD0DB] if is_asm else pb.memory[c_fade_addr + 2]
+                    _, _, _, rms, _ = _sample_frame(pb)
+                    rms_l.append(rms)
+                    if r == 0x10:
+                        if fade_start < 0:
+                            fade_start = k
+                        steps_seen.add(fs)
+                    elif fade_start >= 0 and fade_end < 0:
+                        fade_end = k
+                _deregister_sound_trigger_hook(pb, is_asm, c_play_addr)
+                res_f = next((f - f0 for f, s in hits if s == 0x15), -1)
+                fade_seg = rms_l[fade_start:fade_end] if fade_end > fade_start >= 0 else []
+                sil_cnt = sum(1 for r in fade_seg[-8:] if r <= 0.05) if len(fade_seg) >= 8 else 0
+                return {
+                    "fade_dur": (fade_end - fade_start) if fade_end > fade_start >= 0 else -1,
+                    "steps": sorted(steps_seen),
+                    "early_rms": round(float(np.mean(fade_seg[:12])), 2) if len(fade_seg) >= 24 else 0.0,
+                    "tail_sil": sil_cnt,
+                    "resume_f": res_f,
+                }
+            finally:
+                pb.stop(save=False)
+
+        a_odf = _measure_orb_dismiss_fade(th.ASM_ROM_PATH, asm_f1_st, True)
+        c_odf = _measure_orb_dismiss_fade(th.C_ROM_PATH, c_f1_st, False)
+        rec.equiv(
+            "A6-6 Live Orb Scan Popup Dismiss ($10, $44F9): 31-32f fstep 0->1->2 fade to silence -> 0x15 resume matches ASM",
+            (
+                29 <= a_odf["fade_dur"] <= 35 and 29 <= c_odf["fade_dur"] <= 35,
+                abs(a_odf["fade_dur"] - c_odf["fade_dur"]) <= 3,
+                a_odf["steps"] == [0, 1, 2] and c_odf["steps"] == [0, 1, 2],
+                a_odf["early_rms"] > 2.0 and c_odf["early_rms"] > 2.0,
+                a_odf["tail_sil"] >= 2 and c_odf["tail_sil"] >= 2,
+                a_odf["resume_f"] >= 30 and c_odf["resume_f"] >= 30,
+            ),
+            (True, True, True, True, True, True),
+            f"ASM={a_odf} | C={c_odf}",
+        )
+
+        # A6-6b. Poisoned (HP 3->2) + Buffed (5->4) Orb Scan Dismiss: exact HUD HP/poison/buff VRAM + 0x6E low-HP chime
+        def _measure_orb_dismiss_poison_buff(rom_path: Path, st_bytes: bytes, is_asm: bool) -> dict[str, Any]:
+            pb = _open_audio_pb(rom_path)
+            try:
+                pb.load_state(io.BytesIO(st_bytes))
+                _clear_monsters(pb, layout, is_asm)
+                if is_asm:
+                    pb.memory[0xC140] = 0x07  # Orb
+                    pb.memory[0xC120] = 0x03  # HP=3 -> drops to 2 on poison tick
+                    pb.memory[0xC131] = 0x04  # poison_turns=4 -> 3
+                    pb.memory[0xC12B] = 0x01
+                    pb.memory[0xC14B] = 0x08  # Attack buff
+                    pb.memory[0xC14C] = 0x05  # buff_turns=5 -> 4
+                else:
+                    pb.memory[layout.addr("inventory")] = 0x07
+                    pb.memory[layout.addr("stats.hp")] = 3
+                    pb.memory[layout.addr("combat.poison_turns")] = 4
+                    pb.memory[layout.addr("combat.active_buff")] = 0x08
+                    pb.memory[layout.addr("combat.buff_turns")] = 5
+                _tap_pb(pb, "a", 5, 22)
+                _tap_pb(pb, "a", 5, 22)
+                _tap_pb(pb, "a", 5, 50)
+                hits = _register_sound_trigger_hook(pb, is_asm, c_play_addr, {0x15, 0x6E})
+                f0 = pb.frame_count
+                pb.button_press("a")
+                for k in range(55):
+                    if k == 4:
+                        pb.button_release("a")
+                    pb.tick(1, False)
+                _deregister_sound_trigger_hook(pb, is_asm, c_play_addr)
+                hud_hp = [pb.memory[0x9A02], pb.memory[0x9A03]]
+                hud_ctr = [pb.memory[0x9A0A], pb.memory[0x9A0B], pb.memory[0x9A2A], pb.memory[0x9A2B], pb.memory[0x9A2C]]
+                hud_buf = [pb.memory[0x9A0D], pb.memory[0x9A0E], pb.memory[0x9A0F], pb.memory[0x9A2D], pb.memory[0x9A2E], pb.memory[0x9A2F]]
+                return {
+                    "snds": [(f - f0, hex(s)) for f, s in hits],
+                    "hud_hp": hud_hp,
+                    "hud_ctr": hud_ctr,
+                    "hud_buf": hud_buf,
+                }
+            finally:
+                pb.stop(save=False)
+
+        a_opb = _measure_orb_dismiss_poison_buff(th.ASM_ROM_PATH, asm_f1_st, True)
+        c_opb = _measure_orb_dismiss_poison_buff(th.C_ROM_PATH, c_f1_st, False)
+        rec.equiv(
+            "A6-6b Live Orb Scan Dismiss (poisoned HP 3->2 + buffed 5->4): HUD HP/poison/buff VRAM & 0x15+0x6E chime match ASM",
+            (
+                [s for _, s in a_opb["snds"]] == ["0x15", "0x6e"],
+                [s for _, s in c_opb["snds"]] == ["0x15", "0x6e"],
+                a_opb["hud_hp"] == c_opb["hud_hp"] == [0x00, 0xA0],
+                a_opb["hud_ctr"] == c_opb["hud_ctr"],
+                a_opb["hud_buf"] == c_opb["hud_buf"],
+            ),
+            (True, True, True, True, True),
+            f"ASM={a_opb} | C={c_opb}",
+        )
+
+        # A6-6c. Orb Scan Dismiss -> P1 Monster Counterattack Handoff (adjacent M0 attacks + non-adjacent M1 steps):
+        #        Verifies exact 0x15 -> 0x3B -> 0x6A sequence, M1 stays at pre-turn X during M0 windup, and 0 OAM ghosting!
+        def _measure_orb_dismiss_p1_handoff(rom_path: Path, st_bytes: bytes, is_asm: bool) -> dict[str, Any]:
+            pb = _open_audio_pb(rom_path)
+            try:
+                pb.load_state(io.BytesIO(st_bytes))
+                if is_asm:
+                    # Keep slot 0 (Tarantula) and clone it into slot 1; clear others
+                    orig_m0 = bytes(pb.memory[0xC5C0 + i] for i in range(16))
+                    _clear_monsters(pb, None, True)
+                    pr, pc = pb.memory[0xC503], pb.memory[0xC504]
+                    occ1 = pb.memory[0x2059 + 2] | (pb.memory[0x2059 + 3] << 8)
+                    pb.memory[0xC120] = 0x20
+                    pb.memory[0xC124] = 0x20
+                    pb.memory[0xC122] = 0x01
+                    pb.memory[0xC12A] = 0x01
+                    pb.memory[0xC140] = 0x07  # Orb
+                    # Slot 0: adjacent north (pr-1, pc) -> attacks player
+                    for i, b in enumerate(orig_m0):
+                        pb.memory[0xC5C0 + i] = b
+                    pb.memory[0xC5C0 + 1] = 1
+                    pb.memory[0xC5C0 + 2] = pr - 1
+                    pb.memory[0xC5C0 + 3] = pc
+                    pb.memory[0xC5C0 + 6] = 0x20
+                    pb.memory[0xC5C0 + 7] = 0x02  # small hit -> 0x6A
+                    pb.memory[0xC5C0 + 8] = 0x00
+                    pb.memory[0xC5C0 + 9] = 0x00
+                    pb.memory[occ1 + (pr - 1) * 32 + pc] = 2
+                    # Slot 1: non-adjacent east (pr, pc+2) -> steps toward player after slot 0
+                    for i, b in enumerate(orig_m0):
+                        pb.memory[0xC5D0 + i] = b
+                    pb.memory[0xC5D0 + 1] = 1
+                    pb.memory[0xC5D0 + 2] = pr
+                    pb.memory[0xC5D0 + 3] = pc + 2
+                    pb.memory[0xC5D0 + 6] = 0x20
+                    pb.memory[0xC5D0 + 7] = 0x02
+                    pb.memory[0xC5D0 + 8] = 0x00
+                    pb.memory[0xC5D0 + 9] = 0x00
+                    pb.memory[occ1 + pr * 32 + (pc + 2)] = 3
+                else:
+                    orig_m0 = bytes(pb.memory[layout.monster_field_addr(0, "class_id") + i] for i in range(layout.monster_stride))
+                    _clear_monsters(pb, layout, False)
+                    pr = pb.memory[layout.addr("dungeon.player_row")]
+                    pc = pb.memory[layout.addr("dungeon.player_col")]
+                    pb.memory[layout.addr("stats.hp")] = 20
+                    pb.memory[layout.addr("stats.max_hp")] = 20
+                    pb.memory[layout.addr("stats.defense")] = 1
+                    pb.memory[layout.addr("inventory")] = 0x07
+                    for slot, (mr, mc) in ((0, (pr - 1, pc)), (1, (pr, pc + 2))):
+                        base = layout.monster_field_addr(slot, "class_id")
+                        for i, b in enumerate(orig_m0):
+                            pb.memory[base + i] = b
+                        pb.memory[layout.monster_field_addr(slot, "room_id")] = 1
+                        pb.memory[layout.monster_field_addr(slot, "row")] = mr
+                        pb.memory[layout.monster_field_addr(slot, "col")] = mc
+                        pb.memory[layout.monster_field_addr(slot, "hp")] = 20
+                        pb.memory[layout.monster_field_addr(slot, "attack")] = 2
+                        pb.memory[layout.monster_field_addr(slot, "combat_table")] = 0
+                m1_y = pr * 16 + 16
+                m1_pre_x = (pc + 2) * 16 + 8
+                # Open item menu -> USE -> Orb (reloads room with updated M0/M1 sprites!)
+                _tap_pb(pb, "a", 5, 22)
+                _tap_pb(pb, "a", 5, 22)
+                _tap_pb(pb, "a", 5, 50)
+                hits = _register_sound_trigger_hook(pb, is_asm, c_play_addr, {0x15, 0x3B, 0x6A})
+                f0 = pb.frame_count
+                pb.button_press("a")
+                oam_at_3b: list[tuple[int, int]] = []
+                saw_3b_f = -1
+                for k in range(180):
+                    if k == 4:
+                        pb.button_release("a")
+                    pb.tick(1, False)
+                    if saw_3b_f < 0 and any(s == 0x3B for _, s in hits):
+                        saw_3b_f = k
+                    if saw_3b_f >= 0 and k == saw_3b_f + 4:
+                        oam_at_3b = [
+                            (pb.memory[0xFE00 + si * 4], pb.memory[0xFE01 + si * 4])
+                            for si in range(40)
+                            if pb.memory[0xFE00 + si * 4] != 0
+                        ]
+                _deregister_sound_trigger_hook(pb, is_asm, c_play_addr)
+                m1_post_row = pb.memory[0xC5D0 + 2] if is_asm else pb.memory[layout.monster_field_addr(1, "row")]
+                m1_post_col = pb.memory[0xC5D0 + 3] if is_asm else pb.memory[layout.monster_field_addr(1, "col")]
+                m1_post_y = m1_post_row * 16 + 16
+                m1_post_x = m1_post_col * 16 + 8
+                oam_post = [
+                    (pb.memory[0xFE00 + si * 4], pb.memory[0xFE01 + si * 4])
+                    for si in range(40)
+                    if pb.memory[0xFE00 + si * 4] != 0
+                ]
+                m1_at_3b_pre = sorted({x for y, x in oam_at_3b if y == m1_y and m1_pre_x <= x <= m1_pre_x + 8})
+                m1_at_3b_post = sorted({x for y, x in oam_at_3b if y == m1_post_y and m1_post_x <= x <= m1_post_x + 8})
+                m1_post_at_post = sorted({x for y, x in oam_post if y == m1_post_y and m1_post_x <= x <= m1_post_x + 8})
+                m1_post_at_pre = sorted({x for y, x in oam_post if y == m1_y and m1_pre_x <= x <= m1_pre_x + 8})
+                return {
+                    "snd_seq": [hex(s) for _, s in hits],
+                    "m1_pre_rc": (pr, pc + 2),
+                    "m1_post_rc": (m1_post_row, m1_post_col),
+                    "m1_at_3b_pre": m1_at_3b_pre,
+                    "m1_at_3b_post": m1_at_3b_post,
+                    "m1_post_at_post": m1_post_at_post,
+                    "m1_post_at_pre": m1_post_at_pre,
+                    "fade_to_3b_f": saw_3b_f,
+                }
+            finally:
+                pb.stop(save=False)
+
+        a_op1 = _measure_orb_dismiss_p1_handoff(th.ASM_ROM_PATH, asm_f1_st, True)
+        c_op1 = _measure_orb_dismiss_p1_handoff(th.C_ROM_PATH, c_f1_st, False)
+        rec.equiv(
+            "A6-6c Live Orb Scan Dismiss -> P1 Counterattack: 0x15->0x3B->0x6A, M1 holds pre-turn pos during M0 swing then moves, 0 ghost OAM",
+            (
+                a_op1["snd_seq"] == ["0x15", "0x3b", "0x6a"],
+                c_op1["snd_seq"] == ["0x15", "0x3b", "0x6a"],
+                a_op1["m1_post_rc"] == c_op1["m1_post_rc"] and a_op1["m1_post_rc"] != a_op1["m1_pre_rc"],
+                len(a_op1["m1_at_3b_pre"]) == 2 and a_op1["m1_at_3b_pre"] == c_op1["m1_at_3b_pre"],
+                a_op1["m1_at_3b_post"] == [] and c_op1["m1_at_3b_post"] == [],
+                len(a_op1["m1_post_at_post"]) == 2 and a_op1["m1_post_at_post"] == c_op1["m1_post_at_post"],
+                a_op1["m1_post_at_pre"] == [] and c_op1["m1_post_at_pre"] == [],
+            ),
+            (True, True, True, True, True, True, True),
+            f"ASM={a_op1} | C={c_op1}",
+        )
+
+        # A6-7. ASM Quest Clear Result NO ($18, $09B8) vs YES (0x35) oracle & C Quest Clear -> Guild clean return
+        def _verify_asm_qc_result_fades() -> dict[str, Any]:
+            pb = _open_audio_pb(th.ASM_ROM_PATH)
+            try:
+                pb.load_state(io.BytesIO(asm_f1_st))
+                _clear_monsters(pb, None, True)
+                pr, pc = pb.memory[0xC503], pb.memory[0xC504]
+                tbase = pb.memory[0x2047 + 2] | (pb.memory[0x2047 + 3] << 8)
+                pb.memory[0xC103] = 2
+                pb.memory[0xC16A] = 3
+                pb.memory[0xD201] = 2
+                pb.memory[0xD202] = 3
+                pb.memory[0xD203] = 4
+                pb.memory[tbase + pr * 32 + pc] = 0x11
+                _tap_pb(pb, "a", 5, 10)
+                for _ in range(1200):
+                    pb.tick(1, False)
+                    if pb.memory[0xC008] == 9 and pb.memory[0xC009] == 4:
+                        break
+                pb.tick(45, False)
+                _tap_pb(pb, "a", 5, 10)
+                for _ in range(300):
+                    pb.tick(1, False)
+                    if pb.memory[0xC008] == 9 and pb.memory[0xC009] == 6:
+                        break
+                pb.tick(20, False)
+                buf96 = io.BytesIO()
+                pb.save_state(buf96)
+                st96 = buf96.getvalue()
+                # YES ($C02B==0 -> 0x35 Confirm, NO $C03D fade -> Guild)
+                hits_y = _register_sound_trigger_hook(pb, True, c_play_addr, {0x35})
+                _tap_pb(pb, "a", 5, 25)
+                yes_c03d = pb.memory[0xC03D]
+                yes_c008 = pb.memory[0xC008]
+                _deregister_sound_trigger_hook(pb, True, c_play_addr)
+                # NO ($C02B==1 -> $C03D=$18 + 28f white fade -> Konami 0x00)
+                pb.load_state(io.BytesIO(st96))
+                _tap_pb(pb, "right", 5, 15)
+                hits_n = _register_sound_trigger_hook(pb, True, c_play_addr, {0x00})
+                pb.button_press("a")
+                no_rate = 0
+                no_max_fstep = 0
+                no_bgp_zero = False
+                for k in range(42):
+                    if k == 4:
+                        pb.button_release("a")
+                    pb.tick(1, False)
+                    if pb.memory[0xC03D] == 0x18:
+                        no_rate = 0x18
+                    if pb.memory[0xD0DB] > no_max_fstep:
+                        no_max_fstep = pb.memory[0xD0DB]
+                    if pb.memory[0xFF47] == 0x00:
+                        no_bgp_zero = True
+                _deregister_sound_trigger_hook(pb, True, c_play_addr)
+                return {
+                    "yes_0x35": any(s == 0x35 for _, s in hits_y),
+                    "yes_no_fade": yes_c03d == 0 and yes_c008 == 4,
+                    "no_rate": no_rate,
+                    "no_fstep": no_max_fstep,
+                    "no_white_fade": no_bgp_zero,
+                    "no_stop_all": any(s == 0x00 for _, s in hits_n),
+                }
+            finally:
+                pb.stop(save=False)
+
+        qc_asm_info = _verify_asm_qc_result_fades()
+        rec.exact(
+            "A6-7 ASM Quest Clear Result ($09B8): YES plays 0x35->Guild (no fade); NO triggers $C03D=0x18 + white fade->0x00 (P6)",
+            (
+                qc_asm_info["yes_0x35"],
+                qc_asm_info["yes_no_fade"],
+                qc_asm_info["no_rate"] == 0x18,
+                qc_asm_info["no_fstep"] >= 1,
+                qc_asm_info["no_white_fade"],
+                qc_asm_info["no_stop_all"],
+            ),
+            (True, True, True, True, True, True),
+            str(qc_asm_info),
+        )
+
+        # A6-NC. Mandatory Live Disposable-ROM Negative Control (`audio_mut_disable_live_fade`):
+        # Replacing `gb_sound_fade_out(0x04u)` on Game Over dismiss with a direct `SND_STOP_BGM`
+        # cut (0x2C) MUST FAIL `_check_game_over_fade_ok()` (instant silence, zero mid-fade RMS)!
+        with tempfile.TemporaryDirectory(prefix="cn_aud_mut_fade_") as td:
+            mut_fade_rom, mut_play_a, mut_fade_a = _build_mutated_fade_rom(Path(td))
+            mut_f1_st = _save_dungeon_state(mut_fade_rom, layout, False, 1, 1, 0x0105, 1)
+            mut_gof = _measure_game_over_fade(mut_fade_rom, mut_f1_st, False, mut_play_a, mut_fade_a)
+            mut_ok = _check_game_over_fade_ok(mut_gof)
+            rec.exact(
+                "A6-NC Disposable-ROM (`audio_mut_disable_live_fade`: fade_out->0x2C direct cut) FAILS live Game Over fade detector",
+                (mut_ok, mut_gof["rate_seen"] == 0, mut_gof["first_sil"] <= 3, mut_gof["mid_rms"] <= 0.05),
+                (False, True, True, True),
+                str(mut_gof),
             )
 
     return rec.finish()

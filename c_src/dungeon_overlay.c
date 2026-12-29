@@ -548,12 +548,15 @@ void dungeon_overlay_update_sprites(const GameModel *m, uint8_t ov_mode, uint8_t
             uint8_t n = (prog > 9u) ? 9u : prog;
             uint8_t base = QC_Q4_FAIRY_START[n - 1u];
             uint8_t ft = ((anim_tick & 0x10u) != 0u) ? 0x64u : 0x60u;
+            /* Atomic multi-fairy shadow-OAM update so VBlank DMA cannot tear flap phases */
+            disable_interrupts();
             for (i = 0u; i < n && (uint8_t)(slot + 2u) <= 40u; i++) {
                 uint8_t fy = QC_Q4_FAIRY_POS[base + i][0];
                 uint8_t fx = QC_Q4_FAIRY_POS[base + i][1];
                 ov_set_oam(slot++, fy, fx, ft, 0x10u);
                 ov_set_oam(slot++, fy, (uint8_t)(fx + 8u), (uint8_t)(ft + 2u), 0x10u);
             }
+            enable_interrupts();
         }
 
         for (i = slot; i < 40u; i++) {

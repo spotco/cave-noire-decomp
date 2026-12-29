@@ -1041,8 +1041,8 @@ def scenario_v6_p1_combat_and_death_streams(rec: th.CheckRecorder) -> None:
         c.write_u8(c_c25c_addr, 0)
         new_st = c.read_u16_le(c_systime_addr) & 0xFF00
         c.write_bytes(c_systime_addr, bytes([new_st & 0xFF, (new_st >> 8) & 0xFF]))
-        c.write_bytes(c_slast_addr, bytes([new_st & 0xFF, (new_st >> 8) & 0xFF]))
-        c.write_bytes(c_tlast_addr, bytes([new_st & 0xFF, (new_st >> 8) & 0xFF]))
+        c.write_u8(c_slast_addr, new_st & 0xFF)
+        c.write_u8(c_tlast_addr, new_st & 0xFF)
         asm.tick(4)
         c.tick(4)
         if asm.read_u8(0xC025) != 0:
@@ -1050,8 +1050,8 @@ def scenario_v6_p1_combat_and_death_streams(rec: th.CheckRecorder) -> None:
         asm.write_u8(0xC23B, 0)
         asm.write_u8(0xC033, 0)
         cur_st = c.read_u16_le(c_systime_addr)
-        c.write_bytes(c_slast_addr, bytes([cur_st & 0xFF, (cur_st >> 8) & 0xFF]))
-        c.write_bytes(c_tlast_addr, bytes([cur_st & 0xFF, (cur_st >> 8) & 0xFF]))
+        c.write_u8(c_slast_addr, cur_st & 0xFF)
+        c.write_u8(c_tlast_addr, cur_st & 0xFF)
         for s_i in (0, 1):
             c.write_u8(det_layout.monster_field_addr(s_i, "anim_state"), asm.read_u8(0xC5C0 + s_i * 16 + 4) & 0x7F)
         c.write_u8(c_mtick_addr, 0)
@@ -1574,8 +1574,8 @@ def scenario_v7_p2_spell_item_and_fairy_streams(rec: th.CheckRecorder) -> None:
         c.write_u8(c_c25c_addr, 0)
         new_st = c.read_u16_le(c_systime_addr) & 0xFF00
         c.write_bytes(c_systime_addr, bytes([new_st & 0xFF, (new_st >> 8) & 0xFF]))
-        c.write_bytes(c_slast_addr, bytes([new_st & 0xFF, (new_st >> 8) & 0xFF]))
-        c.write_bytes(c_tlast_addr, bytes([new_st & 0xFF, (new_st >> 8) & 0xFF]))
+        c.write_u8(c_slast_addr, new_st & 0xFF)
+        c.write_u8(c_tlast_addr, new_st & 0xFF)
         asm.tick(4)
         c.tick(4)
         if asm.read_u8(0xC025) != 0:
@@ -1583,8 +1583,8 @@ def scenario_v7_p2_spell_item_and_fairy_streams(rec: th.CheckRecorder) -> None:
         asm.write_u8(0xC23B, 0)
         asm.write_u8(0xC033, 0)
         cur_st = c.read_u16_le(c_systime_addr)
-        c.write_bytes(c_slast_addr, bytes([cur_st & 0xFF, (cur_st >> 8) & 0xFF]))
-        c.write_bytes(c_tlast_addr, bytes([cur_st & 0xFF, (cur_st >> 8) & 0xFF]))
+        c.write_u8(c_slast_addr, cur_st & 0xFF)
+        c.write_u8(c_tlast_addr, cur_st & 0xFF)
         for s_i in (0, 1):
             c.write_u8(det_layout.monster_field_addr(s_i, "anim_state"), asm.read_u8(0xC5C0 + s_i * 16 + 4) & 0x7F)
         c.write_u8(c_mtick_addr, 0)
@@ -2364,8 +2364,9 @@ def scenario_v8_p3_transitions_and_ui_streams(rec: th.CheckRecorder) -> None:
         c.write_u8(c_c259_addr, 0)
         c.write_u8(c_c25c_addr, 0)
         new_st = c.read_u16_le(c_systime_addr) & 0xFF00
-        for ad in (c_systime_addr, c_slast_addr, c_tlast_addr):
-            c.write_bytes(ad, bytes([new_st & 0xFF, (new_st >> 8) & 0xFF]))
+        c.write_bytes(c_systime_addr, bytes([new_st & 0xFF, (new_st >> 8) & 0xFF]))
+        c.write_u8(c_slast_addr, new_st & 0xFF)
+        c.write_u8(c_tlast_addr, new_st & 0xFF)
         asm.tick(4)
         c.tick(4)
         if asm.read_u8(0xC025) != 0:
@@ -2373,8 +2374,8 @@ def scenario_v8_p3_transitions_and_ui_streams(rec: th.CheckRecorder) -> None:
         asm.write_u8(0xC23B, 0)
         asm.write_u8(0xC033, 0)
         cur_st = c.read_u16_le(c_systime_addr)
-        for ad in (c_slast_addr, c_tlast_addr):
-            c.write_bytes(ad, bytes([cur_st & 0xFF, (cur_st >> 8) & 0xFF]))
+        c.write_u8(c_slast_addr, cur_st & 0xFF)
+        c.write_u8(c_tlast_addr, cur_st & 0xFF)
         c.write_u8(c_c259_addr, asm.read_u8(0xC259))
         c.write_u8(c_c25c_addr, asm.read_u8(0xC25C))
         c.write_u8(c_c25d_addr, asm.read_u8(0xC25D))

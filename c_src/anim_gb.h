@@ -32,6 +32,11 @@
 #define CODE_BANK_ANIM_ITEMS 17u
 #define CODE_BANK_ANIM_TRANS 18u
 
+/* Single-instruction atomic 8-bit VBlank counter read on SM83 (eliminates
+ * non-atomic 16-bit sys_time tearing across 0xXXFF -> 0x(XX+1)00 boundaries).
+ */
+#define VBL_NOW8() (*(volatile const uint8_t *)&sys_time)
+
 /* Return flags from gb_anim_tick() indicating post-animation actions for Bank 0. */
 #define ANIM_TICK_RUNNING          0x00u
 #define ANIM_TICK_DONE             0x01u
@@ -90,7 +95,8 @@ enum {
     TRANS_ANIM_HOLE_FALL         = 5u, /* Hole: 15t pause -> 0x42 -> 80f sink -> 120f B NF -> 0x5C + 80t */
     TRANS_ANIM_LAVA_DEATH        = 6u, /* Lava: 0x00+0x49 -> 96f slow sink -> P1 death (player hidden) */
     TRANS_ANIM_GAME_OVER_FADE    = 7u, /* Game Over -> Guild: fade_out(4) + 28f white fade -> Guild */
-    TRANS_ANIM_STAT_POPUP        = 8u  /* Stat Popup ($C125=$0E): 1-pt/16f roll-up & Antidote 64f cure */
+    TRANS_ANIM_STAT_POPUP        = 8u, /* Stat Popup ($C125=$0E): 1-pt/16f roll-up & Antidote 64f cure */
+    TRANS_ANIM_ORB_DISMISS       = 9u  /* Orb Scan ($44F9): fade_out(0x10) + 16t (32f) -> $6600 BGM */
 };
 
 typedef struct {
@@ -101,7 +107,7 @@ typedef struct {
     uint8_t  sub_cnt;
     uint8_t  vbl_sub;
     uint8_t  started;
-    uint16_t last_vbl;
+    uint8_t  last_vbl;
     uint8_t  aux0;
     uint8_t  aux1;
     uint8_t  aux2;
@@ -129,6 +135,7 @@ typedef struct {
     uint8_t    pre_complete;
     uint8_t    pre_is_dark;
     uint8_t    pre_substate;
+    uint8_t    pre_popup_kind;
     uint8_t    pre_pending_item;
     uint8_t    pre_cursor_r;
     uint8_t    pre_cursor_c;
@@ -138,7 +145,7 @@ typedef struct {
     uint8_t    pre_buff;
     uint8_t    pre_buff_turns;
     uint8_t    hide_player_on_death;
-    uint16_t   pre_vbl;
+    uint8_t    pre_vbl;
     uint16_t   pre_dark_xor;
     uint16_t   pre_dark_rows[DUNGEON_ROOM_ROWS];
     uint8_t    pre_room_tiles[DUNGEON_ROOM_ROWS][DUNGEON_ROOM_COLS];
@@ -168,7 +175,7 @@ typedef struct {
     uint8_t       orbit_rem;       /* ASM $C544 (121 or 151) */
     uint8_t       vbl_sub;         /* 0/1 sub-frame for 30 Hz */
     uint8_t       started;         /* 0 until first VBlank anchors last_vbl */
-    uint16_t      last_vbl;        /* sys_time clock lock */
+    uint8_t       last_vbl;        /* atomic 8-bit sys_time clock lock */
     uint8_t       target_r;
     uint8_t       target_c;
     uint8_t       fairy_y;
@@ -209,13 +216,13 @@ extern uint8_t  g_monster_vram_base[28];
 extern uint8_t  g_tile_anim_d700[256];
 extern uint8_t  g_tile_anim_d800[64];
 extern uint8_t  g_tile_anim_mode;
-extern uint16_t g_tile_anim_last_vbl;
+extern uint8_t  g_tile_anim_last_vbl;
 extern uint8_t  g_tile_anim_c259;
 extern uint8_t  g_tile_anim_c25c;
 extern uint8_t  g_tile_anim_c25d;
 extern uint8_t  g_dungeon_anim_tick;
 extern uint8_t  g_monster_anim_tick;
-extern uint16_t g_sprite_last_vbl;
+extern uint8_t  g_sprite_last_vbl;
 
 /* Exported animation-active flag, OAM pipeline & shared state in WRAM. */
 extern uint8_t         g_anim_active;

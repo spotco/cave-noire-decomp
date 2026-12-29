@@ -850,7 +850,7 @@ uint8_t anim_items_try_start(
     g_item_anim.orbit_rem       = 0u;
     g_item_anim.vbl_sub         = 1u;
     g_item_anim.started         = 0u;
-    g_item_anim.last_vbl        = sys_time;
+    g_item_anim.last_vbl        = VBL_NOW8();
     g_item_anim.target_r        = g_anim_sh.pre_cursor_r;
     g_item_anim.target_c        = g_anim_sh.pre_cursor_c;
     g_item_anim.fairy_y         = 0u;
@@ -890,7 +890,7 @@ uint8_t anim_items_try_start(
         g_item_anim.timer          = 0x48u;
         g_item_anim.hud_item_shown = 1u;
         g_item_anim.vbl_sub        = 1u;
-        g_item_anim.last_vbl       = sys_time;
+        g_item_anim.last_vbl       = VBL_NOW8();
         gb_sound_play(SND_SFX_FIRE);
         item_render_frame(m, 0u, 0u, 0u, 0u, 0xFFu, 0u);
         return 1u;
@@ -1040,7 +1040,7 @@ uint8_t anim_items_try_start(
         gb_sound_play(SND_SFX_STAIRS_ITEM);
     }
 
-    g_item_anim.last_vbl = sys_time;
+    g_item_anim.last_vbl = VBL_NOW8();
     return 1u;
 }
 
@@ -1302,8 +1302,8 @@ static uint8_t step_item_30hz(const GameModel *m) {
             }
         }
         g_item_anim.kind     = ITEM_ANIM_NONE;
-        g_sprite_last_vbl    = sys_time;
-        g_tile_anim_last_vbl = sys_time;
+        g_sprite_last_vbl    = VBL_NOW8();
+        g_tile_anim_last_vbl = VBL_NOW8();
         {
             uint8_t ret = ANIM_TICK_DONE;
             if (g_anim_sh.pending_exit != 0u) {
@@ -1545,8 +1545,8 @@ static uint8_t step_item_30hz(const GameModel *m) {
             }
             item_hud_write_center(0u, g_anim_sh.vis_poison);
             g_item_anim.kind     = ITEM_ANIM_NONE;
-            g_sprite_last_vbl    = sys_time;
-            g_tile_anim_last_vbl = sys_time;
+            g_sprite_last_vbl    = VBL_NOW8();
+            g_tile_anim_last_vbl = VBL_NOW8();
             return ANIM_TICK_DONE;
         }
         return ANIM_TICK_RUNNING;
@@ -1671,8 +1671,8 @@ static uint8_t anim_items_tick_one_vbl(const GameModel *m) {
                 return finish_item_anim(m);
             }
             g_item_anim.kind     = ITEM_ANIM_NONE;
-            g_sprite_last_vbl    = sys_time;
-            g_tile_anim_last_vbl = sys_time;
+            g_sprite_last_vbl    = VBL_NOW8();
+            g_tile_anim_last_vbl = VBL_NOW8();
             return ANIM_TICK_DONE;
         } else if (g_item_anim.subphase == 13u) {
             item_hud_write_center(0u, g_anim_sh.vis_poison);
@@ -1697,8 +1697,8 @@ static uint8_t anim_items_tick_one_vbl(const GameModel *m) {
                 return finish_item_anim(m);
             }
             g_item_anim.kind     = ITEM_ANIM_NONE;
-            g_sprite_last_vbl    = sys_time;
-            g_tile_anim_last_vbl = sys_time;
+            g_sprite_last_vbl    = VBL_NOW8();
+            g_tile_anim_last_vbl = VBL_NOW8();
             return ANIM_TICK_DONE;
         }
         gb_anim_step_tile_anim_once();
@@ -1712,13 +1712,13 @@ static uint8_t anim_items_tick_one_vbl(const GameModel *m) {
 }
 
 uint8_t anim_items_tick(const GameModel *m) {
-    uint16_t now;
+    uint8_t now;
     uint8_t dt;
 
     if (g_item_anim.kind == ITEM_ANIM_NONE) {
         return ANIM_TICK_DONE;
     }
-    now = sys_time;
+    now = VBL_NOW8();
     if (g_item_anim.started == 0u) {
         g_item_anim.started = 1u;
         dt = (uint8_t)(now - g_item_anim.last_vbl);
