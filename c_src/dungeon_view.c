@@ -50,13 +50,7 @@ uint8_t  g_tile_anim_c259;
 uint8_t  g_tile_anim_c25c;
 uint8_t  g_tile_anim_c25d;
 
-/* Bank 5 dungeon theme tileset command streams (Bank 0 $1982/$198E/$199A/$19A6). */
-static const uint16_t THEME_CMD_STREAM[4] = {
-    0x4000u, /* Theme 0: Monster dungeon */
-    0x4006u, /* Theme 1: Gold dungeon */
-    0x400Cu, /* Theme 2: Orb dungeon */
-    0x4012u  /* Theme 3: Fairy dungeon */
-};
+/* Bank 5 dungeon theme tileset command streams moved to Bank 16 anim_gb.c. */
 
 static uint16_t read_u16_le(const uint8_t *p) {
     return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
@@ -155,6 +149,12 @@ static bool tramp_damage_monster_slot(
     SWITCH_ROM(CODE_BANK_COMBAT);
     killed = combat_damage_monster_slot(m, slot, dmg, allow_fx, rom);
     SWITCH_ROM(saved);
+    if (g_item_anim.in_step != 0u && g_item_anim.spell_ev_cnt < 4u) {
+        SpellHitEvent *se = &g_item_anim.spell_ev[g_item_anim.spell_ev_cnt++];
+        se->slot   = slot;
+        se->damage = dmg;
+        se->killed = killed ? 1u : 0u;
+    }
     return killed;
 }
 
@@ -181,6 +181,10 @@ static uint8_t tramp_change_monsters_room(GameModel *m, const DungeonRomSource *
     uint8_t cnt;
     SWITCH_ROM(CODE_BANK_COMBAT);
     cnt = monsters_change_in_active_room(m, rom);
+    if (g_item_anim.in_step != 0u) {
+        SWITCH_ROM(CODE_BANK_ANIM_ITEMS);
+        anim_items_snapshot_post_change(m);
+    }
     SWITCH_ROM(saved);
     return cnt;
 }
@@ -257,9 +261,14 @@ static void tramp_use_slot(
     GameModel *m, uint8_t slot, const DungeonRomSource *rom, ItemEffectResult *out
 ) {
     uint8_t saved = CURRENT_BANK;
+    uint8_t item_id = (slot < MODEL_INVENTORY_SIZE) ? m->inventory[slot] : ITEM_NONE;
     SWITCH_ROM(CODE_BANK_ITEMS);
     item_use_slot(m, slot, rom, out);
     SWITCH_ROM(saved);
+    if (g_item_anim.in_step != 0u &&
+        (out->code == ITEM_RES_DONE || out->code == ITEM_RES_CHANGE_ROOM)) {
+        g_item_anim.used_menu_item = item_id;
+    }
 }
 
 static void tramp_step_aim(
@@ -563,45 +572,49 @@ static void write_bank2_data_blocks(uint16_t gb_addr) {
     SWITCH_ROM(saved);
 }
 
-/* Port of Call_000_19c1_LoadStatScreenTiles + theme tileset + Call_000_19b2 player tiles. */
 static void load_dungeon_vram_tiles(const GameModel *m) {
     uint8_t saved = CURRENT_BANK;
-    uint8_t quest = m->quest.quest_type;
-    uint8_t theme = m->dungeon.theme_id & 3u;
-    uint8_t avatar = m->profile.avatar & 1u;
-    uint16_t hud_rle_addr;
-    uint16_t spr_cmd_addr;
-    uint16_t cloak_cmd_addr;
-
-    if (quest < QUEST_MONSTER || quest > QUEST_FAIRY) {
-        quest = QUEST_MONSTER;
-    }
-
-    /* Common UI/HUD tiles from Bank 6 & Bank 5 */
-    gfx_execute_command_stream(ASSET_BANK_6, 0x400Bu);
-    gfx_execute_command_stream(ASSET_BANK_6, 0x4AB5u);
-    gfx_execute_command_stream(ASSET_BANK_5, 0x4018u);
-    gfx_execute_command_stream(ASSET_BANK_5, (avatar == 0u) ? 0x4038u : 0x403Eu);
-
-    /* Quest-specific HUD objective label tiles (Bank 5 word[$4054 + quest*2] -> $8800) */
-    SWITCH_ROM(ASSET_BANK_5);
-    hud_rle_addr   = read_u16_le(asset_bank5_data + (0x4054u - 0x4000u) + ((uint16_t)quest << 1));
-    spr_cmd_addr   = read_u16_le(asset_bank5_data + (0x5CC0u - 0x4000u) + ((uint16_t)avatar << 1));
-    cloak_cmd_addr = read_u16_le(asset_bank5_data + (0x5CC0u - 0x4000u) + ((uint16_t)(avatar | 2u) << 1));
+    SWITCH_ROM(CODE_BANK_ANIM);
+    anim_load_dungeon_vram_tiles(m);
     SWITCH_ROM(saved);
+}
 
-    gfx_decompress_rle_banked(ASSET_BANK_5, 0x8800u, hud_rle_addr);
+static void dv_load_spell_vfx_tiles(uint8_t item_id) {
+    uint8_t saved = CURRENT_BANK;
+    SWITCH_ROM(CODE_BANK_ANIM);
+    anim_load_spell_vfx_tiles(item_id);
+    SWITCH_ROM(saved);
+}
 
-    /* Theme-specific dungeon wall/floor/terrain tileset (Bank 5 $4000/$4006/$400C/$4012) */
-    gfx_execute_command_stream(ASSET_BANK_5, THEME_CMD_STREAM[theme]);
-
-    /* Player sprite tiles: normal ($8000+) & Cloak silhouette ($8300+, Call_000_3213) */
-    gfx_execute_command_stream(ASSET_BANK_5, spr_cmd_addr);
-    gfx_execute_command_stream(ASSET_BANK_5, cloak_cmd_addr);
+/* Shared Bank-0 metatile address lookup for draw_active_room_bg_ex & dv_vram_draw_cell_dark.
+ * Caller must already have ROM switched to CODE_BANK_DUNGEON.
+ */
+static uint16_t dv_cell_meta_addr(
+    const DungeonState *d,
+    const DungeonRoom  *rm,
+    uint16_t            theme_ptr,
+    uint8_t             r,
+    uint8_t             c,
+    uint8_t             is_dark
+) {
+    if (is_dark != 0u) {
+        return (uint16_t)(theme_ptr + ((uint16_t)TILE_DARK_FOG << 2));
+    }
+    {
+        uint8_t raw = rm->tiles[r][c];
+        if ((raw & DUNGEON_OVERLAY_FLAG) != 0u) {
+            uint8_t slot = (uint8_t)(raw & 0x7Fu);
+            uint8_t ov   = d->overlay_item[slot];
+            uint8_t id   = ((ov & DUNGEON_CHEST_CLOSED_BIT) != 0u) ? 0u : (uint8_t)(ov & 0x7Fu);
+            uint8_t grp  = dungeon_item_icon_group(id);
+            return (uint16_t)(0x6688u + ((uint16_t)grp << 2));
+        }
+        return (uint16_t)(theme_ptr + ((uint16_t)(raw & 0x7Fu) << 2));
+    }
 }
 
 /* Port of Call_000_28d5_DrawTilemapBlock (8x10 cells -> 20x16 BG tiles at $9800). */
-static void draw_active_room_bg(const GameModel *m) {
+static void draw_active_room_bg_ex(const GameModel *m, const uint16_t *dark_override) {
     const DungeonState *d = &m->dungeon;
     uint8_t saved = CURRENT_BANK;
     uint16_t theme_ptr;
@@ -622,24 +635,11 @@ static void draw_active_room_bg(const GameModel *m) {
     for (r = 0; r < DUNGEON_ROOM_ROWS; r++) {
         uint8_t *row0 = (uint8_t *)(0x9800u + (uint16_t)(r * 2u) * 32u);
         uint8_t *row1 = (uint8_t *)(0x9800u + (uint16_t)(r * 2u + 1u) * 32u);
+        uint16_t drow = (dark_override != NULL) ? dark_override[r] : rm->dark_rows[r];
         for (c = 0; c < DUNGEON_ROOM_COLS; c++) {
-            uint16_t meta_addr;
             uint8_t q[4];
-            if (dungeon_tile_is_dark(rm, r, c)) {
-                meta_addr = (uint16_t)(theme_ptr + ((uint16_t)TILE_DARK_FOG << 2));
-            } else {
-                uint8_t raw = rm->tiles[r][c];
-                if ((raw & DUNGEON_OVERLAY_FLAG) != 0u) {
-                    uint8_t slot = (uint8_t)(raw & 0x7Fu);
-                    uint8_t ov   = d->overlay_item[slot];
-                    uint8_t id   = ((ov & DUNGEON_CHEST_CLOSED_BIT) != 0u) ? 0u : (uint8_t)(ov & 0x7Fu);
-                    uint8_t grp  = dungeon_item_icon_group(id);
-                    meta_addr = (uint16_t)(0x6688u + ((uint16_t)grp << 2));
-                } else {
-                    meta_addr = (uint16_t)(theme_ptr + ((uint16_t)(raw & 0x7Fu) << 2));
-                }
-            }
-            read_bank2_quad(meta_addr, q);
+            uint8_t is_dark = (uint8_t)((drow & (uint16_t)(1u << c)) != 0u ? 1u : 0u);
+            read_bank2_quad(dv_cell_meta_addr(d, rm, theme_ptr, r, c, is_dark), q);
             {
                 uint8_t x = (uint8_t)(c << 1);
                 row0[x]      = q[0];
@@ -652,6 +652,10 @@ static void draw_active_room_bg(const GameModel *m) {
     SWITCH_ROM(saved);
 }
 
+static void draw_active_room_bg(const GameModel *m) {
+    draw_active_room_bg_ex(m, NULL);
+}
+
 static void draw_hud_two_digits_bg(uint16_t vram_addr, uint8_t val) {
     uint8_t *dst = (uint8_t *)vram_addr;
     uint8_t tens = (uint8_t)(val / 10u);
@@ -660,34 +664,27 @@ static void draw_hud_two_digits_bg(uint16_t vram_addr, uint8_t val) {
     dst[1] = (uint8_t)(0x9Eu + ones);
 }
 
-/* Port of Call_000_2ae6_DrawHud + Call_000_2c45 + Call_000_2bc2 (bottom 2 rows $9A00-$9A3F). */
-static void draw_dungeon_hud_vals(
+static void draw_dungeon_hud_ex(
     const GameModel *m,
     uint8_t hp_val,
     uint8_t poison_val,
-    uint8_t prog_val
+    uint8_t prog_val,
+    uint8_t active_item,
+    uint8_t buff_id,
+    uint8_t buff_turns
 ) {
-    uint8_t *hud = (uint8_t *)0x9A00u;
-    uint8_t active_item = ITEM_NONE;
     uint8_t face_off = 0u;
-    uint8_t i;
 
-    for (i = 0; i < 64u; i++) {
-        hud[i] = 0x00u;
-    }
+    memset((void *)0x9A00u, 0, 64u);
     write_bank2_data_blocks(0x4027u);
 
-    /* Load active buff icon ($C14B -> $8A80) and active/aimed/orb item icon ($C514 -> $8AC0) */
-    if (m->combat.active_buff != 0u) {
-        gfx_load_item_icon_to_vram(m->combat.active_buff, 0x8A80u);
-    }
-    if (m->combat.substate == SUBSTATE_POPUP && m->combat.popup_kind == POPUP_ORB_SCAN) {
-        active_item = ITEM_ORB;
-    } else if (m->combat.substate == SUBSTATE_AIM_CURSOR || m->combat.substate == SUBSTATE_ADJ_ITEM) {
-        active_item = m->combat.pending_item_id;
+    /* Load active buff icon ($C14B -> $8A80), active item icon ($C514 -> $8AC0), and VFX tiles ($8700) */
+    if (buff_id != 0u) {
+        gfx_load_item_icon_to_vram(buff_id, 0x8A80u);
     }
     if (active_item != ITEM_NONE) {
         gfx_load_item_icon_to_vram(active_item, 0x8AC0u);
+        dv_load_spell_vfx_tiles(active_item);
     }
 
     /* HP / MaxHP and Quest progress / target digits (tile base $9E) */
@@ -697,18 +694,13 @@ static void draw_dungeon_hud_vals(
     draw_hud_two_digits_bg(0x9A28u, m->quest.quest_target);
 
     /* Poison ($C131 -> $96..$99 + turns at $9A2C) or active item ($C514 -> $AC..$AF) */
-    if (poison_val > 0u) {
-        face_off = 0x08u;
-        *(uint8_t *)0x9A2Cu = (uint8_t)(0x9Eu + poison_val);
-    } else {
-        *(uint8_t *)0x9A2Cu = 0x00u;
-    }
     if (active_item != ITEM_NONE) {
         face_off = 0x1Eu;
-        *(uint8_t *)0x9A2Cu = 0x00u;
+    } else if (poison_val > 0u) {
+        face_off = 0x08u;
+        *(uint8_t *)0x9A2Cu = (uint8_t)(0x9Eu + poison_val);
     }
 
-    /* Avatar/status/item icon in center of HUD ($8E..$91 normal, $96..$99 poison, $AC..$AF active item). */
     {
         uint8_t base = (uint8_t)(0x8Eu + face_off);
         *(uint8_t *)0x9A0Au = base;
@@ -717,32 +709,63 @@ static void draw_dungeon_hud_vals(
         *(uint8_t *)0x9A2Bu = (uint8_t)(base + 3u);
     }
 
-    /* Active buff icon ($A8..$AB at $9A0D/$9A2D/$9A0E/$9A2E) + vertical turn count ($9A0F/$9A2F) */
-    if (m->combat.active_buff != 0u) {
+    if (buff_id != 0u) {
         *(uint8_t *)0x9A0Du = 0xA8u;
         *(uint8_t *)0x9A2Du = 0xA9u;
         *(uint8_t *)0x9A0Eu = 0xAAu;
         *(uint8_t *)0x9A2Eu = 0xABu;
-    } else {
-        *(uint8_t *)0x9A0Du = 0x00u;
-        *(uint8_t *)0x9A2Du = 0x00u;
-        *(uint8_t *)0x9A0Eu = 0x00u;
-        *(uint8_t *)0x9A2Eu = 0x00u;
     }
-    if (m->combat.buff_turns > 0u) {
-        uint8_t bt = m->combat.buff_turns;
-        uint8_t tens = (uint8_t)(bt / 10u);
-        uint8_t ones = (uint8_t)(bt % 10u);
-        *(uint8_t *)0x9A0Fu = (tens > 0u) ? (uint8_t)(0x9Eu + tens) : 0x00u;
+    if (buff_turns > 0u) {
+        uint8_t tens = (uint8_t)(buff_turns / 10u);
+        uint8_t ones = (uint8_t)(buff_turns % 10u);
+        if (tens > 0u) {
+            *(uint8_t *)0x9A0Fu = (uint8_t)(0x9Eu + tens);
+        }
         *(uint8_t *)0x9A2Fu = (uint8_t)(0x9Eu + ones);
-    } else {
-        *(uint8_t *)0x9A0Fu = 0x00u;
-        *(uint8_t *)0x9A2Fu = 0x00u;
     }
+}
+
+/* Port of Call_000_2ae6_DrawHud + Call_000_2c45 + Call_000_2bc2 (bottom 2 rows $9A00-$9A3F). */
+static void draw_dungeon_hud_vals(
+    const GameModel *m,
+    uint8_t hp_val,
+    uint8_t poison_val,
+    uint8_t prog_val
+) {
+    uint8_t active_item = ITEM_NONE;
+    if (m->combat.substate == SUBSTATE_POPUP && m->combat.popup_kind == POPUP_ORB_SCAN) {
+        active_item = ITEM_ORB;
+    } else if (m->combat.substate == SUBSTATE_AIM_CURSOR || m->combat.substate == SUBSTATE_ADJ_ITEM) {
+        active_item = m->combat.pending_item_id;
+    }
+    draw_dungeon_hud_ex(m, hp_val, poison_val, prog_val, active_item, m->combat.active_buff, m->combat.buff_turns);
 }
 
 static void draw_dungeon_hud(const GameModel *m) {
     draw_dungeon_hud_vals(m, m->stats.hp, m->combat.poison_turns, m->dungeon.quest_progress);
+}
+
+static void load_monster_class_vram(uint8_t cid, uint8_t *next_tile) {
+    uint8_t cnt;
+    uint16_t src_addr;
+    if (cid < 2u || cid >= 28u || g_monster_vram_base[cid] != 0u) {
+        return;
+    }
+    cnt = asset_bank2_data[(0x4A12u - 0x4000u) + cid];
+    if (cnt == 0u || (uint16_t)(*next_tile) + (uint16_t)cnt > 256u) {
+        return;
+    }
+    src_addr = read_u16_le(asset_bank2_data + (0x4A2Au - 0x4000u) + ((uint16_t)cid << 1));
+    if (src_addr < 0x4000u || src_addr >= 0x8000u) {
+        return;
+    }
+    g_monster_vram_base[cid] = *next_tile;
+    memcpy(
+        (uint8_t *)(0x8000u + ((uint16_t)(*next_tile) << 4)),
+        asset_bank2_data + (src_addr - 0x4000u),
+        (uint16_t)cnt << 4
+    );
+    *next_tile = (uint8_t)(*next_tile + cnt);
 }
 
 /* Port of Call_001_4b57_InitMonsterSlots + Call_000_1932_LoadIndexedTileData:
@@ -755,40 +778,16 @@ static void load_active_room_monster_vram(const GameModel *m) {
     uint8_t next_tile = 0xB0u;
     uint8_t i;
 
-    for (i = 0u; i < 28u; i++) {
-        g_monster_vram_base[i] = 0u;
-    }
+    memset(g_monster_vram_base, 0, 28u);
     if (m->dungeon.active_room < 1u || m->dungeon.active_room > m->dungeon.room_count) {
         return;
     }
 
     SWITCH_ROM(ASSET_BANK_2);
     for (i = 0u; i < DUNGEON_MAX_MONSTERS; i++) {
-        uint8_t cid = m->combat.monsters[i].class_id;
-        uint8_t cnt;
-        uint16_t src_addr;
-        const uint8_t *src;
-        uint8_t *dst;
-
-        if (cid < 2u || cid >= 28u || m->combat.monsters[i].room_id != m->dungeon.active_room) {
-            continue;
+        if (m->combat.monsters[i].room_id == m->dungeon.active_room) {
+            load_monster_class_vram(m->combat.monsters[i].class_id, &next_tile);
         }
-        if (g_monster_vram_base[cid] != 0u) {
-            continue;
-        }
-        cnt = asset_bank2_data[(0x4A12u - 0x4000u) + cid];
-        if (cnt == 0u || (uint16_t)next_tile + (uint16_t)cnt > 256u) {
-            continue;
-        }
-        src_addr = read_u16_le(asset_bank2_data + (0x4A2Au - 0x4000u) + ((uint16_t)cid << 1));
-        if (src_addr < 0x4000u || src_addr >= 0x8000u) {
-            continue;
-        }
-        g_monster_vram_base[cid] = next_tile;
-        dst = (uint8_t *)(0x8000u + ((uint16_t)next_tile << 4));
-        src = asset_bank2_data + (src_addr - 0x4000u);
-        memcpy(dst, src, (uint16_t)cnt << 4);
-        next_tile = (uint8_t)(next_tile + cnt);
     }
     SWITCH_ROM(saved);
 }
@@ -806,16 +805,17 @@ static bool active_room_needs_monster_vram(const GameModel *m) {
     return false;
 }
 
-/* VBlank-safe single 2x2 room cell BG metatile update (used by Bank 16 anim_gb
- * to reveal dropped items on monster death without turning LCD off).
+/* VBlank-safe single 2x2 room cell BG metatile update:
+ *   force_dark == 0 : draw lit tile (used by Lamplit / Fairy spiral reveal)
+ *   force_dark == 1 : draw dark fog tile (used by monster dark-death spiral)
+ *   force_dark == 2 : obey rm->dark_rows (standard drop/crumble/boulder redraw)
  */
-void dv_vram_draw_cell(const GameModel *m, uint8_t r, uint8_t c) {
+void dv_get_cell_quad_dark(const GameModel *m, uint8_t r, uint8_t c, uint8_t force_dark, uint8_t out_q[4]) {
     const DungeonState *d = &m->dungeon;
     uint8_t saved = CURRENT_BANK;
     const DungeonRoom *rm;
-    uint16_t theme_ptr, meta_addr;
-    uint8_t q[4];
-    uint16_t row0_addr, row1_addr;
+    uint16_t theme_ptr;
+    uint8_t is_dark;
 
     if (d->active_room < 1u || d->active_room > d->room_count ||
         r >= DUNGEON_ROOM_ROWS || c >= DUNGEON_ROOM_COLS) {
@@ -828,27 +828,34 @@ void dv_vram_draw_cell(const GameModel *m, uint8_t r, uint8_t c) {
         asset_bank2_data + (0x63E0u - 0x4000u) + ((uint16_t)(d->theme_id & 3u) << 1)
     );
     SWITCH_ROM(CODE_BANK_DUNGEON);
-    if (dungeon_tile_is_dark(rm, r, c)) {
-        meta_addr = (uint16_t)(theme_ptr + ((uint16_t)TILE_DARK_FOG << 2));
-    } else {
-        uint8_t raw = rm->tiles[r][c];
-        if ((raw & DUNGEON_OVERLAY_FLAG) != 0u) {
-            uint8_t slot = (uint8_t)(raw & 0x7Fu);
-            uint8_t ov   = d->overlay_item[slot];
-            uint8_t id   = ((ov & DUNGEON_CHEST_CLOSED_BIT) != 0u) ? 0u : (uint8_t)(ov & 0x7Fu);
-            uint8_t grp  = dungeon_item_icon_group(id);
-            meta_addr = (uint16_t)(0x6688u + ((uint16_t)grp << 2));
-        } else {
-            meta_addr = (uint16_t)(theme_ptr + ((uint16_t)(raw & 0x7Fu) << 2));
-        }
-    }
-    read_bank2_quad(meta_addr, q);
+    is_dark = (force_dark == 2u) ? (uint8_t)(dungeon_tile_is_dark(rm, r, c) ? 1u : 0u) : force_dark;
+    read_bank2_quad(dv_cell_meta_addr(d, rm, theme_ptr, r, c, is_dark), out_q);
     SWITCH_ROM(saved);
+}
 
+void dv_vram_draw_cell_dark(const GameModel *m, uint8_t r, uint8_t c, uint8_t force_dark) {
+    uint8_t q[4];
+    uint16_t row0_addr;
+
+    if (m->dungeon.active_room < 1u || m->dungeon.active_room > m->dungeon.room_count ||
+        r >= DUNGEON_ROOM_ROWS || c >= DUNGEON_ROOM_COLS) {
+        return;
+    }
+    dv_get_cell_quad_dark(m, r, c, force_dark, q);
     row0_addr = (uint16_t)(0x9800u + (uint16_t)(r * 2u) * 32u + (uint16_t)(c << 1));
-    row1_addr = (uint16_t)(row0_addr + 32u);
     vmemcpy((uint8_t *)row0_addr, &q[0], 2u);
-    vmemcpy((uint8_t *)row1_addr, &q[2], 2u);
+    vmemcpy((uint8_t *)(row0_addr + 32u), &q[2], 2u);
+}
+
+void dv_vram_draw_cell(const GameModel *m, uint8_t r, uint8_t c) {
+    dv_vram_draw_cell_dark(m, r, c, 2u);
+}
+
+void gb_anim_step_tile_anim_once(void) {
+    uint8_t saved = CURRENT_BANK;
+    SWITCH_ROM(CODE_BANK_ANIM);
+    anim_step_room_tile_anim_once();
+    SWITCH_ROM(saved);
 }
 
 /* Bank-0 trampolines for Bank 16 `anim_gb.o`. */
@@ -875,27 +882,25 @@ void gb_anim_begin_step(const GameModel *m) {
 
 static void init_room_tile_animations(const GameModel *m);
 
-/* Prepare dungeon VRAM/BG/HUD with pre-hit values when an animation starts right
- * after closing an overlay (Item Menu / Stat Popup) or transitioning into a new room.
+/* Unified Bank-0 VRAM/BG/HUD preparation for both P1 (item_id == ITEM_NONE) and
+ * P2 (item_id != ITEM_NONE) animations. Only turns LCD OFF when exiting an overlay
+ * (Item Menu / Stat Popup) or entering a new room/floor — Aim/Adj Cursor spells
+ * (Fire/Faigaa/Boulder/Fairy/Flight/Stairs) keep LCD ON with zero white flash!
  */
-void dv_prepare_dungeon_for_anim(
-    const GameModel *m,
-    uint8_t pre_room,
-    uint8_t pre_hp,
-    uint8_t pre_poison,
-    uint8_t pre_progress
-) {
+void dv_prepare_dungeon_for_anim(const GameModel *m, uint8_t item_id) {
+    uint8_t saved = CURRENT_BANK;
     uint8_t need_full = (uint8_t)(
         g_dungeon_ov_mode != DUNGEON_OV_NONE ||
         (m->dungeon.view_dirty & VIEW_DIRTY_FLOOR) != 0u
     );
     uint8_t need_room = (uint8_t)(
-        m->dungeon.active_room != pre_room ||
-        active_room_needs_monster_vram(m)
+        m->dungeon.active_room != g_anim_sh.pre_active_room ||
+        (item_id == ITEM_NONE && active_room_needs_monster_vram(m))
     );
     if (!need_full && !need_room) {
         return;
     }
+
     core_lcd_off();
     if (need_full) {
         g_dungeon_ov_mode = DUNGEON_OV_NONE;
@@ -905,10 +910,51 @@ void dv_prepare_dungeon_for_anim(
         core_set_palettes(0xE4u, 0xE4u, 0xD0u);
         load_dungeon_vram_tiles(m);
     }
-    load_active_room_monster_vram(m);
+
+    if (item_id != ITEM_NONE) {
+        uint8_t i;
+        uint8_t next_tile = 0xB0u;
+        memset(g_monster_vram_base, 0, 28u);
+        SWITCH_ROM(ASSET_BANK_2);
+        for (i = 0u; i < g_anim_sh.vis_mon_cnt; i++) {
+            load_monster_class_vram(g_anim_sh.vis_mons[i].class_id, &next_tile);
+        }
+        if (item_id == ITEM_CHANGE) {
+            next_tile = 0xF0u;
+            for (i = 0u; i < g_item_anim.post_change_cnt; i++) {
+                load_monster_class_vram(g_item_anim.post_change_mons[i].class_id, &next_tile);
+            }
+        }
+        SWITCH_ROM(saved);
+    } else {
+        load_active_room_monster_vram(m);
+    }
+
     init_room_tile_animations(m);
-    draw_active_room_bg(m);
-    draw_dungeon_hud_vals(m, pre_hp, pre_poison, pre_progress);
+    draw_active_room_bg_ex(m, (item_id != ITEM_NONE) ? g_anim_sh.pre_dark_rows : NULL);
+
+    {
+        uint8_t hud_item = (item_id == ITEM_CHANGE) ? ITEM_CHANGE : ITEM_NONE;
+        uint8_t hud_buff = g_anim_sh.pre_buff;
+        uint8_t hud_bt   = g_anim_sh.pre_buff_turns;
+        if (item_id == ITEM_CLOAK) {
+            memcpy(
+                (uint8_t *)0x8700u,
+                (const uint8_t *)(0x8000u + ((uint16_t)(g_anim_sh.pre_pf & 3u) << 6)),
+                64u
+            );
+            hud_buff = BUFF_CLOAK;
+            hud_bt   = m->combat.buff_turns;
+            if (m->dungeon.run_outcome == RUN_ACTIVE) {
+                hud_bt++;
+            }
+        } else if (item_id == ITEM_NONE) {
+            hud_buff = m->combat.active_buff;
+            hud_bt   = m->combat.buff_turns;
+        }
+        draw_dungeon_hud_ex(m, g_anim_sh.pre_hp, g_anim_sh.pre_poison, g_anim_sh.pre_progress,
+                            hud_item, hud_buff, hud_bt);
+    }
     core_lcd_on();
 }
 
@@ -920,8 +966,14 @@ uint8_t gb_anim_try_start(
 ) {
     uint8_t saved = CURRENT_BANK;
     uint8_t started;
-    SWITCH_ROM(CODE_BANK_ANIM);
-    started = anim_try_start(m, res, ebuf, prev_run_outcome);
+
+    g_item_anim.in_step = 0u;
+    SWITCH_ROM(CODE_BANK_ANIM_ITEMS);
+    started = anim_items_try_start(m, res, ebuf, prev_run_outcome);
+    if (started == 0u) {
+        SWITCH_ROM(CODE_BANK_ANIM);
+        started = anim_try_start(m, res, ebuf, prev_run_outcome);
+    }
     SWITCH_ROM(saved);
     return started;
 }
@@ -929,6 +981,18 @@ uint8_t gb_anim_try_start(
 uint8_t gb_anim_tick(const GameModel *m) {
     uint8_t saved = CURRENT_BANK;
     uint8_t ret;
+
+    if (g_item_anim.kind != ITEM_ANIM_NONE) {
+        SWITCH_ROM(CODE_BANK_ANIM_ITEMS);
+        ret = anim_items_tick(m);
+        if ((ret & ANIM_TICK_HANDOFF_P1) != 0u) {
+            SWITCH_ROM(CODE_BANK_ANIM);
+            ret = anim_handoff_from_item(m);
+        }
+        SWITCH_ROM(saved);
+        return ret;
+    }
+
     SWITCH_ROM(CODE_BANK_ANIM);
     ret = anim_tick(m);
     SWITCH_ROM(saved);
@@ -936,15 +1000,38 @@ uint8_t gb_anim_tick(const GameModel *m) {
 }
 
 void gb_anim_reset(void) {
-    g_anim_active   = 0u;
-    g_anim_ev_cnt   = 0u;
-    g_vbl_pal_dirty = 0u;
+    g_anim_active              = 0u;
+    g_anim_ev_cnt              = 0u;
+    g_item_anim.kind           = ITEM_ANIM_NONE;
+    g_item_anim.in_step        = 0u;
+    g_item_anim.used_menu_item = ITEM_NONE;
+    g_item_anim.spell_ev_cnt   = 0u;
+    g_item_anim.post_change_cnt = 0u;
+    g_anim_sh.pre_substate     = SUBSTATE_EXPLORE;
+    g_anim_sh.pre_pending_item = ITEM_NONE;
+    g_vbl_pal_dirty            = 0u;
+    g_vbl_scroll_dirty         = 0u;
+    g_vbl_quad_cnt             = 0u;
+    g_vbl_tile_defer           = 0u;
+    g_vbl_tile_cnt             = 0u;
+    SCY_REG                    = 0u;
+    SCX_REG                    = 0u;
 }
 
-volatile uint8_t g_vbl_pal_dirty;
-volatile uint8_t g_vbl_bgp;
-volatile uint8_t g_vbl_obp0;
-volatile uint8_t g_vbl_obp1;
+volatile uint8_t  g_vbl_pal_dirty;
+volatile uint8_t  g_vbl_bgp;
+volatile uint8_t  g_vbl_obp0;
+volatile uint8_t  g_vbl_obp1;
+volatile uint8_t  g_vbl_scroll_dirty;
+volatile uint8_t  g_vbl_scy;
+volatile uint8_t  g_vbl_scx;
+volatile uint8_t  g_vbl_quad_cnt;
+volatile uint16_t g_vbl_quad_addr[2];
+volatile uint8_t  g_vbl_quad_q[8];
+volatile uint8_t  g_vbl_tile_defer;
+volatile uint8_t  g_vbl_tile_cnt;
+volatile uint16_t g_vbl_tile_dst[2];
+uint8_t          *volatile g_vbl_tile_src[2];
 
 void gb_vbl_sync_palettes(void) {
     if (g_vbl_pal_dirty != 0u) {
@@ -952,6 +1039,30 @@ void gb_vbl_sync_palettes(void) {
         OBP0_REG        = g_vbl_obp0;
         OBP1_REG        = g_vbl_obp1;
         g_vbl_pal_dirty = 0u;
+    }
+    if (g_vbl_scroll_dirty != 0u) {
+        SCY_REG            = g_vbl_scy;
+        SCX_REG            = g_vbl_scx;
+        g_vbl_scroll_dirty = 0u;
+    }
+    if (g_vbl_quad_cnt != 0u) {
+        uint8_t i;
+        for (i = 0u; i < g_vbl_quad_cnt; i++) {
+            uint8_t *dst = (uint8_t *)g_vbl_quad_addr[i];
+            const volatile uint8_t *q = &g_vbl_quad_q[i << 2];
+            dst[0]  = q[0];
+            dst[1]  = q[1];
+            dst[32] = q[2];
+            dst[33] = q[3];
+        }
+        g_vbl_quad_cnt = 0u;
+    }
+    if (g_vbl_tile_cnt != 0u) {
+        uint8_t i;
+        for (i = 0u; i < g_vbl_tile_cnt; i++) {
+            memcpy((uint8_t *)g_vbl_tile_dst[i], g_vbl_tile_src[i], 16u);
+        }
+        g_vbl_tile_cnt = 0u;
     }
 }
 

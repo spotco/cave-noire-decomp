@@ -88,6 +88,7 @@
 #define SND_SFX_STAT_UP          0x63u /* Heal / Heal_B / Antidote / Attack / Defense */
 #define SND_SFX_HP_UP            0x65u /* MaxHP up ($12) */
 #define SND_SFX_VICTORY          0x66u
+#define SND_SFX_FAIRY_VANISH     0x67u /* Fairy vanishes active-room monsters ($425D) */
 #define SND_SFX_MON_HIT_0        0x69u /* Monster-hits-Player 0 dmg ($5B34) */
 #define SND_SFX_MON_HIT_SM       0x6Au /* Monster-hits-Player 1..5 dmg ($5B3A) */
 #define SND_SFX_MON_HIT_LG       0x6Bu /* Monster-hits-Player >=12 dmg ($5B43) */

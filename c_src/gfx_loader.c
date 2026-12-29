@@ -472,60 +472,67 @@ void snd_copy_bank7_wave_ram(uint16_t gb_addr) {
 /* Reentrancy lock mirroring ASM $C00D bits 0..1 (set during main sound calls
  * or active TIM ISR so 64 Hz Timer Overflow never races with main-thread writes).
  */
-static volatile uint8_t g_snd_lock = 0u;
+static volatile uint8_t g_snd_lock    = 0u;
+static volatile uint8_t g_snd_pending = 0u;
 
-void gb_sound_init(void) {
+static uint8_t snd_lock_bank(void) {
     uint8_t saved = CURRENT_BANK;
     g_snd_lock = 1u;
     SWITCH_ROM(CODE_BANK_SOUND);
+    return saved;
+}
+
+static void snd_unlock_bank_and_drain(uint8_t saved) {
+    for (;;) {
+        disable_interrupts();
+        if (g_snd_pending == 0u) {
+            SWITCH_ROM(saved);
+            g_snd_lock = 0u;
+            enable_interrupts();
+            return;
+        }
+        g_snd_pending = 0u;
+        enable_interrupts();
+        sound_driver_update();
+    }
+}
+
+void gb_sound_init(void) {
+    uint8_t saved = snd_lock_bank();
+    g_snd_pending = 0u;
     sound_driver_init();
     SWITCH_ROM(saved);
     g_snd_lock = 0u;
 }
 
 void gb_sound_play(uint8_t sound_id) {
-    uint8_t saved = CURRENT_BANK;
-    g_snd_lock = 1u;
-    SWITCH_ROM(CODE_BANK_SOUND);
+    uint8_t saved = snd_lock_bank();
     sound_driver_play(sound_id);
-    SWITCH_ROM(saved);
-    g_snd_lock = 0u;
+    snd_unlock_bank_and_drain(saved);
 }
 
 void gb_sound_fade_out(uint8_t rate) {
-    uint8_t saved = CURRENT_BANK;
-    g_snd_lock = 1u;
-    SWITCH_ROM(CODE_BANK_SOUND);
+    uint8_t saved = snd_lock_bank();
     sound_driver_fade_out(rate);
-    SWITCH_ROM(saved);
-    g_snd_lock = 0u;
+    snd_unlock_bank_and_drain(saved);
 }
 
 void gb_sound_play_player_hit(uint8_t dmg) {
-    uint8_t saved = CURRENT_BANK;
-    g_snd_lock = 1u;
-    SWITCH_ROM(CODE_BANK_SOUND);
+    uint8_t saved = snd_lock_bank();
     sound_play_player_hit_sfx(dmg);
-    SWITCH_ROM(saved);
-    g_snd_lock = 0u;
+    snd_unlock_bank_and_drain(saved);
 }
 
 void gb_sound_play_monster_hit(uint8_t dmg) {
-    uint8_t saved = CURRENT_BANK;
-    g_snd_lock = 1u;
-    SWITCH_ROM(CODE_BANK_SOUND);
+    uint8_t saved = snd_lock_bank();
     sound_play_monster_hit_sfx(dmg);
-    SWITCH_ROM(saved);
-    g_snd_lock = 0u;
+    snd_unlock_bank_and_drain(saved);
 }
 
 void gb_sound_play_low_hp(uint8_t hp) {
-    uint8_t saved = CURRENT_BANK;
-    g_snd_lock = 1u;
-    SWITCH_ROM(CODE_BANK_SOUND);
+    uint8_t saved = snd_lock_bank();
     sound_play_low_hp_sfx(hp);
-    SWITCH_ROM(saved);
-    g_snd_lock = 0u;
+    snd_unlock_bank_and_drain(saved);
 }
 
 /* 64.000 Hz Timer Overflow ISR (TMA=$00, TAC=$07, every 65,536 T-states),
@@ -537,6 +544,7 @@ void gb_sound_timer_isr(void) {
     uint8_t saved;
     disable_interrupts();
     if (g_snd_lock != 0u) {
+        g_snd_pending = 1u;
         enable_interrupts();
         return;
     }
@@ -561,12 +569,15 @@ void gb_sound_dispatch_step(
     g_snd_lock = 1u;
     SWITCH_ROM(CODE_BANK_SOUND);
     play_pcm = sound_dispatch_step(m, res, ebuf, input, prev);
-    SWITCH_ROM(saved);
-    g_snd_lock = 0u;
     if (play_pcm != 0u) {
+        g_snd_pending = 0u;
+        SWITCH_ROM(saved);
+        g_snd_lock = 0u;
         gb_sound_play_pcm_bank2();
         gb_sound_play(SND_BGM_QUEST_CLEAR);
+        return;
     }
+    snd_unlock_bank_and_drain(saved);
 }
 
 /* Cycle-exact SM83 port of Bank 2 PlayPcmVoiceSample ($792B-$798C):
@@ -645,6 +656,7 @@ void gb_sound_play_pcm_bank2(void) {
     __endasm;
 
     NR32_REG = 0x00u;
+    g_snd_pending = 0u;
     SWITCH_ROM(saved);
     g_snd_lock = 0u;
 }

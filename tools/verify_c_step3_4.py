@@ -329,6 +329,7 @@ def scenario_4_items_menu_spells_and_buffs(
             c.write_u8(layout.monster_field_addr(34, "row"), 2)
             c.write_u8(layout.monster_field_addr(34, "col"), 2)
             c.write_u8(layout.monster_field_addr(34, "hp"), 5)
+            th.wait_c_ready(c, layout, acceptable_substates=(SUBSTATE_EXPLORE,), label="s4_sync_crab_vram")
             rep_a = c.read_u8(layout.addr("combat.replace_class_a"))
             th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_ITEM_MENU,), label="s4_open_menu_change")
             th.tap_c(c, layout, "a", acceptable_substates=(SUBSTATE_ITEM_SLOT,), label="s4_enter_slot_change")

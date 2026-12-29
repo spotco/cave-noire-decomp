@@ -830,7 +830,7 @@ def _build_mutated_attack_rom(work_dir: Path) -> tuple[Path, int]:
         "main.o", "core.o", "gfx_loader.o", "gfx_screens.o", "menu_logic.o", "menu_view.o",
         "dungeon_engine.o", "combat_monsters.o", "items_sram.o", "player_world.o",
         "game_turn.o", "cn_data.o", "cn_core.o", "sram_io.o", "dungeon_view.o",
-        "dungeon_overlay.o", "anim_gb.o", "sound_gb.o", "model_layout.o",
+        "dungeon_overlay.o", "anim_gb.o", "anim_items_gb.o", "sound_gb.o", "model_layout.o",
         "assets_bank1.o", "assets_bank2.o", "assets_bank3.o", "assets_bank4.o",
         "assets_bank5.o", "assets_bank6.o", "assets_bank7.o",
     ]
@@ -1633,8 +1633,8 @@ def main() -> int:
         def _orb_c(pb: PyBoy) -> None:
             _clear_monsters(pb, layout, False)
             pb.memory[layout.addr("inventory")] = 0x07
-            _tap_pb(pb, "a", 6, 18)
-            _tap_pb(pb, "a", 6, 18)
+            _tap_pb(pb, "a", 6, 24)
+            _tap_pb(pb, "a", 6, 20)
 
         _muted_dungeon_sfx("Orb Scan (0x1E..0x21)", {0x1E, 0x1F, 0x20, 0x21}, _orb_asm, _orb_c, "a", 60)
 

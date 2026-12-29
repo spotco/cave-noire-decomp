@@ -49,6 +49,23 @@ dungeon theme, HUD state, popup, outcome, animation cadence, and negative contro
       8. Animation cadence mismatch (2x-speed, 0.5x-speed, and alternating-jitter
          `[2,6,2,6]` / `[6,10,6,10]` traces rejected).
 
+  V6. P1 Combat Animations, Damage Digits, Death Collapse & NCs (`FRAME-STREAM-EXACT`):
+      Melee 0-dmg miss, normal single-digit + counterattack, multi-digit kill +
+      drop reveal, poison hit (`0x3B->0x50`), all 3 low-HP chimes (`0x6F/0x6E/0x57`),
+      64-tick death collapse + 24f white fade -> Game Over (`0x25`), crit
+      double-slash, 2-monster sequential turn, simultaneous kill + lethal
+      retaliation, poison death, and 3 frame-stream negative controls.
+
+  V7. P2 Spell & Item Animations, Fairy Rescue Orbit & NCs (`FRAME-STREAM-EXACT`):
+      `Fire` (`$03`) lethal kill & non-lethal P1 counterattack chaining, `Faigaa`
+      (`$0E`) 2x2 multi-monster inferno, `Change` (`$13`) room-wide morph,
+      `Flight` (`$0C`) to floor & Crumble (`$1F->$0F`, `0x4F->0x45`), `Boulder`
+      (`$05`) floor/hole + 32-tick `SCY/SCX` shake, `Lamplit` (`$0D`) dark & lit
+      spiral reveal, `Cloak` (`$0A`) 60Hz VRAM morph, `Stairs` (`$04`), `Fairy
+      Rescue` (`$14` Key on `$22` Cage: `121f` RIGHT, `151f` DOWN + monster
+      vanish `0x67` ending `FACING_RIGHT=0`, and final Fairy -> Exit Door
+      `0x2D+0x12`), plus 4 mandatory frame-stream negative controls.
+
 Usage:
     python tools/verify_visual_parity.py
 """
@@ -1501,6 +1518,766 @@ def scenario_v6_p1_combat_and_death_streams(rec: th.CheckRecorder) -> None:
         )
 
 
+# ---------------------------------------------------------------------------
+# V7: P2 Frame-Stream Dual Parity (Spells, Items, Fairy Rescue Orbit & NCs)
+# ---------------------------------------------------------------------------
+def scenario_v7_p2_spell_item_and_fairy_streams(rec: th.CheckRecorder) -> None:
+    print("\n=== Visual Parity V7: P2 Spell & Item Animations, Fairy Rescue Orbit & NCs ===")
+    det_layout = th.GameModelLayout.load(th.C_DET_ROM_PATH, th.C_DET_NOI_PATH)
+    det_syms = th.load_noi_symbols(th.C_DET_NOI_PATH)
+    c_play_addr = det_syms["_sound_driver_play"]
+    c_anim_addr = det_syms["_g_anim_active"]
+    c_c259_addr = det_syms["_g_tile_anim_c259"]
+    c_c25c_addr = det_syms["_g_tile_anim_c25c"]
+    c_c25d_addr = det_syms["_g_tile_anim_c25d"]
+    c_mtick_addr = det_syms["_g_monster_anim_tick"]
+    c_systime_addr = det_syms["_sys_time"]
+    c_slast_addr = det_syms["_g_sprite_last_vbl"]
+    c_tlast_addr = det_syms["_g_tile_anim_last_vbl"]
+
+    def _to_bcd(v: int) -> int:
+        return ((v // 10) << 4) | (v % 10)
+
+    def _sync_cosmetic_clocks(asm: th.RomSession, c: th.RomSession) -> np.ndarray | None:
+        asm.write_u8(0xC23B, 1)
+        asm.write_u8(0xC033, 0)
+        asm.write_u8(0xC259, 0)
+        asm.write_u8(0xC25C, 0)
+        for s_i in (0, 1):
+            c.write_u8(det_layout.monster_field_addr(s_i, "anim_state"), asm.read_u8(0xC5C0 + s_i * 16 + 4) & 0x7F)
+        c.write_u8(c_mtick_addr, 0)
+        c.write_u8(c_c259_addr, 0)
+        c.write_u8(c_c25c_addr, 0)
+        new_st = c.read_u16_le(c_systime_addr) & 0xFF00
+        c.write_bytes(c_systime_addr, bytes([new_st & 0xFF, (new_st >> 8) & 0xFF]))
+        c.write_bytes(c_slast_addr, bytes([new_st & 0xFF, (new_st >> 8) & 0xFF]))
+        c.write_bytes(c_tlast_addr, bytes([new_st & 0xFF, (new_st >> 8) & 0xFF]))
+        asm.tick(4)
+        c.tick(4)
+        if asm.read_u8(0xC025) != 0:
+            asm.tick(1)
+        asm.write_u8(0xC23B, 0)
+        asm.write_u8(0xC033, 0)
+        cur_st = c.read_u16_le(c_systime_addr)
+        c.write_bytes(c_slast_addr, bytes([cur_st & 0xFF, (cur_st >> 8) & 0xFF]))
+        c.write_bytes(c_tlast_addr, bytes([cur_st & 0xFF, (cur_st >> 8) & 0xFF]))
+        for s_i in (0, 1):
+            c.write_u8(det_layout.monster_field_addr(s_i, "anim_state"), asm.read_u8(0xC5C0 + s_i * 16 + 4) & 0x7F)
+        c.write_u8(c_mtick_addr, 0)
+        c.write_u8(c_c259_addr, asm.read_u8(0xC259))
+        c.write_u8(c_c25c_addr, asm.read_u8(0xC25C))
+        c.write_u8(c_c25d_addr, asm.read_u8(0xC25D))
+        for addr in (0x9310, 0x9320, 0x9480, 0x95F0):
+            c.write_bytes(addr, asm.read_bytes(addr, 16))
+        return vdp._warp_ff_vram_9497_mask(asm, c)
+
+    def _clean_room_refresh(asm: th.RomSession, c: th.RomSession) -> None:
+        # Use Item Menu A->B (NOT Pause START->B, which leaves offscreen $9A40/$9BE0
+        # bytes in ASM that leak 1-2px during Boulder SCY=-2/+1 shake).
+        th.tap_asm(asm, "a", acceptable_states=(2,))
+        th.tap_asm(asm, "b", acceptable_states=(1,))
+        th.tap_c(c, det_layout, "a", acceptable_substates=(2,))
+        th.tap_c(c, det_layout, "b", acceptable_substates=(0,))
+
+    def _setup_p2_room(
+        asm: th.RomSession,
+        c: th.RomSession,
+        *,
+        quest: int = 1,
+        floor: int = 1,
+        seed: int = 0x1991,
+        level: int = 1,
+    ) -> tuple[int, int, int, int, int, bytes, bytes]:
+        th.boot_asm_to_guild(asm)
+        s32.enter_asm_dungeon(asm, quest, floor, seed, level)
+        s32.enter_c_dungeon(c, det_layout, quest, floor, seed, level)
+        ar = asm.read_u8(0xC500)
+        pr, pc = asm.read_u8(0xC503), asm.read_u8(0xC504)
+        tbase = asm.read_u16_le(0x2047 + ar * 2)
+        occ = asm.read_u16_le(0x2059 + ar * 2)
+        orig_m0 = asm.read_bytes(0xC5C0, 16)
+        orig_c0 = c.read_bytes(det_layout.monster_field_addr(0, "class_id"), det_layout.monster_stride)
+        for m in th.extract_asm_monsters(asm):
+            if m.room_id == ar:
+                asm.write_u8(occ + m.row * 32 + m.col, 0)
+                asm.write_u8(0xC5C0 + m.slot * 16, 0)
+        c.write_bytes(det_layout.monster_field_addr(0, "class_id"), bytes(36 * det_layout.monster_stride))
+        return ar, pr, pc, tbase, occ, orig_m0, orig_c0
+
+    def _set_tile(asm: th.RomSession, c: th.RomSession, ar: int, tbase: int, r: int, col: int, tid: int) -> None:
+        asm.write_u8(tbase + r * 32 + col, tid)
+        c.write_u8(det_layout.room_field_addr(ar - 1, "tiles") + r * 10 + col, tid)
+
+    def _place_mon(
+        asm: th.RomSession,
+        c: th.RomSession,
+        ar: int,
+        nr: int,
+        nc: int,
+        occ: int,
+        orig_m0: bytes,
+        orig_c0: bytes,
+        *,
+        slot: int = 0,
+        cls: int | None = None,
+        hp: int = 10,
+        atk: int = 4,
+        defn: int = 0,
+        ctbl: int = 0,
+        drop: int = 0,
+    ) -> None:
+        a_rec = bytearray(orig_m0)
+        if cls is not None:
+            a_rec[0] = cls
+        a_rec[1], a_rec[2], a_rec[3] = ar, nr, nc
+        a_rec[6], a_rec[7], a_rec[8], a_rec[9], a_rec[10] = _to_bcd(hp), _to_bcd(atk), ctbl, _to_bcd(defn), drop
+        asm.write_bytes(0xC5C0 + slot * 16, bytes(a_rec))
+        asm.write_u8(occ + nr * 32 + nc, slot + 2)
+        c_rec = bytearray(orig_c0)
+        if cls is not None:
+            c_rec[0] = cls
+        c_rec[1], c_rec[2], c_rec[3] = ar, nr, nc
+        c_rec[6], c_rec[7], c_rec[8], c_rec[9], c_rec[10] = hp, atk, ctbl, defn, drop
+        c.write_bytes(det_layout.monster_field_addr(slot, "class_id"), bytes(c_rec))
+
+    def _give_item0(asm: th.RomSession, c: th.RomSession, item_id: int) -> None:
+        asm.write_u8(0xC140, item_id)
+        c.write_u8(det_layout.addr("inventory"), item_id)
+
+    def _capture_pair(
+        asm: th.RomSession,
+        c: th.RomSession,
+        *,
+        case_name: str,
+        max_frames: int = 360,
+        qmask: np.ndarray | None = None,
+        asm_stop_pred: Callable[[th.RomSession, int], bool] | None = None,
+    ) -> tuple[fs.FrameStream, fs.FrameStream, fs.StreamComparison]:
+        sa = fs.capture_action_stream(
+            asm, "a", is_asm=True,
+            stop_predicate=asm_stop_pred or fs.make_asm_dungeon_settled_predicate(),
+            max_frames=max_frames, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+        )
+        sc = fs.capture_action_stream(
+            c, "a", is_asm=False, stop_predicate=fs.make_c_anim_settled_predicate(det_layout, c_anim_addr),
+            max_frames=max_frames, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+        )
+        cmp = fs.compare_frame_streams(
+            sa, sc, case_name=case_name, max_local_lag=4,
+            ignore_pixel_mask=qmask, failure_root=th.FAILURE_ROOT / SUITE_NAME,
+        )
+        return sa, sc, cmp
+
+    with rec.scenario("v7_p2_spell_item_and_fairy_streams", mandatory=True, min_assertions=27):
+        saved_fire: tuple[fs.FrameStream, fs.FrameStream, np.ndarray | None] | None = None
+        saved_boulder: tuple[fs.FrameStream, fs.FrameStream, np.ndarray | None] | None = None
+        saved_change: tuple[fs.FrameStream, fs.FrameStream, np.ndarray | None] | None = None
+        saved_fairy_down: tuple[fs.FrameStream, fs.FrameStream, np.ndarray | None] | None = None
+
+        # 7-1a: Fire ($03) lethal kill + drop reveal (0x44 -> 0x38)
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v7_fk_a") as asm, th.RomSession(th.C_DET_ROM_PATH, "v7_fk_c") as c:
+            ar, pr, pc, tbase, occ, orig_m0, orig_c0 = _setup_p2_room(asm, c)
+            _set_tile(asm, c, ar, tbase, pr, pc + 1, 0x09)
+            _place_mon(asm, c, ar, pr, pc + 1, occ, orig_m0, orig_c0, hp=10, atk=4, defn=0, drop=1)
+            _give_item0(asm, c, 0x03)
+            th.tap_asm(asm, "a", acceptable_states=(2,))
+            th.tap_asm(asm, "a", acceptable_states=(3,))
+            th.tap_asm(asm, "a", acceptable_states=(8,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(2,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(5,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(3,))
+            th.tap_asm(asm, "right", acceptable_states=(8,))
+            th.tap_c(c, det_layout, "right", acceptable_substates=(3,))
+            qmask = _sync_cosmetic_clocks(asm, c)
+            sa, sc, cmp = _capture_pair(asm, c, case_name="v7_fire_kill", max_frames=260, qmask=qmask)
+            saved_fire = (sa, sc, qmask)
+            has_flame = any(any(s.tile in (0x70, 0x74) and s.attr == 0x10 for s in fr.visible_oam()) for fr in sc.active_frames)
+            rec.equiv(
+                "V7-1a Fire ($03) lethal kill + drop reveal (0x44->0x38): 0px frame stream & flame OAM match ASM",
+                (cmp.ok, has_flame, [s for _, s in cmp.c_sounds]),
+                (True, True, [0x44, 0x38]),
+                cmp.summary,
+            )
+
+        # 7-1b: Fire ($03) non-lethal + P1 monster counterattack chaining (0x44 -> 0x3B -> 0x6A)
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v7_fr_a") as asm, th.RomSession(th.C_DET_ROM_PATH, "v7_fr_c") as c:
+            ar, pr, pc, tbase, occ, orig_m0, orig_c0 = _setup_p2_room(asm, c)
+            _set_tile(asm, c, ar, tbase, pr, pc + 1, 0x09)
+            _place_mon(asm, c, ar, pr, pc + 1, occ, orig_m0, orig_c0, hp=30, atk=6, defn=0, ctbl=0)
+            asm.write_u8(0xC120, _to_bcd(20)); asm.write_u8(0xC124, _to_bcd(20))
+            asm.write_u8(0xC122, _to_bcd(2));  asm.write_u8(0xC12A, _to_bcd(2))
+            c.write_u8(det_layout.addr("stats.hp"), 20); c.write_u8(det_layout.addr("stats.max_hp"), 20)
+            c.write_u8(det_layout.addr("stats.defense"), 2)
+            _give_item0(asm, c, 0x03)
+            th.seed_asm_rng(asm, 0x0103, reason="V7 Fire non-lethal counterattack setup")
+            th.seed_c_rng(c, det_layout, 0x0103, reason="V7 Fire non-lethal counterattack setup")
+            th.tap_asm(asm, "a", acceptable_states=(2,))
+            th.tap_asm(asm, "a", acceptable_states=(3,))
+            th.tap_asm(asm, "a", acceptable_states=(8,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(2,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(5,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(3,))
+            th.tap_asm(asm, "right", acceptable_states=(8,))
+            th.tap_c(c, det_layout, "right", acceptable_substates=(3,))
+            qmask = _sync_cosmetic_clocks(asm, c)
+            _, sc, cmp = _capture_pair(asm, c, case_name="v7_fire_retal", max_frames=360, qmask=qmask)
+            rec.equiv(
+                "V7-1b Fire ($03) non-lethal -> P1 monster counterattack chaining (0x44->0x3B->0x3A): 0px frame stream matches ASM",
+                (cmp.ok, [s for _, s in cmp.c_sounds]),
+                (True, [0x44, 0x3B, 0x3A]),
+                cmp.summary,
+            )
+
+        # 7-1c & 7-1d: Fire ($03) kill triggering Bank 2 $5F96 light/dark death spirals (fx=1 dark->lit, fx=2 lit->dark)
+        for label_suf, fl, sd, cls_id, exp_fx_snd in (
+            ("fx1_dark_lit", 4, 0x07BA, 22, 0x55),
+            ("fx2_lit_dark", 1, 0x1991, 8, 0x56),
+        ):
+            with th.RomSession(th.ASM_DET_ROM_PATH, f"v7_{label_suf}_a") as asm, th.RomSession(th.C_DET_ROM_PATH, f"v7_{label_suf}_c") as c:
+                ar, pr, pc, tbase, occ, orig_m0, orig_c0 = _setup_p2_room(asm, c, quest=1, floor=fl, seed=sd, level=1)
+                _set_tile(asm, c, ar, tbase, pr, pc + 1, 0x09)
+                _place_mon(asm, c, ar, pr, pc + 1, occ, orig_m0, orig_c0, slot=0, cls=cls_id, hp=10, atk=4, defn=0, drop=1)
+                _give_item0(asm, c, 0x03)
+                _clean_room_refresh(asm, c)
+                th.tap_asm(asm, "a", acceptable_states=(2,))
+                th.tap_asm(asm, "a", acceptable_states=(3,))
+                th.tap_asm(asm, "a", acceptable_states=(8,))
+                th.tap_c(c, det_layout, "a", acceptable_substates=(2,))
+                th.tap_c(c, det_layout, "a", acceptable_substates=(5,))
+                th.tap_c(c, det_layout, "a", acceptable_substates=(3,))
+                th.tap_asm(asm, "right", acceptable_states=(8,))
+                th.tap_c(c, det_layout, "right", acceptable_substates=(3,))
+                qmask = _sync_cosmetic_clocks(asm, c)
+                _, sc, cmp = _capture_pair(asm, c, case_name=f"v7_fire_{label_suf}", max_frames=460, qmask=qmask)
+                rec.equiv(
+                    f"V7-1 Fire ($03) kill $5F96 {label_suf} (0x44->0x38->{hex(exp_fx_snd)}): 0px frame stream matches ASM",
+                    (cmp.ok, [s for _, s in cmp.c_sounds]),
+                    (True, [0x44, 0x38, exp_fx_snd]),
+                    cmp.summary,
+                )
+
+        # 7-2: Faigaa ($0E) 2x2 area spell hitting & killing 2 monsters (0x70 -> 0x38 -> 0x38)
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v7_fg_a") as asm, th.RomSession(th.C_DET_ROM_PATH, "v7_fg_c") as c:
+            ar, pr, pc, tbase, occ, orig_m0, orig_c0 = _setup_p2_room(asm, c)
+            _set_tile(asm, c, ar, tbase, pr, pc + 1, 0x09)
+            _set_tile(asm, c, ar, tbase, pr + 1, pc + 1, 0x09)
+            _place_mon(asm, c, ar, pr, pc + 1, occ, orig_m0, orig_c0, slot=0, hp=10, atk=4, defn=0)
+            _place_mon(asm, c, ar, pr + 1, pc + 1, occ, orig_m0, orig_c0, slot=1, hp=10, atk=4, defn=0)
+            _give_item0(asm, c, 0x0E)
+            th.tap_asm(asm, "a", acceptable_states=(2,))
+            th.tap_asm(asm, "a", acceptable_states=(3,))
+            th.tap_asm(asm, "a", acceptable_states=(0x0B,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(2,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(5,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(3,))
+            th.tap_asm(asm, "right", acceptable_states=(0x0B,))
+            th.tap_c(c, det_layout, "right", acceptable_substates=(3,))
+            qmask = _sync_cosmetic_clocks(asm, c)
+            _, sc, cmp = _capture_pair(asm, c, case_name="v7_faigaa_2mon", max_frames=360, qmask=qmask)
+            has_10spr = any(
+                sum(1 for s in fr.visible_oam() if 0x70 <= s.tile <= 0x7C and s.attr in (0x10, 0x30)) >= 10
+                for fr in sc.active_frames
+            )
+            rec.equiv(
+                "V7-2 Faigaa ($0E) 2x2 multi-monster inferno + sequential kills (0x70->0x38->0x38): 0px frame stream matches ASM",
+                (cmp.ok, has_10spr, [s for _, s in cmp.c_sounds]),
+                (True, True, [0x70, 0x38, 0x38]),
+                cmp.summary,
+            )
+
+        # 7-3: Change ($13) room-wide monster transform (0x5E)
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v7_ch_a") as asm, th.RomSession(th.C_DET_ROM_PATH, "v7_ch_c") as c:
+            ar, pr, pc, tbase, occ, orig_m0, orig_c0 = _setup_p2_room(asm, c)
+            _set_tile(asm, c, ar, tbase, pr, pc + 2, 0x09)
+            _set_tile(asm, c, ar, tbase, pr, pc - 2, 0x09)
+            _place_mon(asm, c, ar, pr, pc + 2, occ, orig_m0, orig_c0, slot=0, hp=20, atk=4, defn=0)
+            _place_mon(asm, c, ar, pr, pc - 2, occ, orig_m0, orig_c0, slot=1, hp=20, atk=4, defn=0)
+            _give_item0(asm, c, 0x13)
+            th.tap_asm(asm, "a", acceptable_states=(2,))
+            th.tap_asm(asm, "a", acceptable_states=(3,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(2,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(5,))
+            asm.tick(8); c.tick(8)
+            qmask = vdp._warp_ff_vram_9497_mask(asm, c)
+            sa, sc, cmp = _capture_pair(asm, c, case_name="v7_change", max_frames=220, qmask=qmask)
+            saved_change = (sa, sc, qmask)
+            has_poof = any(any(s.tile in (0x70, 0x74) and s.attr == 0x10 for s in fr.visible_oam()) for fr in sc.active_frames)
+            rec.equiv(
+                "V7-3 Change ($13) room-wide monster transform (0x5E): poof OAM & 0px frame stream match ASM",
+                (cmp.ok, has_poof, [s for _, s in cmp.c_sounds]),
+                (True, True, [0x5E]),
+                cmp.summary,
+            )
+
+        # 7-3b: Change ($13) + monster counterattack chaining (0x5E -> 0x3B -> 0x6A)
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v7_chr_a") as asm, th.RomSession(th.C_DET_ROM_PATH, "v7_chr_c") as c:
+            ar, pr, pc, tbase, occ, orig_m0, orig_c0 = _setup_p2_room(asm, c)
+            _set_tile(asm, c, ar, tbase, pr, pc - 1, 0x09)
+            _place_mon(asm, c, ar, pr, pc - 1, occ, orig_m0, orig_c0, slot=0, hp=20, atk=6, defn=0)
+            _give_item0(asm, c, 0x13)
+            _clean_room_refresh(asm, c)
+            th.seed_asm_rng(asm, 0x0103, reason="V7 Change+retal setup")
+            th.seed_c_rng(c, det_layout, 0x0103, reason="V7 Change+retal setup")
+            th.tap_asm(asm, "a", acceptable_states=(2,))
+            th.tap_asm(asm, "a", acceptable_states=(3,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(2,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(5,))
+            asm.tick(8); c.tick(8)
+            qmask = _sync_cosmetic_clocks(asm, c)
+            _, sc, cmp = _capture_pair(asm, c, case_name="v7_change_retal", max_frames=360, qmask=qmask)
+            rec.equiv(
+                "V7-3b Change ($13) + monster counterattack chaining (0x5E->0x3B->0x6A): 0px frame stream matches ASM",
+                (cmp.ok, [s for _, s in cmp.c_sounds]),
+                (True, [0x5E, 0x3B, 0x6A]),
+                cmp.summary,
+            )
+
+        # 7-4a & 7-4b: Flight ($0C) to floor (0x4F) and Crumble $1F->$0F (0x4F->0x45)
+        for label_suf, tile_id, exp_snds in (("floor", 0x09, [0x4F]), ("crumble", 0x1F, [0x4F, 0x45])):
+            with th.RomSession(th.ASM_DET_ROM_PATH, f"v7_fl_{label_suf}_a") as asm, th.RomSession(th.C_DET_ROM_PATH, f"v7_fl_{label_suf}_c") as c:
+                ar, pr, pc, tbase, occ, orig_m0, orig_c0 = _setup_p2_room(asm, c)
+                _set_tile(asm, c, ar, tbase, pr, pc + 2, tile_id)
+                _give_item0(asm, c, 0x0C)
+                th.tap_asm(asm, "a", acceptable_states=(2,))
+                th.tap_asm(asm, "a", acceptable_states=(3,))
+                th.tap_asm(asm, "a", acceptable_states=(8,))
+                th.tap_c(c, det_layout, "a", acceptable_substates=(2,))
+                th.tap_c(c, det_layout, "a", acceptable_substates=(5,))
+                th.tap_c(c, det_layout, "a", acceptable_substates=(3,))
+                for _ in range(2):
+                    th.tap_asm(asm, "right", acceptable_states=(8,))
+                    th.tap_c(c, det_layout, "right", acceptable_substates=(3,))
+                qmask = _sync_cosmetic_clocks(asm, c)
+                _, sc, cmp = _capture_pair(asm, c, case_name=f"v7_flight_{label_suf}", max_frames=120, qmask=qmask)
+                rec.equiv(
+                    f"V7-4 Flight ($0C) to {label_suf} ({[hex(x) for x in exp_snds]}): 0px frame stream matches ASM",
+                    (cmp.ok, [s for _, s in cmp.c_sounds]),
+                    (True, exp_snds),
+                    cmp.summary,
+                )
+
+        # 7-4c: Flight ($0C) -> Lava ($19) direct-death handoff updates HUD HP to " 0" ([0x00, 0x9E]) during collapse+fade
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v7_flv_a") as asm, th.RomSession(th.C_DET_ROM_PATH, "v7_flv_c") as c:
+            ar, pr, pc, tbase, occ, orig_m0, orig_c0 = _setup_p2_room(asm, c)
+            _set_tile(asm, c, ar, tbase, pr, pc + 2, 0x19)
+            asm.write_u8(0xC120, _to_bcd(1))
+            c.write_u8(det_layout.addr("stats.hp"), 1)
+            _give_item0(asm, c, 0x0C)
+            _clean_room_refresh(asm, c)
+            th.tap_c(c, det_layout, "a", acceptable_substates=(2,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(5,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(3,))
+            for _ in range(2):
+                th.tap_c(c, det_layout, "right", acceptable_substates=(3,))
+            c_hp_tiles: list[tuple[int, int]] = []
+            sc_lv = fs.capture_action_stream(
+                c, "a", is_asm=False,
+                stop_predicate=fs.make_c_anim_settled_predicate(det_layout, c_anim_addr, expect_game_over=True),
+                max_frames=300, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+                on_frame=lambda _r: c_hp_tiles.append((c.read_u8(0x9A02), c.read_u8(0x9A03))),
+            )
+            collapse_slice = c_hp_tiles[sc_lv.onset_idx + 12 : sc_lv.onset_idx + 120]
+            all_zero_hp = bool(collapse_slice) and all(t == (0x00, 0x9E) for t in collapse_slice)
+            rec.equiv(
+                "V7-4c Flight ($0C) -> Lava ($19) direct-death handoff: HUD HP=' 0' ([0x00, 0x9E]) during collapse+fade",
+                (sc_lv.settled, all_zero_hp, [s for _, s in sc_lv.sound_timeline]),
+                (True, True, [0x4F, 0x00, 0x3C, 0x25]),
+                f"dur={sc_lv.end_idx - sc_lv.onset_idx}f, sample={collapse_slice[:3]}",
+            )
+
+        # 7-5a & 7-5b: Boulder ($05) placing boulder on floor & filling TILE_HOLE=0x0E (0x47, 32-tick shake)
+        for label_suf, tile_id in (("floor", 0x09), ("hole", 0x0E)):
+            with th.RomSession(th.ASM_DET_ROM_PATH, f"v7_bd_{label_suf}_a") as asm, th.RomSession(th.C_DET_ROM_PATH, f"v7_bd_{label_suf}_c") as c:
+                ar, pr, pc, tbase, occ, orig_m0, orig_c0 = _setup_p2_room(asm, c)
+                _set_tile(asm, c, ar, tbase, pr, pc + 1, tile_id)
+                _give_item0(asm, c, 0x05)
+                th.tap_asm(asm, "a", acceptable_states=(2,))
+                th.tap_asm(asm, "a", acceptable_states=(3,))
+                th.tap_asm(asm, "a", acceptable_states=(8,))
+                th.tap_c(c, det_layout, "a", acceptable_substates=(2,))
+                th.tap_c(c, det_layout, "a", acceptable_substates=(5,))
+                th.tap_c(c, det_layout, "a", acceptable_substates=(3,))
+                th.tap_asm(asm, "right", acceptable_states=(8,))
+                th.tap_c(c, det_layout, "right", acceptable_substates=(3,))
+                qmask = _sync_cosmetic_clocks(asm, c)
+                sa, sc, cmp = _capture_pair(asm, c, case_name=f"v7_boulder_{label_suf}", max_frames=160, qmask=qmask)
+                if label_suf == "floor":
+                    saved_boulder = (sa, sc, qmask)
+                rec.equiv(
+                    f"V7-5 Boulder ($05) on {label_suf} (0x47, 32-tick SCY/SCX shake + bevel): 0px frame stream matches ASM",
+                    (cmp.ok, [s for _, s in cmp.c_sounds]),
+                    (True, [0x47]),
+                    cmp.summary,
+                )
+
+        # 7-5c: Boulder ($05) + monster counterattack chaining (0x47 -> 0x3B -> 0x3A)
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v7_bdr_a") as asm, th.RomSession(th.C_DET_ROM_PATH, "v7_bdr_c") as c:
+            ar, pr, pc, tbase, occ, orig_m0, orig_c0 = _setup_p2_room(asm, c)
+            _set_tile(asm, c, ar, tbase, pr, pc + 1, 0x09)
+            _set_tile(asm, c, ar, tbase, pr, pc - 1, 0x09)
+            _place_mon(asm, c, ar, pr, pc - 1, occ, orig_m0, orig_c0, slot=0, hp=20, atk=6, defn=0)
+            _give_item0(asm, c, 0x05)
+            _clean_room_refresh(asm, c)
+            th.seed_asm_rng(asm, 0x0103, reason="V7 Boulder+retal setup")
+            th.seed_c_rng(c, det_layout, 0x0103, reason="V7 Boulder+retal setup")
+            th.tap_asm(asm, "a", acceptable_states=(2,))
+            th.tap_asm(asm, "a", acceptable_states=(3,))
+            th.tap_asm(asm, "a", acceptable_states=(8,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(2,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(5,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(3,))
+            th.tap_asm(asm, "right", acceptable_states=(8,))
+            th.tap_c(c, det_layout, "right", acceptable_substates=(3,))
+            qmask = _sync_cosmetic_clocks(asm, c)
+            _, sc, cmp = _capture_pair(asm, c, case_name="v7_boulder_retal", max_frames=360, qmask=qmask)
+            rec.equiv(
+                "V7-5c Boulder ($05) + monster counterattack chaining (0x47->0x3B->0x3A): 0px frame stream matches ASM",
+                (cmp.ok, [s for _, s in cmp.c_sounds]),
+                (True, [0x47, 0x3B, 0x3A]),
+                cmp.summary,
+            )
+
+        # 7-5d: Boulder ($05) + poison death (HP=1, poison=2 -> 0x47 -> 0x00 -> 0x3C -> 0x25, HUD HP=' 0')
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v7_bdp_a") as asm, th.RomSession(th.C_DET_ROM_PATH, "v7_bdp_c") as c:
+            ar, pr, pc, tbase, occ, orig_m0, orig_c0 = _setup_p2_room(asm, c)
+            _set_tile(asm, c, ar, tbase, pr, pc + 1, 0x09)
+            asm.write_u8(0xC120, _to_bcd(1)); asm.write_u8(0xC131, 2); asm.write_u8(0xC12B, 1)
+            c.write_u8(det_layout.addr("stats.hp"), 1); c.write_u8(det_layout.addr("combat.poison_turns"), 2)
+            _give_item0(asm, c, 0x05)
+            _clean_room_refresh(asm, c)
+            th.tap_asm(asm, "a", acceptable_states=(2,))
+            th.tap_asm(asm, "a", acceptable_states=(3,))
+            th.tap_asm(asm, "a", acceptable_states=(8,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(2,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(5,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(3,))
+            th.tap_asm(asm, "right", acceptable_states=(8,))
+            th.tap_c(c, det_layout, "right", acceptable_substates=(3,))
+            qmask = _sync_cosmetic_clocks(asm, c)
+            c_hp_bp: list[tuple[int, int]] = []
+            sa_bp = fs.capture_action_stream(
+                asm, "a", is_asm=True,
+                stop_predicate=fs.make_asm_dungeon_settled_predicate(expect_game_over=True),
+                max_frames=360, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+            )
+            sc_bp = fs.capture_action_stream(
+                c, "a", is_asm=False,
+                stop_predicate=fs.make_c_anim_settled_predicate(det_layout, c_anim_addr, expect_game_over=True),
+                max_frames=360, c_sound_play_addr=c_play_addr, onset_mode="first_sound",
+                on_frame=lambda _r: c_hp_bp.append((c.read_u8(0x9A02), c.read_u8(0x9A03))),
+            )
+            go_mask_bp = vdp._game_over_vram_936f_mask(asm, c)
+            eff_bp = qmask | go_mask_bp if (qmask is not None and go_mask_bp is not None) else (qmask if qmask is not None else go_mask_bp)
+            cmp_bp = fs.compare_frame_streams(
+                sa_bp, sc_bp, case_name="v7_boulder_poison_death", max_local_lag=4,
+                ignore_pixel_mask=eff_bp, allow_asm_lyc_split_y=112,
+                failure_root=th.FAILURE_ROOT / SUITE_NAME,
+            )
+            bp_slice = c_hp_bp[sc_bp.onset_idx + 72 : sc_bp.onset_idx + 180]
+            bp_zero_hp = bool(bp_slice) and all(t == (0x00, 0x9E) for t in bp_slice)
+            rec.equiv(
+                "V7-5d Boulder ($05) + poison death (0x47->0x00->0x3C->0x25, HUD HP=' 0'): 0px frame stream matches ASM",
+                (cmp_bp.ok, bp_zero_hp, [s for _, s in cmp_bp.c_sounds]),
+                (True, True, [0x47, 0x00, 0x3C, 0x25]),
+                cmp_bp.summary,
+            )
+
+        # 7-6a & 7-6b: Lamplit ($0D) illuminating real dark room (Q1 F4 0x07BA) and lit room (0x55)
+        for label_suf, fl, sd in (("dark", 4, 0x07BA), ("lit", 1, 0x1991)):
+            with th.RomSession(th.ASM_DET_ROM_PATH, f"v7_lp_{label_suf}_a") as asm, th.RomSession(th.C_DET_ROM_PATH, f"v7_lp_{label_suf}_c") as c:
+                _setup_p2_room(asm, c, quest=1, floor=fl, seed=sd)
+                _give_item0(asm, c, 0x0D)
+                th.tap_asm(asm, "a", acceptable_states=(2,))
+                th.tap_asm(asm, "a", acceptable_states=(3,))
+                th.tap_c(c, det_layout, "a", acceptable_substates=(2,))
+                th.tap_c(c, det_layout, "a", acceptable_substates=(5,))
+                asm.tick(8); c.tick(8)
+                qmask = vdp._warp_ff_vram_9497_mask(asm, c)
+                _, sc, cmp = _capture_pair(asm, c, case_name=f"v7_lamplit_{label_suf}", max_frames=240, qmask=qmask)
+                rec.equiv(
+                    f"V7-6 Lamplit ($0D) on {label_suf} room (0x55): Bank 2 $66E8 spiral & 0px frame stream match ASM",
+                    (cmp.ok, [s for _, s in cmp.c_sounds]),
+                    (True, [0x55]),
+                    cmp.summary,
+                )
+
+        # 7-6c: Lamplit ($0D) on dark room (Q1 F4 0x07BA) + adjacent monster counterattack (0x55 -> 0x3B -> hit, 0 stuck 0x5F fog!)
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v7_lpr_a") as asm, th.RomSession(th.C_DET_ROM_PATH, "v7_lpr_c") as c:
+            ar, pr, pc, tbase, occ, orig_m0, orig_c0 = _setup_p2_room(asm, c, quest=1, floor=4, seed=0x07BA, level=1)
+            _set_tile(asm, c, ar, tbase, pr, pc + 1, 0x09)
+            _place_mon(asm, c, ar, pr, pc + 1, occ, orig_m0, orig_c0, slot=0, cls=22, hp=20, atk=6, defn=0)
+            asm.write_u8(0xC120, _to_bcd(20)); asm.write_u8(0xC124, _to_bcd(20))
+            asm.write_u8(0xC122, _to_bcd(2));  asm.write_u8(0xC12A, _to_bcd(2))
+            c.write_u8(det_layout.addr("stats.hp"), 20); c.write_u8(det_layout.addr("stats.max_hp"), 20)
+            c.write_u8(det_layout.addr("stats.defense"), 2)
+            _give_item0(asm, c, 0x0D)
+            _clean_room_refresh(asm, c)
+            th.seed_asm_rng(asm, 0x0103, reason="V7 Lamplit dark+retal setup")
+            th.seed_c_rng(c, det_layout, 0x0103, reason="V7 Lamplit dark+retal setup")
+            th.tap_asm(asm, "a", acceptable_states=(2,))
+            th.tap_asm(asm, "a", acceptable_states=(3,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(2,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(5,))
+            asm.tick(8); c.tick(8)
+            asm.write_u8(0xC23B, 0)
+            c.write_u8(det_layout.monster_field_addr(0, "anim_state"), asm.read_u8(0xC5C4) & 0x7F)
+            c.write_u8(c_mtick_addr, 0)
+            qmask = vdp._warp_ff_vram_9497_mask(asm, c)
+            _, sc_lpr, cmp_lpr = _capture_pair(asm, c, case_name="v7_lamplit_dark_retal", max_frames=400, qmask=qmask)
+            c_bg_room = [
+                c.read_u8(0x9800 + row * 32 + col)
+                for row in range(16)
+                for col in range(20)
+            ]
+            stuck_fog = sum(1 for t in c_bg_room if t == 0x5F)
+            lpr_snds = [s for _, s in cmp_lpr.c_sounds]
+            rec.equiv(
+                "V7-6c Lamplit ($0D) dark room + monster counterattack (0x55->0x3B->hit, 0 stuck 0x5F fog): 0px frame stream matches ASM",
+                (cmp_lpr.ok, stuck_fog, lpr_snds[:2], len(lpr_snds)),
+                (True, 0, [0x55, 0x3B], 3),
+                f"stuck_fog={stuck_fog}, sounds={[hex(s) for s in lpr_snds]} | {cmp_lpr.summary}",
+            )
+
+        # 7-7a: Cloak ($0A) — 24-tick pause + 0x54 + 64f 60 Hz VRAM morph
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v7_ck_a") as asm, th.RomSession(th.C_DET_ROM_PATH, "v7_ck_c") as c:
+            _setup_p2_room(asm, c)
+            _give_item0(asm, c, 0x0A)
+            th.tap_asm(asm, "a", acceptable_states=(2,))
+            th.tap_asm(asm, "a", acceptable_states=(3,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(2,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(5,))
+            asm.tick(8); c.tick(8)
+            qmask = vdp._warp_ff_vram_9497_mask(asm, c)
+            _, sc, cmp = _capture_pair(asm, c, case_name="v7_cloak", max_frames=200, qmask=qmask)
+            rec.equiv(
+                "V7-7a Cloak ($0A) 24t pause + 0x54 + 64f 60Hz VRAM morph: 0px frame stream matches ASM",
+                (cmp.ok, [s for _, s in cmp.c_sounds]),
+                (True, [0x54]),
+                cmp.summary,
+            )
+
+        # 7-7b: Stairs ($04) — VBlank stairs carve (0x46)
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v7_st_a") as asm, th.RomSession(th.C_DET_ROM_PATH, "v7_st_c") as c:
+            ar, pr, pc, tbase, occ, orig_m0, orig_c0 = _setup_p2_room(asm, c)
+            _set_tile(asm, c, ar, tbase, pr, pc + 1, 0x09)
+            _give_item0(asm, c, 0x04)
+            th.tap_asm(asm, "a", acceptable_states=(2,))
+            th.tap_asm(asm, "a", acceptable_states=(3,))
+            th.tap_asm(asm, "a", acceptable_states=(9,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(2,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(5,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(4,))
+            th.tap_asm(asm, "right", acceptable_states=(9,))
+            th.tap_c(c, det_layout, "right", acceptable_substates=(4,))
+            qmask = _sync_cosmetic_clocks(asm, c)
+            _, sc, cmp = _capture_pair(asm, c, case_name="v7_stairs", max_frames=120, qmask=qmask)
+            rec.equiv(
+                "V7-7b Stairs ($04) VBlank carve (0x46): 0px frame stream matches ASM",
+                (cmp.ok, [s for _, s in cmp.c_sounds]),
+                (True, [0x46]),
+                cmp.summary,
+            )
+
+        # 7-8a: Fairy Rescue 121f orbit (RIGHT, non-final target=2: 0x6D -> 0x1D -> 0x17)
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v7_fyr_a") as asm, th.RomSession(th.C_DET_ROM_PATH, "v7_fyr_c") as c:
+            ar, pr, pc, tbase, occ, orig_m0, orig_c0 = _setup_p2_room(asm, c, quest=4, floor=1, seed=0x1991, level=1)
+            asm.write_u8(0xC170, _to_bcd(2))
+            c.write_u8(det_layout.addr("quest.quest_target"), 2)
+            _set_tile(asm, c, ar, tbase, pr, pc + 1, 0x22)
+            asm.write_u8(0xC266, 0x09)
+            c.write_u8(det_layout.addr("combat.fairy_cage_under_tile"), 0x09)
+            _give_item0(asm, c, 0x14)
+            _clean_room_refresh(asm, c)
+            th.tap_asm(asm, "a", acceptable_states=(2,))
+            th.tap_asm(asm, "a", acceptable_states=(3,))
+            th.tap_asm(asm, "a", acceptable_states=(0x0A,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(2,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(5,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(4,))
+            th.tap_asm(asm, "right", acceptable_states=(0x0A,))
+            th.tap_c(c, det_layout, "right", acceptable_substates=(4,))
+            qmask = _sync_cosmetic_clocks(asm, c)
+            _, sc, cmp = _capture_pair(asm, c, case_name="v7_fairy_right_121f", max_frames=1100, qmask=qmask)
+            rec.equiv(
+                "V7-8a Fairy Rescue RIGHT 121f orbit (0x6D->0x1D->0x17): 0px frame stream matches ASM",
+                (cmp.ok, [s for _, s in cmp.c_sounds]),
+                (True, [0x6D, 0x1D, 0x17]),
+                cmp.summary,
+            )
+
+        # 7-8b: Fairy Rescue 151f orbit (DOWN + active-room monster vanish 0x67, ends FACING_RIGHT=0)
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v7_fyd_a") as asm, th.RomSession(th.C_DET_ROM_PATH, "v7_fyd_c") as c:
+            ar, pr, pc, tbase, occ, orig_m0, orig_c0 = _setup_p2_room(asm, c, quest=4, floor=1, seed=0x1991, level=1)
+            asm.write_u8(0xC170, _to_bcd(2))
+            c.write_u8(det_layout.addr("quest.quest_target"), 2)
+            _set_tile(asm, c, ar, tbase, pr + 1, pc, 0x22)
+            _set_tile(asm, c, ar, tbase, pr, pc + 2, 0x09)
+            _place_mon(asm, c, ar, pr, pc + 2, occ, orig_m0, orig_c0, slot=0, hp=20, atk=4, defn=0)
+            asm.write_u8(0xC266, 0x09)
+            c.write_u8(det_layout.addr("combat.fairy_cage_under_tile"), 0x09)
+            _give_item0(asm, c, 0x14)
+            _clean_room_refresh(asm, c)
+            th.tap_asm(asm, "a", acceptable_states=(2,))
+            th.tap_asm(asm, "a", acceptable_states=(3,))
+            th.tap_asm(asm, "a", acceptable_states=(0x0A,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(2,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(5,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(4,))
+            th.tap_asm(asm, "down", acceptable_states=(0x0A,))
+            th.tap_c(c, det_layout, "down", acceptable_substates=(4,))
+            qmask = _sync_cosmetic_clocks(asm, c)
+            sa, sc, cmp = _capture_pair(asm, c, case_name="v7_fairy_down_151f_mon", max_frames=1100, qmask=qmask)
+            saved_fairy_down = (sa, sc, qmask)
+            end_pf_a = asm.read_u8(0xC510)
+            end_pf_c = c.read_u8(det_layout.addr("dungeon.player_facing"))
+            rec.equiv(
+                "V7-8b Fairy Rescue DOWN 151f orbit + monster vanish (0x6D->0x67->0x1D->0x17, FACING_RIGHT=0): 0px frame stream matches ASM",
+                (cmp.ok, end_pf_a, end_pf_c, [s for _, s in cmp.c_sounds]),
+                (True, 0, 0, [0x6D, 0x67, 0x1D, 0x17]),
+                cmp.summary,
+            )
+
+        # 7-8c: Fairy Rescue FINAL Fairy (target=1) -> Exit Door Appears (0x6D->0x1D->0x17->0x2D->0x12)
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v7_fyf_a") as asm, th.RomSession(th.C_DET_ROM_PATH, "v7_fyf_c") as c:
+            ar, pr, pc, tbase, occ, orig_m0, orig_c0 = _setup_p2_room(asm, c, quest=4, floor=1, seed=0x1991, level=1)
+            _set_tile(asm, c, ar, tbase, pr, pc + 1, 0x22)
+            asm.write_u8(0xC266, 0x09)
+            c.write_u8(det_layout.addr("combat.fairy_cage_under_tile"), 0x09)
+            _give_item0(asm, c, 0x14)
+            _clean_room_refresh(asm, c)
+            th.tap_asm(asm, "a", acceptable_states=(2,))
+            th.tap_asm(asm, "a", acceptable_states=(3,))
+            th.tap_asm(asm, "a", acceptable_states=(0x0A,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(2,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(5,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(4,))
+            th.tap_asm(asm, "right", acceptable_states=(0x0A,))
+            th.tap_c(c, det_layout, "right", acceptable_substates=(4,))
+            qmask = _sync_cosmetic_clocks(asm, c)
+            base_asm_pred = fs.make_asm_dungeon_settled_predicate()
+            _, sc, cmp = _capture_pair(
+                asm, c, case_name="v7_fairy_final_exit", max_frames=1100, qmask=qmask,
+                asm_stop_pred=lambda s, n: base_asm_pred(s, n) and s.read_u8(0xC103) >= 2,
+            )
+            rec.equiv(
+                "V7-8c Fairy Rescue FINAL Fairy -> Exit Door (0x6D->0x1D->0x17->0x2D->0x12): 0px frame stream matches ASM",
+                (cmp.ok, [s for _, s in cmp.c_sounds]),
+                (True, [0x6D, 0x1D, 0x17, 0x2D, 0x12]),
+                cmp.summary,
+            )
+
+        # 7-8d: Dark-room Fairy Rescue (Q4 F4 0x07BA): tear-free VBlank octagon reveal + 121f orbit (0x6D->0x1D->0x11)
+        with th.RomSession(th.ASM_DET_ROM_PATH, "v7_fydk_a") as asm, th.RomSession(th.C_DET_ROM_PATH, "v7_fydk_c") as c:
+            ar, pr, pc, tbase, occ, orig_m0, orig_c0 = _setup_p2_room(asm, c, quest=4, floor=4, seed=0x07BA, level=1)
+            asm.write_u8(0xC170, _to_bcd(2))
+            c.write_u8(det_layout.addr("quest.quest_target"), 2)
+            _set_tile(asm, c, ar, tbase, pr, pc + 1, 0x22)
+            asm.write_u8(0xC266, 0x09)
+            c.write_u8(det_layout.addr("combat.fairy_cage_under_tile"), 0x09)
+            _give_item0(asm, c, 0x14)
+            _clean_room_refresh(asm, c)
+            th.tap_asm(asm, "a", acceptable_states=(2,))
+            th.tap_asm(asm, "a", acceptable_states=(3,))
+            th.tap_asm(asm, "a", acceptable_states=(0x0A,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(2,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(5,))
+            th.tap_c(c, det_layout, "a", acceptable_substates=(4,))
+            th.tap_asm(asm, "right", acceptable_states=(0x0A,))
+            th.tap_c(c, det_layout, "right", acceptable_substates=(4,))
+            qmask = _sync_cosmetic_clocks(asm, c)
+            _, sc, cmp = _capture_pair(asm, c, case_name="v7_fairy_dark_q4f4", max_frames=1100, qmask=qmask)
+            rec.equiv(
+                "V7-8d Dark-room Fairy Rescue (Q4 F4, 0x6D->0x1D->0x11): tear-free octagon & 0px frame stream match ASM",
+                (cmp.ok, [s for _, s in cmp.c_sounds]),
+                (True, [0x6D, 0x1D, 0x11]),
+                cmp.summary,
+            )
+
+        # 7-NC1..NC4: Mandatory P2 Frame-Stream Negative Controls
+        assert saved_fire is not None and saved_boulder is not None and saved_change is not None and saved_fairy_down is not None
+
+        # NC1: Remove Fire flame particle OAM frames ($70..$76)
+        sa_f, sc_f, qm_f = saved_fire
+        no_flame_frames = [
+            fs.FrameRecord(
+                frame_idx=fr.frame_idx,
+                fb=sc_f.baseline.fb.copy() if any(s.tile in (0x70, 0x72, 0x74, 0x76) and s.attr == 0x10 for s in fr.visible_oam()) else fr.fb,
+                oam=fr.oam, lcdc=fr.lcdc, bgp=fr.bgp, obp0=fr.obp0, obp1=fr.obp1, sound_events=fr.sound_events,
+            )
+            for fr in sc_f.frames
+        ]
+        sc_no_flame = fs.FrameStream(
+            sc_f.label, sc_f.action, sc_f.baseline, no_flame_frames,
+            sc_f.onset_idx, sc_f.end_idx, sc_f.settled, list(sc_f.sound_timeline),
+        )
+        nc_flame = fs.compare_frame_streams(sa_f, sc_no_flame, max_local_lag=4, ignore_pixel_mask=qm_f)
+        rec.exact(
+            "V7-NC1 Negative Control (removing Fire flame particle OAM frames): FAILS frame-stream comparator",
+            (not nc_flame.ok, nc_flame.worst_diff_px > 0),
+            (True, True),
+            nc_flame.summary,
+        )
+
+        # NC2: Remove Boulder SCY/SCX shake frames (freeze on settled last frame during shake)
+        sa_b, sc_b, qm_b = saved_boulder
+        settled_b_fb = sc_b.active_frames[-1].fb
+        no_shake_frames = [
+            fs.FrameRecord(
+                frame_idx=fr.frame_idx,
+                fb=settled_b_fb.copy() if (sc_b.onset_idx + 4 <= i < sc_b.end_idx - 4) else fr.fb,
+                oam=fr.oam, lcdc=fr.lcdc, bgp=fr.bgp, obp0=fr.obp0, obp1=fr.obp1, sound_events=fr.sound_events,
+            )
+            for i, fr in enumerate(sc_b.frames)
+        ]
+        sc_no_shake = fs.FrameStream(
+            sc_b.label, sc_b.action, sc_b.baseline, no_shake_frames,
+            sc_b.onset_idx, sc_b.end_idx, sc_b.settled, list(sc_b.sound_timeline),
+        )
+        nc_shake = fs.compare_frame_streams(sa_b, sc_no_shake, max_local_lag=4, ignore_pixel_mask=qm_b)
+        rec.exact(
+            "V7-NC2 Negative Control (removing Boulder SCY/SCX shake): FAILS frame-stream comparator",
+            (not nc_shake.ok, nc_shake.worst_diff_px > 0),
+            (True, True),
+            nc_shake.summary,
+        )
+
+        # NC3: Remove Change poof OAM frames ($70/$74)
+        sa_ch, sc_ch, qm_ch = saved_change
+        no_poof_frames = [
+            fr for i, fr in enumerate(sc_ch.frames)
+            if not (sc_ch.onset_idx <= i < sc_ch.end_idx and any(s.tile in (0x70, 0x74) and s.attr == 0x10 for s in fr.visible_oam()))
+        ]
+        rem_ch = len(sc_ch.frames) - len(no_poof_frames)
+        sc_no_poof = fs.FrameStream(
+            sc_ch.label, sc_ch.action, sc_ch.baseline, no_poof_frames,
+            sc_ch.onset_idx, max(sc_ch.onset_idx, sc_ch.end_idx - rem_ch), sc_ch.settled, list(sc_ch.sound_timeline),
+        )
+        nc_poof = fs.compare_frame_streams(sa_ch, sc_no_poof, max_local_lag=4, ignore_pixel_mask=qm_ch)
+        rec.exact(
+            "V7-NC3 Negative Control (skipping Change poof frames): FAILS frame-stream comparator",
+            (not nc_poof.ok, nc_poof.duration_delta > 4),
+            (True, True),
+            nc_poof.summary,
+        )
+
+        # NC4: Truncate Fairy DOWN 151f orbit -> 121f (drop 30 ticks = 60 VBlanks of orbit)
+        sa_fy, sc_fy, qm_fy = saved_fairy_down
+        cut_start = sc_fy.onset_idx + 400
+        cut_end = cut_start + 60
+        trunc_fy_frames = sc_fy.frames[:cut_start] + sc_fy.frames[cut_end:]
+        sc_trunc_fy = fs.FrameStream(
+            sc_fy.label, sc_fy.action, sc_fy.baseline, trunc_fy_frames,
+            sc_fy.onset_idx, max(sc_fy.onset_idx, sc_fy.end_idx - 60), sc_fy.settled, list(sc_fy.sound_timeline),
+        )
+        nc_fairy = fs.compare_frame_streams(sa_fy, sc_trunc_fy, max_local_lag=4, ignore_pixel_mask=qm_fy)
+        rec.exact(
+            "V7-NC4 Negative Control (truncating Fairy DOWN 151f orbit to 121f): FAILS frame-stream comparator",
+            (not nc_fairy.ok, nc_fairy.duration_delta >= 50),
+            (True, True),
+            nc_fairy.summary,
+        )
+
+
 def main() -> int:
     layout = th.GameModelLayout.load()
     rec = th.CheckRecorder(SUITE_NAME)
@@ -1510,6 +2287,7 @@ def main() -> int:
     scenario_v4_animation_cadence_parity(layout, rec)
     scenario_v5_negative_controls(layout, rec)
     scenario_v6_p1_combat_and_death_streams(rec)
+    scenario_v7_p2_spell_item_and_fairy_streams(rec)
     return rec.finish()
 
 

@@ -1243,17 +1243,17 @@ uint8_t sound_dispatch_step(
                 }
                 break;
             case CN_EV_PLAYER_ATTACKED:
-                if (prev->prev_substate == SUBSTATE_AIM_CURSOR &&
-                    (prev->prev_pending_item_id == ITEM_FIRE || prev->prev_pending_item_id == ITEM_FAIGAA)) {
-                    sound_driver_play(
-                        (prev->prev_pending_item_id == ITEM_FIRE) ? SND_SFX_FIRE : SND_SFX_FAIGAA
-                    );
-                    if (ev->b != 0u) {
-                        g_delayed_sfx   = SND_SFX_MONSTER_KILL;
-                        g_delayed_ticks = 36u;
-                    }
-                } else if (prev->anim_active == 0u) {
-                    if (ev->b != 0u) {
+                if (prev->anim_active == 0u) {
+                    if (prev->prev_substate == SUBSTATE_AIM_CURSOR &&
+                        (prev->prev_pending_item_id == ITEM_FIRE || prev->prev_pending_item_id == ITEM_FAIGAA)) {
+                        sound_driver_play(
+                            (prev->prev_pending_item_id == ITEM_FIRE) ? SND_SFX_FIRE : SND_SFX_FAIGAA
+                        );
+                        if (ev->b != 0u) {
+                            g_delayed_sfx   = SND_SFX_MONSTER_KILL;
+                            g_delayed_ticks = 36u;
+                        }
+                    } else if (ev->b != 0u) {
                         sound_driver_play(SND_SFX_MONSTER_KILL);
                     } else {
                         sound_play_player_hit_sfx(ev->a);
@@ -1305,31 +1305,31 @@ uint8_t sound_dispatch_step(
                         sound_driver_play(SND_SFX_STAT_UP);
                         break;
                     case ITEM_FIRE:
-                        sound_driver_play(SND_SFX_FIRE);
+                        if (prev->anim_active == 0u) sound_driver_play(SND_SFX_FIRE);
                         break;
                     case ITEM_FAIGAA:
-                        sound_driver_play(SND_SFX_FAIGAA);
+                        if (prev->anim_active == 0u) sound_driver_play(SND_SFX_FAIGAA);
                         break;
                     case ITEM_STAIRS:
-                        sound_driver_play(SND_SFX_STAIRS_ITEM);
+                        if (prev->anim_active == 0u) sound_driver_play(SND_SFX_STAIRS_ITEM);
                         break;
                     case ITEM_BOULDER:
-                        sound_driver_play(SND_SFX_BOULDER);
+                        if (prev->anim_active == 0u) sound_driver_play(SND_SFX_BOULDER);
                         break;
                     case ITEM_CLOAK:
-                        sound_driver_play(SND_SFX_CLOAK);
+                        if (prev->anim_active == 0u) sound_driver_play(SND_SFX_CLOAK);
                         break;
                     case ITEM_FLIGHT:
-                        sound_driver_play(SND_SFX_FLIGHT);
+                        if (prev->anim_active == 0u) sound_driver_play(SND_SFX_FLIGHT);
                         break;
                     case ITEM_LAMPLIT:
-                        sound_driver_play(SND_SFX_LAMPLIT);
+                        if (prev->anim_active == 0u) sound_driver_play(SND_SFX_LAMPLIT);
                         break;
                     case ITEM_CHANGE:
-                        sound_driver_play(SND_SFX_CHANGE);
+                        if (prev->anim_active == 0u) sound_driver_play(SND_SFX_CHANGE);
                         break;
                     case ITEM_KEY:
-                        sound_driver_play(SND_SFX_FAIRY_UNLOCK);
+                        if (prev->anim_active == 0u) sound_driver_play(SND_SFX_FAIRY_UNLOCK);
                         break;
                     case ITEM_ORB: {
                         uint8_t orb_res = m->combat.last_orb_scan_result;
@@ -1347,9 +1347,11 @@ uint8_t sound_dispatch_step(
                 sound_driver_play(SND_SFX_DROP_ITEM);
                 break;
             case CN_EV_FAIRY_RESCUED:
-                sound_driver_play(SND_SFX_FAIRY_UNLOCK);
-                if (m->ui.bgm_muted == 0u) {
-                    sound_driver_play(SND_BGM_FAIRY_RESCUE);
+                if (prev->anim_active == 0u) {
+                    sound_driver_play(SND_SFX_FAIRY_UNLOCK);
+                    if (m->ui.bgm_muted == 0u) {
+                        sound_driver_play(SND_BGM_FAIRY_RESCUE);
+                    }
                 }
                 break;
             case CN_EV_TARGET_CHANGED:

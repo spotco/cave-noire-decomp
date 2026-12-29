@@ -313,6 +313,7 @@ class GameModelLayout:
     offsets: dict[str, int]
     room_stride: int
     monster_stride: int
+    anim_active_addr: int | None = None
 
     def addr(self, field: str) -> int:
         if field not in self.offsets:
@@ -339,6 +340,7 @@ class GameModelLayout:
         rom: bytes,
         base_addr: int,
         layout_addr: int,
+        anim_active_addr: int | None = None,
     ) -> "GameModelLayout":
         expected_fields = len(LAYOUT_FIELDS)
         expected_len = 8 + expected_fields * 2 + 1
@@ -410,6 +412,7 @@ class GameModelLayout:
             offsets=offsets,
             room_stride=room_stride,
             monster_stride=monster_stride,
+            anim_active_addr=anim_active_addr,
         )
 
     @classmethod
@@ -425,7 +428,12 @@ class GameModelLayout:
                     f"Required symbol {req} missing from {noi_path}. "
                     f"Ensure c_src/model_layout.c is linked."
                 )
-        return cls.parse(rom_path.read_bytes(), syms["_g_game"], syms["_g_model_layout"])
+        return cls.parse(
+            rom_path.read_bytes(),
+            syms["_g_game"],
+            syms["_g_model_layout"],
+            anim_active_addr=syms.get("_g_anim_active"),
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -780,7 +788,7 @@ def wait_c_ready(
     acceptable_scenes: Iterable[int] = (10,),
     acceptable_substates: Iterable[int] | None = None,
     min_ticks: int = 3,
-    max_frames: int = 600,
+    max_frames: int = 1200,
     settle_frames: int = 2,
     label: str = "",
 ) -> tuple[int, int]:
@@ -793,10 +801,14 @@ def wait_c_ready(
     ft_addr = layout.addr("ui.frame_ticks")
     scene_addr = layout.addr("scene")
     sub_addr = layout.addr("combat.substate")
+    anim_addr = layout.anim_active_addr
     start_ft = session.read_u8(ft_addr)
 
     for _ in range(max_frames):
         session.tick(1)
+        if anim_addr is not None and session.read_u8(anim_addr) != 0:
+            start_ft = session.read_u8(ft_addr)
+            continue
         lcdc = session.read_u8(0xFF40)
         scene = session.read_u8(scene_addr)
         sub = session.read_u8(sub_addr)
@@ -879,7 +891,7 @@ def tap_c(
     acceptable_scenes: Iterable[int] = (10,),
     acceptable_substates: Iterable[int] | None = None,
     min_ticks: int = 3,
-    max_frames: int = 600,
+    max_frames: int = 1200,
     label: str = "",
 ) -> tuple[int, int]:
     """Tap a button on C ROM and strictly wait for an acceptable terminal scene/substate."""

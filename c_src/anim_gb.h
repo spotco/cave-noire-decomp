@@ -1,19 +1,23 @@
 /*
- * Cave Noire — GBDK Bank 16 Animation & Sprite Renderer (c_src/anim_gb.h)
+ * Cave Noire — GBDK Bank 16/17 Animation & Sprite Renderer (c_src/anim_gb.h)
  *
- * Compiled into ROM Bank 16 (-Wf-bo16) so ROM Bank 0 retains comfortable
- * headroom across all 3 cartridge builds (release, deterministic, autoplay).
- *
- * Implements:
+ * Bank 16 (`anim_gb.c`, -Wf-bo16):
  *   - Shared dungeon OAM rendering (player, floor digits, warnings, reticules,
- *     monsters, dark glowing eyes) and 30 Hz BG tile animations (moved from
- *     Bank 0 dungeon_view.c)
+ *     monsters, dark glowing eyes) and 30 Hz BG tile animations
  *   - P1 Combat animations (player melee slash + crit double-slash + in-place
  *     floating damage digits + kill SFX/drop reveal; monster counterattack
  *     24-tick player reticule windup + 0x3B swing + player shake + damage/poison
  *     digits + HUD HP update + low-HP warning chimes 0x57/0x6E/0x6F)
  *   - P1 Pre-Game-Over 64-tick ($C149=$40, 128 VBlanks) player collapse pose
  *     ($64/$66) + 0x3C defeat jingle + 24-VBlank palette fade -> Game Over 0x25
+ *
+ * Bank 17 (`anim_items_gb.c`, -Wf-bo17):
+ *   - P2 Spell & item animations: Fire ($03), Faigaa ($0E), Change ($13),
+ *     Boulder ($05), Lamplit ($0D), Cloak ($0A), Flight ($0C), Stairs ($04),
+ *     light/dark monster death spiral ($5F96), and Fairy Cage unlock & rescue
+ *     orbit ($14 Key on $22 Cage: 121f R/L/U & 151f DOWN ending FACING_RIGHT)
+ *   - Seamless Bank-0 handoff to Bank 16 P1 combat/death animations whenever a
+ *     monster counterattacks or lethal hazard follows a spell/item!
  */
 
 #ifndef CAVE_NOIRE_ANIM_GB_H
@@ -24,7 +28,8 @@
 #include "combat_monsters.h"
 #include "cn_core.h"
 
-#define CODE_BANK_ANIM 16u
+#define CODE_BANK_ANIM       16u
+#define CODE_BANK_ANIM_ITEMS 17u
 
 /* Return flags from gb_anim_tick() indicating post-animation actions for Bank 0. */
 #define ANIM_TICK_RUNNING          0x00u
@@ -32,6 +37,131 @@
 #define ANIM_TICK_PLAY_GAME_OVER   0x02u
 #define ANIM_TICK_PLAY_EXIT_DOOR   0x04u
 #define ANIM_TICK_NEED_ROOM_REDRAW 0x08u
+#define ANIM_TICK_HANDOFF_P1       0x10u
+
+/* Compact active-room monster visual snapshot (max 4 spawned per room; 8 gives 2x margin). */
+#define ANIM_MAX_VIS_MONSTERS 8u
+#define ANIM_MAX_EVENTS       8u
+
+typedef struct {
+    uint8_t slot;
+    uint8_t class_id;
+    uint8_t row;
+    uint8_t col;
+    uint8_t anim_state;
+    uint8_t anim_mask;
+} VisMonster;
+
+typedef struct {
+    uint8_t y;
+    uint8_t x;
+    uint8_t tile;
+    uint8_t attr;
+} AnimOamEntry;
+
+/* P2 spell/item animation kinds (g_item_anim.kind). */
+enum {
+    ITEM_ANIM_NONE           = 0u,
+    ITEM_ANIM_FIRE           = 1u, /* $03 Fire: 48t 4-sprite flame + 24t dmg + kill/fx */
+    ITEM_ANIM_FAIGAA         = 2u, /* $0E Faigaa: 72t 10-sprite 2x2 + N x 23t dmg */
+    ITEM_ANIM_CHANGE         = 3u, /* $13 Change: 32t poof + swap + 24t hold */
+    ITEM_ANIM_BOULDER        = 4u, /* $05 Boulder: cell redraw + 32t SCY/SCX shake */
+    ITEM_ANIM_LAMPLIT        = 5u, /* $0D Lamplit: Bank 2 $66E8 clockwise spiral reveal */
+    ITEM_ANIM_CLOAK          = 6u, /* $0A Cloak: 24t pause + 0x54 + 64f 60Hz VRAM morph */
+    ITEM_ANIM_FAIRY          = 7u, /* $14 Key on $22 Cage: exact 11-phase rescue + orbit */
+    ITEM_ANIM_FLIGHT         = 8u, /* $0C Flight: 0x4F + VBlank 3x3 reveal + handoff */
+    ITEM_ANIM_STAIRS         = 9u, /* $04 Stairs: 0x46 + VBlank cell redraw + handoff */
+    ITEM_ANIM_SPIRAL_DEATH   = 10u, /* Monster $5F96 light/dark death spiral after Fire */
+    ITEM_ANIM_SETTLE_HUD     = 11u  /* 1-tick $C108=1 monster-turn HUD portrait settle */
+};
+
+typedef struct {
+    uint8_t slot;
+    uint8_t damage;
+    uint8_t killed;
+} SpellHitEvent;
+
+/* Shared view-layer WRAM state accessed by Bank 0, Bank 16, and Bank 17. */
+typedef struct {
+    uint8_t    pre_active_room;
+    uint8_t    pre_floor;
+    uint8_t    pre_hp;
+    uint8_t    pre_poison;
+    uint8_t    pre_progress;
+    uint8_t    pre_complete;
+    uint8_t    pre_substate;
+    uint8_t    pre_pending_item;
+    uint8_t    pre_cursor_r;
+    uint8_t    pre_cursor_c;
+    uint8_t    pre_pr;
+    uint8_t    pre_pc;
+    uint8_t    pre_pf;
+    uint8_t    pre_buff;
+    uint8_t    pre_buff_turns;
+    uint16_t   pre_dark_xor;
+    uint16_t   pre_dark_rows[DUNGEON_ROOM_ROWS];
+    uint8_t    pre_room_tiles[DUNGEON_ROOM_ROWS][DUNGEON_ROOM_COLS];
+
+    /* Live visual state shared across P2 -> P1 handoff */
+    uint8_t    vis_hp;
+    uint8_t    vis_poison;
+    uint8_t    vis_progress;
+    uint8_t    vis_pr;
+    uint8_t    vis_pc;
+    uint8_t    vis_pf;
+    uint8_t    vis_fl_tens;
+    uint8_t    vis_fl_ones;
+    uint8_t    vis_mon_cnt;
+    VisMonster vis_mons[ANIM_MAX_VIS_MONSTERS];
+    uint8_t    pending_death;
+    uint8_t    pending_exit;
+    uint8_t    need_redraw;
+    uint8_t    oam_hi_water;
+} AnimSharedState;
+
+typedef struct {
+    uint8_t       kind;            /* ITEM_ANIM_* (0 = inactive) */
+    uint8_t       subphase;        /* ASM $C541 */
+    uint8_t       timer;           /* ASM $C542 / $C530 */
+    uint8_t       aux;             /* ASM $C543 */
+    uint8_t       orbit_rem;       /* ASM $C544 (121 or 151) */
+    uint8_t       vbl_sub;         /* 0/1 sub-frame for 30 Hz */
+    uint8_t       started;         /* 0 until first VBlank anchors last_vbl */
+    uint16_t      last_vbl;        /* sys_time clock lock */
+    uint8_t       target_r;
+    uint8_t       target_c;
+    uint8_t       fairy_y;
+    uint8_t       fairy_x;
+    uint8_t       fairy_flap;      /* ASM $C542 for Fairy wing flap */
+    uint8_t       had_monsters;    /* 1 if active room had monsters on Fairy unlock */
+    uint8_t       c23d_tile;       /* Change poof override ($70/$74, 0=normal) */
+    uint8_t       c23e_tile;       /* Fairy vanish poof override ($76..$70, 0=normal) */
+    uint8_t       cloak_vram_step; /* 0..64 60 Hz counter for Cloak $2229 */
+    uint8_t       hud_item_shown;  /* 1 while $C514 active-item icon ($AC..$AF) shown */
+    uint8_t       drop_pending;
+    uint8_t       drop_r;
+    uint8_t       drop_c;
+    uint8_t       drop_fp;
+    uint8_t       spiral_idx;      /* ASM $C252 */
+    uint8_t       spiral_rot;      /* ASM $C255 (starts 0xFF) */
+    uint8_t       spiral_limit;    /* ASM $C253 ($68 Lamplit, $0D Fairy) */
+    uint8_t       spiral_darken;   /* ASM $C258 (0=reveal, 1=darken) */
+    uint8_t       spiral_cr;       /* ASM $C256 center row */
+    uint8_t       spiral_cc;       /* ASM $C257 center col */
+    uint8_t       spiral_pend_ok;  /* 1 if precomputed 4-tile quad queued for VBlank LY=144 draw */
+    uint16_t      spiral_pend_addr;
+    uint8_t       spiral_pend_q[4];
+    uint16_t      vis_dark_rows[DUNGEON_ROOM_ROWS];
+
+    /* Captured during gb_core_step() via Bank 0 trampolines */
+    uint8_t       in_step;
+    uint8_t       used_menu_item;
+    uint8_t       spell_ev_cnt;
+    uint8_t       spell_ev_idx;
+    SpellHitEvent spell_ev[4];
+    uint8_t       post_change_cnt;
+    VisMonster    post_change_mons[ANIM_MAX_VIS_MONSTERS];
+} AnimItemState;
 
 /* Shared dungeon view VRAM/tile-anim state (defined in dungeon_view.c WRAM). */
 extern uint8_t  g_monster_vram_base[28];
@@ -46,33 +176,44 @@ extern uint8_t  g_dungeon_anim_tick;
 extern uint8_t  g_monster_anim_tick;
 extern uint16_t g_sprite_last_vbl;
 
-/* Exported animation-active flag & combat event queue in WRAM. */
-#define ANIM_MAX_EVENTS 8u
+/* Exported animation-active flag, OAM pipeline & shared state in WRAM. */
 extern uint8_t         g_anim_active;
 extern CombatAnimEvent g_anim_ev_buf[ANIM_MAX_EVENTS];
 extern uint8_t         g_anim_ev_cnt;
+extern AnimOamEntry    g_oam_next[40];
+extern AnimSharedState g_anim_sh;
+extern AnimItemState   g_item_anim;
 
-/* Exact ASM $C015/$C016/$C017 VBlank palette shadow registers (zero mid-frame tearing) */
-extern volatile uint8_t g_vbl_pal_dirty;
-extern volatile uint8_t g_vbl_bgp;
-extern volatile uint8_t g_vbl_obp0;
-extern volatile uint8_t g_vbl_obp1;
+/* Exact ASM $C015-$C01E VBlank palette, scroll & tear-free VRAM staging */
+extern volatile uint8_t  g_vbl_pal_dirty;
+extern volatile uint8_t  g_vbl_bgp;
+extern volatile uint8_t  g_vbl_obp0;
+extern volatile uint8_t  g_vbl_obp1;
+extern volatile uint8_t  g_vbl_scroll_dirty;
+extern volatile uint8_t  g_vbl_scy;
+extern volatile uint8_t  g_vbl_scx;
+extern volatile uint8_t  g_vbl_quad_cnt;
+extern volatile uint16_t g_vbl_quad_addr[2];
+extern volatile uint8_t  g_vbl_quad_q[8];
+extern volatile uint8_t  g_vbl_tile_defer;
+extern volatile uint8_t  g_vbl_tile_cnt;
+extern volatile uint16_t g_vbl_tile_dst[2];
+extern uint8_t          *volatile g_vbl_tile_src[2];
 void gb_vbl_sync_palettes(void);
 
-/* Bank-0 helpers exposed by dungeon_view.c for Bank 16 anim_gb.c. */
+/* Bank-0 helpers exposed by dungeon_view.c for Bank 16 & Bank 17. */
+void dv_get_cell_quad_dark(const GameModel *m, uint8_t r, uint8_t c, uint8_t force_dark, uint8_t out_q[4]);
+void dv_vram_draw_cell_dark(const GameModel *m, uint8_t r, uint8_t c, uint8_t force_dark);
 void dv_vram_draw_cell(const GameModel *m, uint8_t r, uint8_t c);
-void dv_prepare_dungeon_for_anim(
-    const GameModel *m,
-    uint8_t pre_room,
-    uint8_t pre_hp,
-    uint8_t pre_poison,
-    uint8_t pre_progress
-);
+void dv_prepare_dungeon_for_anim(const GameModel *m, uint8_t item_id);
+void gb_anim_step_tile_anim_once(void);
 
-/* Bank-0 combat telemetry hook passed to Bank 9 combat_monsters.c trampolines. */
+/* Bank-0 telemetry hooks called by Bank 9 trampolines in dungeon_view.c. */
 void gb_anim_record_combat_event(const CombatAnimEvent *ev, void *ctx);
 
 /* Bank-16 entrypoints (always invoke via Bank-0 wrappers in dungeon_view.c!). */
+void    anim_load_dungeon_vram_tiles(const GameModel *m);
+void    anim_load_spell_vfx_tiles(uint8_t item_id);
 void    anim_step_room_tile_anim_once(void);
 void    anim_step_room_tile_animations(void);
 void    anim_dungeon_update_sprites(const GameModel *m);
@@ -83,7 +224,18 @@ uint8_t anim_try_start(
     const CnEventBuffer *ebuf,
     uint8_t              prev_run_outcome
 );
+uint8_t anim_handoff_from_item(const GameModel *m);
 uint8_t anim_tick(const GameModel *m);
+
+/* Bank-17 entrypoints (always invoke via Bank-0 wrappers in dungeon_view.c!). */
+void    anim_items_snapshot_post_change(const GameModel *m);
+uint8_t anim_items_try_start(
+    const GameModel     *m,
+    const CnStepResult  *res,
+    const CnEventBuffer *ebuf,
+    uint8_t              prev_run_outcome
+);
+uint8_t anim_items_tick(const GameModel *m);
 
 /* Bank-0 trampolines in dungeon_view.c for main.c. */
 void    gb_anim_begin_step(const GameModel *m);

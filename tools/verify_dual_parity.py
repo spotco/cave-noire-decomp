@@ -645,7 +645,7 @@ def _c_tap_action(c: th.RomSession, layout: th.GameModelLayout, action: str) -> 
         acceptable_scenes=(0, 1, 10),
         acceptable_substates=(0, 1, 2, 3, 4, 5, 6, 7, 8, 9),
         min_ticks=3,
-        max_frames=900,
+        max_frames=1200,
         label=f"dual_c_{action}",
     )
 

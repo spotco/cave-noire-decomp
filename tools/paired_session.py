@@ -1469,7 +1469,7 @@ class PairedParitySession:
                         self.layout, self.anim_active_addr, min_frames=6
                     ),
                     hold_frames=4,
-                    max_frames=900,
+                    max_frames=1200,
                     post_settle_frames=2,
                     capture_sounds=False,
                 )

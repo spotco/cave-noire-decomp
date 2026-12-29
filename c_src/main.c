@@ -109,11 +109,11 @@ void main(void) {
             if (g_anim_active != 0u) {
                 uint8_t af = gb_anim_tick(&g_game);
                 if ((af & ANIM_TICK_DONE) != 0u) {
-                    if ((af & (ANIM_TICK_NEED_ROOM_REDRAW | ANIM_TICK_PLAY_EXIT_DOOR)) != 0u ||
+                    if ((af & ANIM_TICK_NEED_ROOM_REDRAW) != 0u ||
                         g_game.dungeon.run_outcome != RUN_ACTIVE ||
                         g_game.combat.substate != SUBSTATE_EXPLORE ||
                         (g_game.dungeon.view_dirty & VIEW_DIRTY_FLOOR) != 0u) {
-                        if ((af & (ANIM_TICK_NEED_ROOM_REDRAW | ANIM_TICK_PLAY_EXIT_DOOR)) != 0u) {
+                        if ((af & ANIM_TICK_NEED_ROOM_REDRAW) != 0u) {
                             g_game.dungeon.view_dirty |= VIEW_DIRTY_ROOM;
                         }
                         dungeon_view_sync(&g_game);
@@ -130,6 +130,11 @@ void main(void) {
                     if ((af & ANIM_TICK_PLAY_EXIT_DOOR) != 0u) {
                         gb_sound_play(SND_SFX_EXIT_APPEAR);
                         if (g_game.ui.bgm_muted == 0u) {
+                            /* Match ASM Jump_000_0c39_ExitDoorAppears ($0C48 -> $0C52):
+                             * 0x2D plays 1 tick (2 VBlanks) before 0x12 Exit Door BGM.
+                             */
+                            wait_vbl_done();
+                            wait_vbl_done();
                             gb_sound_play(SND_BGM_EXIT_DOOR);
                         }
                     }
@@ -230,7 +235,8 @@ void main(void) {
                         gb_anim_reset();
                         gb_menu_view_enter_scene(&g_game);
                         last_bg_scene = res.scene;
-                    } else if (gb_anim_try_start(&g_game, &res, &g_event_buf, prev_run_outcome) != 0u) {
+                    } else if (input != INPUT_NONE &&
+                               gb_anim_try_start(&g_game, &res, &g_event_buf, prev_run_outcome) != 0u) {
                         sprev.anim_active = 1u;
                     } else {
                         dungeon_view_sync(&g_game);
