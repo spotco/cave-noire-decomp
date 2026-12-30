@@ -104,6 +104,7 @@ static void intro_load_settled_title(void) {
     g_vbl_pal_dirty = 0u;
     g_vbl_tile_cnt  = 0u;
     enable_interrupts();
+    g_intro_anim.spiral_pend = 0u;
 
     core_lcd_off();
     core_clear_vram();

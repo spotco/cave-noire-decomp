@@ -89,6 +89,7 @@
 #define SND_SFX_BANNER_AV1       0x53u /* Hinako floor-entry / stairs jingle ($0902/$0B83) */
 #define SND_SFX_CLOAK            0x54u
 #define SND_SFX_LAMPLIT          0x55u
+#define SND_SFX_DARKEN           0x56u /* Monster death darken-room spiral (Bank 1 $5ADC) */
 #define SND_SFX_LOW_HP_1         0x57u
 #define SND_SFX_MENU_OK          0x59u /* Quest/Level/Confirm/CharSheet/Config OK */
 #define SND_SFX_LUCK_UP          0x5Au

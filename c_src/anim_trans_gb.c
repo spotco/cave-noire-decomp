@@ -625,6 +625,10 @@ uint8_t anim_trans_try_start(
         tr_begin_common(TRANS_ANIM_STAIRS_BANNER);
         g_trans_anim.aux1  = bgm_changed;
         tr_load_floor_banner(m->current_floor, 0xD0u);
+        if (g_anim_sh.pre_poison > 0u && m->stats.hp < g_anim_sh.pre_hp &&
+            m->stats.hp >= 1u && m->stats.hp <= 3u) {
+            gb_sound_play_low_hp(m->stats.hp);
+        }
         gb_sound_play((m->profile.avatar == 0u) ? SND_SFX_BANNER_AV0 : SND_SFX_BANNER_AV1);
         if (bgm_changed != 0u) {
             gb_sound_fade_out(0x28u); /* Exact Bank 0 $0B92: $C03D = $28 */
@@ -673,6 +677,10 @@ uint8_t anim_trans_try_start(
             }
             if (post_hp != g_anim_sh.pre_hp) {
                 tr_hud_write_two_digits(0x9A02u, post_hp);
+                if (g_anim_sh.pre_poison > 0u && post_hp < g_anim_sh.pre_hp &&
+                    post_hp >= 1u && post_hp <= 3u) {
+                    gb_sound_play_low_hp(post_hp);
+                }
             }
             if (post_p != g_anim_sh.pre_poison) {
                 tr_hud_write_center(0u, post_p);

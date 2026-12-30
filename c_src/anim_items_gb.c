@@ -625,18 +625,25 @@ static uint8_t finish_item_anim(const GameModel *m) {
      * portrait ($C108=1 -> $92..$95 unconditionally in ASM Jump_000_0bbf_InitGameState2,
      * verified live on both lit and dark 0-monster rooms) before returning to $8E..$91.
      */
-    item_flush_drop(m);
-    if (g_anim_sh.vis_hp != m->stats.hp) {
-        g_anim_sh.vis_hp = m->stats.hp;
-        item_hud_write_two_digits(0x9A02u, g_anim_sh.vis_hp);
-    }
+    /* Write HUD center portrait BEFORE item_flush_drop(m) so the 4 HUD tiles
+     * commit inside VBlank well before LY=128 (matching ITEM_ANIM_FIRE spiral path).
+     */
+    g_anim_sh.vis_poison = m->combat.poison_turns;
+    item_hud_write_center(2u, g_anim_sh.vis_poison);
     if (g_anim_sh.vis_progress != m->dungeon.quest_progress) {
         g_anim_sh.vis_progress = m->dungeon.quest_progress;
         item_hud_write_two_digits(0x9A25u, g_anim_sh.vis_progress);
     }
-    g_anim_sh.vis_poison = m->combat.poison_turns;
-    item_hud_write_center(2u, g_anim_sh.vis_poison);
+    if (g_anim_sh.vis_hp != m->stats.hp) {
+        g_anim_sh.vis_hp = m->stats.hp;
+        item_hud_write_two_digits(0x9A02u, g_anim_sh.vis_hp);
+    }
+    item_flush_drop(m);
     item_hud_write_buff_turns(m->combat.active_buff, m->combat.buff_turns);
+    if (g_anim_sh.pre_poison > 0u && m->stats.hp < g_anim_sh.pre_hp &&
+        m->stats.hp >= 1u && m->stats.hp <= 3u) {
+        gb_sound_play_low_hp(m->stats.hp);
+    }
 
     if (m->dungeon.active_room == g_anim_sh.pre_active_room &&
         g_anim_sh.pre_active_room >= 1u && g_anim_sh.pre_active_room <= m->dungeon.room_count) {
@@ -722,7 +729,6 @@ static uint8_t maybe_start_fire_death_spiral(const GameModel *m, uint8_t cr, uin
             if ((cur & (uint16_t)(~pre)) != 0u) became_dark = 1u;
         }
         if (became_lit != 0u) {
-            gb_sound_play(SND_SFX_LAMPLIT);
             init_spiral(cr, cc, 0x68u, 0u);
             g_item_anim.aux  |= 0x04u;
             g_item_anim.kind  = ITEM_ANIM_SPIRAL_DEATH;
@@ -730,12 +736,11 @@ static uint8_t maybe_start_fire_death_spiral(const GameModel *m, uint8_t cr, uin
             return 1u;
         }
         if (became_dark != 0u) {
-            gb_sound_play(0x56u);
             init_spiral(cr, cc, 0x68u, 1u);
             g_item_anim.aux  |= 0x04u;
             g_item_anim.kind  = ITEM_ANIM_SPIRAL_DEATH;
             g_item_anim.timer = 0u;
-            return 1u;
+            return 2u;
         }
     }
     return 0u;
@@ -990,6 +995,10 @@ uint8_t anim_items_try_start(
                     if (landed_crumble == 0u) {
                         for (c = 0u; c < DUNGEON_ROOM_COLS; c++) {
                             if (rm->tiles[r][c] != g_anim_sh.pre_room_tiles[r][c]) {
+                                if (g_anim_sh.pre_room_tiles[r][c] == TILE_CRUMBLED &&
+                                    (rm->tiles[r][c] == TILE_HOLE || rm->tiles[r][c] == TILE_PILLAR_BODY)) {
+                                    g_anim_sh.step_crumble_fx |= 0x01u;
+                                }
                                 dv_vram_draw_cell(m, r, c);
                                 g_anim_sh.pre_room_tiles[r][c] = rm->tiles[r][c];
                             }
@@ -1016,6 +1025,7 @@ uint8_t anim_items_try_start(
             dv_get_cell_quad_dark(m, nr, nc, 2u, g_item_anim.spiral_pend_q);
             g_item_anim.spiral_pend_ok   = 1u;
             g_anim_sh.pre_room_tiles[nr][nc] = TILE_CRUMBLED;
+            g_anim_sh.step_crumble_fx |= 0x04u;
             g_item_anim.subphase = 13u; /* Crumble path: f0=$AC, f1-2=$8E, f3=$92+$0F, f4=$92+move, f5=$8E */
         } else {
             g_item_anim.subphase = 3u;  /* Floor path: f0=$AC, f1-2=$92, f3=$8E, f4-5=$8E+move */
@@ -1336,24 +1346,48 @@ static uint8_t step_item_30hz(const GameModel *m) {
             uint8_t mc = (vidx != 0xFFu) ? g_anim_sh.vis_mons[vidx].col : g_item_anim.target_c;
             g_item_anim.hud_item_shown = 0u;
             if (sev->killed != 0u) {
-                commit_spell_kill(m, vidx, 1u);
-                if (maybe_start_fire_death_spiral(m, mr, mc) != 0u) {
-                    /* Match ASM $5AF2: fire 0x38 + 0x55/0x56 on f=144, write HUD
-                     * center + progress immediately (visible f=145 before LY=128),
-                     * and stage lit drop via VBlank quad (visible f=146).
-                     */
-                    item_hud_write_center(0u, g_anim_sh.vis_poison);
-                    if (m->quest.quest_type == QUEST_MONSTER && g_anim_sh.vis_progress < 99u) {
-                        g_anim_sh.vis_progress++;
+                if (vidx != 0xFFu) {
+                    g_item_anim.drop_r       = g_anim_sh.vis_mons[vidx].row;
+                    g_item_anim.drop_c       = g_anim_sh.vis_mons[vidx].col;
+                    g_item_anim.drop_fp      = cn_monster_footprint(g_anim_sh.vis_mons[vidx].class_id);
+                    g_item_anim.drop_pending = 1u;
+                    g_anim_sh.vis_mons[vidx].class_id = 0u;
+                }
+                {
+                    uint8_t sp_dir = maybe_start_fire_death_spiral(m, mr, mc);
+                    if (sp_dir != 0u) {
+                        /* Match ASM $5AF2: write HUD center + progress inside VBlank before LY=128,
+                         * fire 0x38 then 0x55/0x56 in exact ASM order, and stage lit drop.
+                         */
+                        item_hud_write_center(0u, g_anim_sh.vis_poison);
+                        if (m->quest.quest_type == QUEST_MONSTER && g_anim_sh.vis_progress < 99u) {
+                            g_anim_sh.vis_progress++;
+                            item_hud_write_two_digits(0x9A25u, g_anim_sh.vis_progress);
+                        }
+                        gb_sound_play(SND_SFX_MONSTER_KILL);
+                        gb_sound_play((sp_dir == 1u) ? SND_SFX_LAMPLIT : SND_SFX_DARKEN);
+                        item_flush_drop(m);
+                        return ANIM_TICK_RUNNING;
+                    }
+                }
+                /* Commit HUD center portrait + progress inside VBlank BEFORE 0x38 sound
+                 * dispatch (whose snd_unlock_bank_and_drain can push VRAM writes past LY=128),
+                 * while keeping 0x38 strictly BEFORE finish_item_anim's poison 0x6F.
+                 */
+                if (g_anim_ev_cnt == 0u && g_anim_sh.pending_death == 0u) {
+                    g_anim_sh.vis_poison = m->combat.poison_turns;
+                    item_hud_write_center(2u, g_anim_sh.vis_poison);
+                    if (g_anim_sh.vis_progress != m->dungeon.quest_progress) {
+                        g_anim_sh.vis_progress = m->dungeon.quest_progress;
                         item_hud_write_two_digits(0x9A25u, g_anim_sh.vis_progress);
                     }
-                    item_flush_drop(m);
-                    return ANIM_TICK_RUNNING;
+                    if (g_anim_sh.vis_hp != m->stats.hp) {
+                        g_anim_sh.vis_hp = m->stats.hp;
+                        item_hud_write_two_digits(0x9A02u, g_anim_sh.vis_hp);
+                    }
                 }
-                if (m->quest.quest_type == QUEST_MONSTER && g_anim_sh.vis_progress < 99u) {
-                    g_anim_sh.vis_progress++;
-                    item_hud_write_two_digits(0x9A25u, g_anim_sh.vis_progress);
-                }
+                gb_sound_play(SND_SFX_MONSTER_KILL);
+                return finish_item_anim(m);
             }
             return finish_item_anim(m);
         }

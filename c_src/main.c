@@ -230,10 +230,10 @@ void main(void) {
             {
                 uint8_t do_snd = (uint8_t)(
                     res.scene_changed != 0u ||
-                    g_event_buf.count != 0u ||
                     input != INPUT_NONE ||
                     g_game.ui.bgm_muted != sprev.prev_bgm_muted ||
-                    g_game.ui.loadout_revealed != sprev.prev_loadout_revealed
+                    g_game.ui.loadout_revealed != sprev.prev_loadout_revealed ||
+                    (res.prev_scene != SCENE_DUNGEON && g_event_buf.count != 0u)
                 );
 
                 /* Render/enter new screen FIRST (with LCD off/on if needed), then

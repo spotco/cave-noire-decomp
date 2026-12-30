@@ -845,7 +845,25 @@ static uint8_t advance_next_event(const GameModel *m) {
     /* Animation sequence completely finished! Sync buff HUD tiles (and any
      * non-combat HUD deltas like pre-combat poison re-poisoning or Fairy Rescue)
      * in VBlank so settled HUD is always 100% exact without an LCD-off flash.
+     * Exact Bank 0 $0B46 -> $3734 -> Bank 1 $5BC5: if poison dropped HP into 1..3
+     * and no monster hit dealt damage (which already fired low-HP in APHASE_MON_COMMIT),
+     * play 0x57/0x6E/0x6F now (matching ASM Melee Kill 0x38 + 0x6F on same tick).
      */
+    if (g_pre_poison > 0u && m->stats.hp < g_pre_hp &&
+        m->stats.hp >= 1u && m->stats.hp <= 3u) {
+        uint8_t k, mon_dealt_dmg = 0u;
+        for (k = 0u; k < g_anim_ev_cnt; k++) {
+            if (g_anim_ev_buf[k].actor_kind == COMBAT_ANIM_ACTOR_MONSTER &&
+                g_anim_ev_buf[k].damage > 0u &&
+                g_anim_ev_buf[k].damage != COMBAT_DAMAGE_POISON) {
+                mon_dealt_dmg = 1u;
+                break;
+            }
+        }
+        if (mon_dealt_dmg == 0u) {
+            gb_sound_play_low_hp(m->stats.hp);
+        }
+    }
     if (g_vis_hp != m->stats.hp) {
         g_vis_hp = m->stats.hp;
         hud_vram_write_two_digits(0x9A02u, g_vis_hp);
@@ -936,6 +954,7 @@ void anim_begin_step(const GameModel *m, uint8_t input) {
     g_pre_complete             = m->dungeon.quest_complete;
     g_anim_sh.pre_is_dark      = m->dungeon.is_dark_floor;
     g_anim_sh.hide_player_on_death = 0u;
+    g_anim_sh.step_crumble_fx  = 0u;
     g_anim_sh.pre_substate     = m->combat.substate;
     g_anim_sh.pre_popup_kind   = m->combat.popup_kind;
     g_anim_sh.pre_pending_item = m->combat.pending_item_id;
@@ -1102,6 +1121,13 @@ uint8_t anim_try_start(
                     uint8_t ov_dirty = (uint8_t)(has_chest_open != 0u && (nt & DUNGEON_OVERLAY_FLAG) != 0u);
                     if ((nt != g_pre_room_tiles[r][c] || ov_dirty != 0u) &&
                         !is_deferred_kill_drop_cell(r, c)) {
+                        if (g_pre_room_tiles[r][c] == TILE_CRUMBLED &&
+                            (nt == TILE_HOLE || nt == TILE_PILLAR_BODY)) {
+                            g_anim_sh.step_crumble_fx |= 0x01u;
+                        } else if (g_pre_room_tiles[r][c] == TILE_CRUMBLE &&
+                                   nt == TILE_CRUMBLED) {
+                            g_anim_sh.step_crumble_fx |= 0x02u;
+                        }
                         dv_vram_draw_cell(m, r, c);
                         g_pre_room_tiles[r][c] = nt;
                     }
@@ -1268,9 +1294,18 @@ static uint8_t step_anim_30hz(const GameModel *m) {
                     g_drop_fp      = cn_monster_footprint(g_vis_mons[vidx].class_id);
                     g_drop_pending = 1u;
                     g_vis_mons[vidx].class_id = 0u;
-                    /* Light/dark death effects ($5F96) modify dark_rows across the room */
+                    /* Light/dark death effects ($5F96 / Bank 1 $5AD3/$5ADE) modify dark_rows */
                     if (compute_dark_xor(m) != g_pre_dark_xor) {
+                        uint16_t dark_or = 0u;
+                        uint8_t dr;
+                        if (m->dungeon.active_room >= 1u && m->dungeon.active_room <= m->dungeon.room_count) {
+                            const DungeonRoom *drm = &m->dungeon.rooms[m->dungeon.active_room - 1u];
+                            for (dr = 0u; dr < DUNGEON_ROOM_ROWS; dr++) {
+                                dark_or |= drm->dark_rows[dr];
+                            }
+                        }
                         g_need_redraw = 1u;
+                        gb_sound_play((dark_or == 0u) ? SND_SFX_LAMPLIT : SND_SFX_DARKEN);
                     }
                 }
                 if (m->quest.quest_type == QUEST_MONSTER && g_vis_progress < 99u) {

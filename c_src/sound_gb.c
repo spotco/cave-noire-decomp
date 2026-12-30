@@ -19,6 +19,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "sound_gb.h"
+#include "anim_gb.h"
 
 typedef struct {
     uint8_t  id;               /* +$80: active sound ID (0 = inactive) */
@@ -89,6 +90,7 @@ static uint8_t g_fade_cnt;      /* $D0DA: ticks elapsed in current fade step */
 static uint8_t g_fade_step;     /* $D0DB: fade attenuation step (0..5) */
 static uint8_t g_delayed_sfx;   /* Deferred SFX ID (for simultaneous combat retal) */
 static uint8_t g_delayed_ticks; /* 64 Hz ticks until g_delayed_sfx fires */
+static uint8_t g_crumble_idx;   /* 0..79 flat index of active $0F tile, or 0xFF if none */
 
 /* Fast pointer table avoids 16-bit software multiply for g_ch[ci] in 64 Hz ISR */
 static SndChan * const CH_PTR[7] = {
@@ -314,6 +316,7 @@ void sound_driver_init(void) {
     g_fade_step     = 0u;
     g_delayed_sfx   = 0u;
     g_delayed_ticks = 0u;
+    g_crumble_idx   = 0xFFu;
     NR52_REG = 0x80u;
     NR51_REG = 0xFFu;
     NR50_REG = 0x77u;
@@ -1073,6 +1076,7 @@ uint8_t sound_dispatch_step(
     uint8_t has_monster_atk   = 0u;
     uint8_t has_player_died   = 0u;
     uint8_t has_quest_cleared = 0u;
+    uint8_t moved_onto_water  = 0u;
 
     /* 1. Scene transitions & menu audio */
     if (res->scene_changed != 0u) {
@@ -1250,9 +1254,7 @@ uint8_t sound_dispatch_step(
                         .tiles[m->dungeon.player_row][m->dungeon.player_col]
                     : 0u;
                 if (cur_tile == 0x13u) {
-                    sound_driver_play(SND_SFX_WATER);
-                } else if (cur_tile == TILE_CRUMBLED && prev->prev_tile == TILE_CRUMBLE) {
-                    sound_driver_play(SND_SFX_CRUMBLE);
+                    moved_onto_water = 1u;
                 }
                 break;
             }
@@ -1302,17 +1304,15 @@ uint8_t sound_dispatch_step(
                 sound_driver_play(SND_SFX_GOLD);
                 break;
             case CN_EV_ITEM_PICKED_UP:
-                /* Exact ASM: 0x36/0x37 plays ONLY when opening POPUP_PICKUP_ITEM,
-                 * NOT when confirming POPUP_PICKUP_ITEM -> POPUP_STAT!
+                /* Exact ASM Bank 1 $5071-$509F: POPUP_PICKUP_ITEM always plays 0x37
+                 * (equip >= $18, Q3 Orb $07, Q4 Key $14) or 0x36 (all other items,
+                 * including HP-Up $12 & Luck $06 — whose 0x65/0x5A SFX play on the
+                 * subsequent POPUP_STAT roll-up at Bank 1 $5DF6 in anim_trans_gb.c).
                  */
                 if (prev->prev_substate != SUBSTATE_POPUP) {
-                    if (ev->a == ITEM_HP_UP) {
-                        if (prev->anim_active == 0u) sound_driver_play(SND_SFX_HP_UP);
-                    } else if (ev->a == ITEM_LUCK) {
-                        if (prev->anim_active == 0u) sound_driver_play(SND_SFX_LUCK_UP);
-                    } else if (ev->a >= ITEM_SWORD_1 ||
-                               (m->quest.quest_type == QUEST_ORB && ev->a == ITEM_ORB) ||
-                               (m->quest.quest_type == QUEST_FAIRY && ev->a == ITEM_KEY)) {
+                    if (ev->a >= ITEM_SWORD_1 ||
+                        (m->quest.quest_type == QUEST_ORB && ev->a == ITEM_ORB) ||
+                        (m->quest.quest_type == QUEST_FAIRY && ev->a == ITEM_KEY)) {
                         sound_driver_play(SND_SFX_PICKUP_RARE);
                     } else {
                         sound_driver_play(SND_SFX_PICKUP_ITEM);
@@ -1403,6 +1403,115 @@ uint8_t sound_dispatch_step(
             default:
                 break;
         }
+    }
+
+    /* 4. Exact ASM Bank 1 $6937 ($1F->$0F 0x45), Bank 0 $0CF3 ($0F->$0E/$1E 0x41),
+     *    and Bank 0 $362D (shallow water $13 0x40):
+     *    Detect actual active-room tile transitions (catching TARGET_ADJ deferred
+     *    collapse and Flight off $0F in addition to EXPLORE walks) and separate
+     *    same-step CH4 overlaps ($0F->$13 and $0F->$1F) by 20 ticks matching ASM!
+     */
+    if (res->scene != SCENE_DUNGEON) {
+        g_crumble_idx = 0xFFu;
+    } else if (res->prev_scene == SCENE_DUNGEON && input != INPUT_NONE) {
+        uint8_t is_flight = (uint8_t)(
+            prev->anim_active != 0u &&
+            prev->prev_substate == SUBSTATE_AIM_CURSOR &&
+            prev->prev_pending_item_id == ITEM_FLIGHT
+        );
+        uint8_t cfx = g_anim_sh.step_crumble_fx;
+        uint8_t new_crack_idx = 0xFFu;
+        if (m->current_floor == g_anim_sh.pre_floor &&
+            g_anim_sh.pre_active_room >= 1u &&
+            g_anim_sh.pre_active_room <= m->dungeon.room_count) {
+            const DungeonRoom *prm = &m->dungeon.rooms[g_anim_sh.pre_active_room - 1u];
+            /* O(1) check for $0F->$0E/$1E collapse via tracked $0F index or prev_tile */
+            if (g_crumble_idx < (uint8_t)(DUNGEON_ROOM_ROWS * DUNGEON_ROOM_COLS)) {
+                uint8_t nt = (&prm->tiles[0][0])[g_crumble_idx];
+                if (nt == TILE_HOLE || nt == TILE_PILLAR_BODY) {
+                    cfx |= 0x01u;
+                    g_crumble_idx = 0xFFu;
+                } else if (nt != TILE_CRUMBLED) {
+                    g_crumble_idx = 0xFFu;
+                }
+            }
+            if ((cfx & 0x01u) == 0u &&
+                prev->prev_tile == TILE_CRUMBLED &&
+                has_hole == 0u &&
+                g_anim_sh.pre_pr < DUNGEON_ROOM_ROWS &&
+                g_anim_sh.pre_pc < DUNGEON_ROOM_COLS) {
+                uint8_t nt = prm->tiles[g_anim_sh.pre_pr][g_anim_sh.pre_pc];
+                if (nt == TILE_HOLE || nt == TILE_PILLAR_BODY) {
+                    cfx |= 0x01u;
+                }
+            }
+            /* O(1) check for $1F->$0F crack at player's current cell (or Flight onto $1F) */
+            if (m->dungeon.active_room == g_anim_sh.pre_active_room &&
+                m->dungeon.player_row < DUNGEON_ROOM_ROWS &&
+                m->dungeon.player_col < DUNGEON_ROOM_COLS) {
+                uint8_t pr = m->dungeon.player_row;
+                uint8_t pc = m->dungeon.player_col;
+                if ((cfx & 0x04u) != 0u) {
+                    new_crack_idx = (uint8_t)(pr * DUNGEON_ROOM_COLS + pc);
+                } else if (is_flight == 0u &&
+                           ((cfx & 0x02u) != 0u ||
+                            (g_anim_sh.pre_room_tiles[pr][pc] == TILE_CRUMBLE &&
+                             prm->tiles[pr][pc] == TILE_CRUMBLED))) {
+                    cfx |= 0x02u;
+                    new_crack_idx = (uint8_t)(pr * DUNGEON_ROOM_COLS + pc);
+                }
+            }
+        } else {
+            g_crumble_idx = 0xFFu;
+        }
+        if (new_crack_idx != 0xFFu) {
+            g_crumble_idx = new_crack_idx;
+        }
+        {
+            uint8_t did_collapse = (uint8_t)((cfx & 0x01u) != 0u && has_hole == 0u);
+            uint8_t did_crack    = (uint8_t)((cfx & 0x02u) != 0u && is_flight == 0u);
+
+            if (moved_onto_water != 0u && did_collapse != 0u) {
+                /* ASM: $362D 0x40 on step, then $0CF3 0x41 at +20f */
+                sound_driver_play(SND_SFX_WATER);
+                g_delayed_sfx   = SND_SFX_CRUMBLE;
+                g_delayed_ticks = 20u;
+            } else if (did_collapse != 0u && did_crack != 0u) {
+                /* ASM: $0CF3 0x41 first, then $6937 0x45 at +20f */
+                sound_driver_play(SND_SFX_CRUMBLE);
+                g_delayed_sfx   = SND_SFX_HOLE;
+                g_delayed_ticks = 20u;
+            } else {
+                if (moved_onto_water != 0u) {
+                    sound_driver_play(SND_SFX_WATER);
+                }
+                if (did_collapse != 0u) {
+                    if (is_flight != 0u || (prev->anim_active != 0u && has_player_attack != 0u)) {
+                        g_delayed_sfx   = SND_SFX_CRUMBLE;
+                        g_delayed_ticks = 20u;
+                    } else {
+                        sound_driver_play(SND_SFX_CRUMBLE);
+                    }
+                }
+                if (did_crack != 0u) {
+                    sound_driver_play(SND_SFX_HOLE);
+                }
+            }
+        }
+    }
+
+    /* 5. Exact ASM Bank 0 $0B46 -> $3734 -> Bank 1 $5BA3/$5BC5:
+     *    Poison tick in EXPLORE that drops HP to 1..3 triggers 0x57/0x6E/0x6F.
+     */
+    if (res->scene == SCENE_DUNGEON &&
+        res->turn_advanced != 0u &&
+        prev->anim_active == 0u &&
+        has_player_died == 0u &&
+        has_monster_atk == 0u &&
+        g_anim_sh.pre_poison > 0u &&
+        m->stats.hp < g_anim_sh.pre_hp &&
+        m->stats.hp >= 1u && m->stats.hp <= 3u) {
+        sound_play_low_hp_sfx(m->stats.hp);
     }
     return 0u;
 }

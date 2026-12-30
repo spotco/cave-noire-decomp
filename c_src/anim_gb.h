@@ -148,6 +148,7 @@ typedef struct {
     uint8_t    pre_buff;
     uint8_t    pre_buff_turns;
     uint8_t    hide_player_on_death;
+    uint8_t    step_crumble_fx; /* bit0: $0F->$0E/$1E collapse, bit1: $1F->$0F crack, bit2: Flight->$1F */
     uint8_t    pre_vbl;
     uint16_t   pre_dark_xor;
     uint16_t   pre_dark_rows[DUNGEON_ROOM_ROWS];

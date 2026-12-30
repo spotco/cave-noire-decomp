@@ -44,6 +44,17 @@ Scenarios:
       return, plus mandatory disposable-ROM live fade-disable negative control
       (`audio_mut_disable_live_fade`: replacing `gb_sound_fade_out(0x04u)` with a
       direct `SND_STOP_BGM` cut FAILS the progressive mid-fade detector).
+  A7. P7 Final Cutscene Audio Parity Sweep (Full Waveform + APU-Timeline + NCs):
+      Cutscene BGM/Fanfares at 64 Hz (`compare_bgm_traces`): Fairy Rescue (0x1D),
+      All-4 L6/L10 Sky Fanfares (0x27 & 0x2B waveform + L7-L9 0x28..0x2A live IDs),
+      All-4 L6/L10 Certificate Fanfares (0x24 & 0x23), Ending Staff Roll BGM (0x22),
+      and Staff Roll Fin Fanfare (0x18).
+      Cutscene & ROM-Audit SFX (`compare_sfx_traces`): Fairy Monster Vanish (0x67),
+      Crest Shrine Placement (0x62), ALL 3 Low-HP chimes individually (0x57/0x6E/0x6F),
+      HP-Up ($12) Pickup -> Stat sequence (0x36 -> 0x65), Crumble Crack (0x45) &
+      Walk-Off Collapse (0x41), Melee Kill Darken fx=2 (0x56), plus 5 P7 Cutscene
+      Audio Negative Controls (0x22 vs 0x18, 0x27 vs 0x2B, 0x57 vs 0x6F, 0x62 vs 0x67,
+      and muted silence vs 0x22).
 
 Usage:
     python tools/verify_audio_parity.py
@@ -2984,6 +2995,690 @@ def main() -> int:
                 (False, True, True, True),
                 str(mut_gof),
             )
+
+    # -----------------------------------------------------------------------
+    # A7. P7 Final Cutscene Audio Parity Sweep (Waveform + APU-Timeline + NCs)
+    # -----------------------------------------------------------------------
+    print("\n=== A7: P7 Final Cutscene Audio Parity Sweep (Waveform + APU-Timeline + NCs) ===")
+    with rec.scenario("a7_p7_cutscene_audio_sweep", mandatory=True, min_assertions=26):
+        # A7-1a. Fairy Rescue BGM (0x1D, Bank 1 $42A7) — 115f pure un-faded orbit capture
+        def _setup_fairy_key(pb: PyBoy, is_asm: bool, *, keep_monster: bool, mute: bool) -> None:
+            if mute:
+                _mute_bgm_via_pause(pb)
+            if not keep_monster:
+                _clear_monsters(pb, layout, is_asm)
+            if is_asm:
+                pr, pc = pb.memory[0xC503], pb.memory[0xC504]
+                tbase = pb.memory[0x2047 + 2] | (pb.memory[0x2047 + 3] << 8)
+                pb.memory[tbase + (pr - 1) * 32 + pc] = 0x22
+                pb.memory[0xC140] = 0x14
+                pb.memory[0xC16F] = 0
+                if keep_monster:
+                    # Ensure at least 1 active monster in room 1 (away from cage) for 0x67 vanish
+                    pb.memory[0xC5C0 + 0] = 2
+                    pb.memory[0xC5C0 + 1] = 1
+                    pb.memory[0xC5C0 + 2] = 1
+                    pb.memory[0xC5C0 + 3] = 1
+                    pb.memory[0xC5C0 + 6] = 10
+            else:
+                pr = pb.memory[layout.addr("dungeon.player_row")]
+                pc = pb.memory[layout.addr("dungeon.player_col")]
+                pb.memory[layout.room_field_addr(0, "tiles") + (pr - 1) * 10 + pc] = 0x22
+                pb.memory[layout.addr("inventory")] = 0x14
+                pb.memory[layout.addr("dungeon.quest_progress")] = 0
+                if keep_monster:
+                    pb.memory[layout.monster_field_addr(0, "class_id")] = 2
+                    pb.memory[layout.monster_field_addr(0, "room_id")] = 1
+                    pb.memory[layout.monster_field_addr(0, "row")] = 1
+                    pb.memory[layout.monster_field_addr(0, "col")] = 1
+                    pb.memory[layout.monster_field_addr(0, "hp")] = 10
+            _tap_pb(pb, "a", 5, 22)
+            _tap_pb(pb, "a", 5, 22)
+            _tap_pb(pb, "a", 5, 22)
+            _tap_pb(pb, "up", 5, 16)
+
+        a_1d, _ = _capture_on_hook(
+            th.ASM_ROM_PATH, asm_q4_st, True, c_play_addr, {0x1D},
+            lambda pb: _setup_fairy_key(pb, True, keep_monster=False, mute=False),
+            "a", 115, max_wait=500,
+        )
+        c_1d, _ = _capture_on_hook(
+            th.C_ROM_PATH, c_q4_st, False, c_play_addr, {0x1D},
+            lambda pb: _setup_fairy_key(pb, False, keep_monster=False, mute=False),
+            "a", 115, max_wait=500,
+        )
+        ok_1d, m_1d = compare_bgm_traces(a_1d, c_1d)
+        rec.equiv("A7-1a Fairy Rescue BGM (0x1D): 64Hz tempo, channels & waveform match ASM", ok_1d, True, str(m_1d))
+
+        # A7-1b. Fairy Monster Vanish Poof SFX (0x67, Bank 1 $425F) — BGM muted, isolated
+        a_67, _ = _capture_on_hook(
+            th.ASM_ROM_PATH, asm_q4_st, True, c_play_addr, {0x67},
+            lambda pb: _setup_fairy_key(pb, True, keep_monster=True, mute=True),
+            "a", 40, max_wait=400,
+        )
+        c_67, _ = _capture_on_hook(
+            th.C_ROM_PATH, c_q4_st, False, c_play_addr, {0x67},
+            lambda pb: _setup_fairy_key(pb, False, keep_monster=True, mute=True),
+            "a", 40, max_wait=400,
+        )
+        ok_67, m_67 = compare_sfx_traces(a_67, c_67)
+        rec.equiv("A7-1b Fairy Monster Vanish SFX (0x67): channel, duration, reg-sig & waveform match ASM", ok_67, True, str(m_67))
+
+        # Helper to prepare an All-4 Q4 Clear at level L (6..10) on ASM or C
+        def _prep_all4_q4(pb: PyBoy, is_asm: bool, level: int) -> None:
+            _clear_monsters(pb, layout, is_asm)
+            if is_asm:
+                pr, pc = pb.memory[0xC503], pb.memory[0xC504]
+                tbase = pb.memory[0x2047 + 2] | (pb.memory[0x2047 + 3] << 8)
+                pb.memory[0xC101] = 4
+                pb.memory[0xC102] = level
+                for i in range(3):
+                    pb.memory[0xC160 + i] = level + 1
+                pb.memory[0xC103] = 2
+                pb.memory[0xC16F] = 3
+                pb.memory[tbase + pr * 32 + pc] = 0x11
+            else:
+                rid = pb.memory[layout.addr("dungeon.active_room")]
+                pr = pb.memory[layout.addr("dungeon.player_row")]
+                pc = pb.memory[layout.addr("dungeon.player_col")]
+                croom = layout.room_field_addr(rid - 1, "tiles")
+                pb.memory[layout.addr("quest.quest_type")] = 4
+                pb.memory[layout.addr("quest.quest_level")] = level
+                for i in range(3):
+                    pb.memory[layout.addr("quest.unlocked_level") + i] = level + 1
+                pb.memory[layout.addr("dungeon.quest_complete")] = 1
+                pb.memory[layout.addr("dungeon.quest_progress")] = 3
+                pb.memory[croom + pr * 10 + pc] = 0x11
+
+        # A7-2a..2c. Single live All-4 L6 clear capturing 0x27 (Sky Fanfare), 0x24 (L6 Cert), & 0x62 (Crest Shrine)
+        def _capture_l6_all4_suite(rom_path: Path, st_bytes: bytes, is_asm: bool) -> dict[str, AudioTrace]:
+            pb = _open_audio_pb(rom_path)
+            try:
+                pb.load_state(io.BytesIO(st_bytes))
+                _prep_all4_q4(pb, is_asm, 6)
+                out: dict[str, AudioTrace] = {}
+                # 1. Capture 0x27 L6 Sky Fanfare (180f from hook onset)
+                h27 = _register_sound_trigger_hook(pb, is_asm, c_play_addr, {0x27})
+                pb.button_press("a")
+                for k in range(350):
+                    if k == 4:
+                        pb.button_release("a")
+                    pb.tick(1, False)
+                    if h27:
+                        break
+                if not h27:
+                    raise RuntimeError(f"Did not observe 0x27 L6 Sky Fanfare on {rom_path.name}")
+                _deregister_sound_trigger_hook(pb, is_asm, c_play_addr)
+                out["0x27"] = capture_audio_trace(pb, 180)
+                # 2. Advance to settled Quest Clear -> press A -> capture 0x24 L6 Cert Fanfare (240f)
+                for _ in range(1100):
+                    pb.tick(1, False)
+                    if is_asm:
+                        if pb.memory[0xC008] == 9 and pb.memory[0xC009] == 4:
+                            break
+                    else:
+                        if pb.memory[layout.addr("dungeon.run_outcome")] == 2 and pb.memory[layout.anim_active_addr] == 0:
+                            break
+                pb.tick(15, False)
+                h24 = _register_sound_trigger_hook(pb, is_asm, c_play_addr, {0x24})
+                pb.button_press("a")
+                for k in range(120):
+                    if k == 4:
+                        pb.button_release("a")
+                    pb.tick(1, False)
+                    if h24:
+                        break
+                if not h24:
+                    raise RuntimeError(f"Did not observe 0x24 L6 Cert Fanfare on {rom_path.name}")
+                _deregister_sound_trigger_hook(pb, is_asm, c_play_addr)
+                out["0x24"] = capture_audio_trace(pb, 240)
+                # 3. Fast-fade 0x24 to total silence so Crest Shrine 0x62 SFX is 100% isolated!
+                if is_asm:
+                    pb.memory[0xC03D] = 1
+                else:
+                    pb.memory[c_fade_addr] = 1
+                pb.tick(20, False)
+                # A (Cert -> Crest Presentation) -> A (Crest Presentation -> Crest Shrine -> 0x62!)
+                _tap_pb(pb, "a", 5, 20)
+                h62 = _register_sound_trigger_hook(pb, is_asm, c_play_addr, {0x62})
+                pb.button_press("a")
+                for k in range(160):
+                    if k == 4:
+                        pb.button_release("a")
+                    pb.tick(1, False)
+                    if h62:
+                        break
+                if not h62:
+                    raise RuntimeError(f"Did not observe 0x62 Crest Shrine SFX on {rom_path.name}")
+                _deregister_sound_trigger_hook(pb, is_asm, c_play_addr)
+                out["0x62"] = capture_audio_trace(pb, 45)
+                return out
+            finally:
+                pb.stop(save=False)
+
+        a_l6 = _capture_l6_all4_suite(th.ASM_ROM_PATH, asm_f1_st, True)
+        c_l6 = _capture_l6_all4_suite(th.C_ROM_PATH, c_f1_st, False)
+        ok_27, m_27 = compare_bgm_traces(a_l6["0x27"], c_l6["0x27"])
+        rec.equiv("A7-2a All-4 L6 Sky Fanfare (0x27): 64Hz tempo, channels & waveform match ASM", ok_27, True, str(m_27))
+        ok_24, m_24 = compare_bgm_traces(a_l6["0x24"], c_l6["0x24"])
+        rec.equiv("A7-2b All-4 L6 Cert Fanfare (0x24): 64Hz tempo, channels & waveform match ASM", ok_24, True, str(m_24))
+        ok_62, m_62 = compare_sfx_traces(a_l6["0x62"], c_l6["0x62"])
+        rec.equiv("A7-2c Crest Shrine Placement SFX (0x62): channel, duration, reg-sig & waveform match ASM", ok_62, True, str(m_62))
+
+        # A7-2d. All-4 L7/L8/L9 Sky Fanfares (0x28, 0x29, 0x2A): live trigger IDs, channels & waveform parity
+        l79_ok = True
+        l79_info: dict[str, Any] = {}
+        for lvl, sid in ((7, 0x28), (8, 0x29), (9, 0x2A)):
+            a_sk, ida_sk = _capture_on_hook(
+                th.ASM_ROM_PATH, asm_f1_st, True, c_play_addr, {sid},
+                lambda pb, lv=lvl: _prep_all4_q4(pb, True, lv),
+                "a", 120, max_wait=350,
+            )
+            c_sk, idc_sk = _capture_on_hook(
+                th.C_ROM_PATH, c_f1_st, False, c_play_addr, {sid},
+                lambda pb, lv=lvl: _prep_all4_q4(pb, False, lv),
+                "a", 120, max_wait=350,
+            )
+            ok_sk, m_sk = compare_bgm_traces(a_sk, c_sk)
+            l79_ok = l79_ok and ok_sk and (ida_sk == sid) and (idc_sk == sid)
+            l79_info[f"L{lvl}_0x{sid:02X}"] = {"ok": ok_sk, "env_corr": m_sk["env_corr"], "l1": m_sk["l1_sim"], "ch": m_sk["c_ch"]}
+        rec.equiv(
+            "A7-2d All-4 L7/L8/L9 Sky Fanfares (0x28/0x29/0x2A): live triggers, 64Hz tempo & waveform match ASM",
+            l79_ok,
+            True,
+            str(l79_info),
+        )
+
+        # A7-2e..2h. Single live All-4 L10 Master Clear capturing 0x2B (Sky), 0x23 (Cert), 0x22 (Ending BGM), 0x18 (Fin)
+        def _capture_l10_ending_suite(rom_path: Path, st_bytes: bytes, is_asm: bool) -> dict[str, AudioTrace]:
+            pb = _open_audio_pb(rom_path)
+            try:
+                pb.load_state(io.BytesIO(st_bytes))
+                _prep_all4_q4(pb, is_asm, 10)
+                out: dict[str, AudioTrace] = {}
+                # 1. Capture 0x2B L10 Sky Fanfare (180f)
+                h2b = _register_sound_trigger_hook(pb, is_asm, c_play_addr, {0x2B})
+                pb.button_press("a")
+                for k in range(350):
+                    if k == 4:
+                        pb.button_release("a")
+                    pb.tick(1, False)
+                    if h2b:
+                        break
+                if not h2b:
+                    raise RuntimeError(f"Did not observe 0x2B L10 Sky Fanfare on {rom_path.name}")
+                _deregister_sound_trigger_hook(pb, is_asm, c_play_addr)
+                out["0x2B"] = capture_audio_trace(pb, 180)
+                # 2. Advance to settled Quest Clear -> A -> capture 0x23 L10 Cert Fanfare (180f)
+                for _ in range(1100):
+                    pb.tick(1, False)
+                    if is_asm:
+                        if pb.memory[0xC008] == 9 and pb.memory[0xC009] == 4:
+                            break
+                    else:
+                        if pb.memory[layout.addr("dungeon.run_outcome")] == 2 and pb.memory[layout.anim_active_addr] == 0:
+                            break
+                pb.tick(15, False)
+                h23 = _register_sound_trigger_hook(pb, is_asm, c_play_addr, {0x23})
+                pb.button_press("a")
+                for k in range(120):
+                    if k == 4:
+                        pb.button_release("a")
+                    pb.tick(1, False)
+                    if h23:
+                        break
+                if not h23:
+                    raise RuntimeError(f"Did not observe 0x23 L10 Cert Fanfare on {rom_path.name}")
+                _deregister_sound_trigger_hook(pb, is_asm, c_play_addr)
+                out["0x23"] = capture_audio_trace(pb, 180)
+                # 3. Advance Crest -> Shrine -> Flash -> Ending Walk-Down -> capture 0x22 Ending BGM (180f)
+                _tap_pb(pb, "a", 5, 15)
+                _tap_pb(pb, "a", 5, 110)
+                h22 = _register_sound_trigger_hook(pb, is_asm, c_play_addr, {0x22})
+                pb.button_press("a")
+                for k in range(1400):
+                    if k == 4:
+                        pb.button_release("a")
+                    pb.tick(1, False)
+                    if h22:
+                        break
+                if not h22:
+                    raise RuntimeError(f"Did not observe 0x22 Ending Staff Roll BGM on {rom_path.name}")
+                _deregister_sound_trigger_hook(pb, is_asm, c_play_addr)
+                out["0x22"] = capture_audio_trace(pb, 180)
+                # 4. Run Staff Roll to hero exit Y==$40 -> capture 0x18 Fin Fanfare (180f)
+                h18 = _register_sound_trigger_hook(pb, is_asm, c_play_addr, {0x18})
+                for _ in range(7200):
+                    pb.tick(1, False)
+                    if h18:
+                        break
+                if not h18:
+                    raise RuntimeError(f"Did not observe 0x18 Staff Roll Fin Fanfare on {rom_path.name}")
+                _deregister_sound_trigger_hook(pb, is_asm, c_play_addr)
+                out["0x18"] = capture_audio_trace(pb, 180)
+                return out
+            finally:
+                pb.stop(save=False)
+
+        a_l10 = _capture_l10_ending_suite(th.ASM_ROM_PATH, asm_f1_st, True)
+        c_l10 = _capture_l10_ending_suite(th.C_ROM_PATH, c_f1_st, False)
+        ok_2b, m_2b = compare_bgm_traces(a_l10["0x2B"], c_l10["0x2B"])
+        rec.equiv("A7-2e All-4 L10 Master Sky Fanfare (0x2B): 64Hz tempo, channels & waveform match ASM", ok_2b, True, str(m_2b))
+        ok_23, m_23 = compare_bgm_traces(a_l10["0x23"], c_l10["0x23"])
+        rec.equiv("A7-2f All-4 L10 Master Cert Fanfare (0x23): 64Hz tempo, channels & waveform match ASM", ok_23, True, str(m_23))
+        ok_22, m_22 = compare_bgm_traces(a_l10["0x22"], c_l10["0x22"])
+        rec.equiv("A7-2g Master Ending Staff Roll BGM (0x22): 64Hz tempo, channels & waveform match ASM", ok_22, True, str(m_22))
+        ok_18, m_18 = compare_bgm_traces(a_l10["0x18"], c_l10["0x18"])
+        rec.equiv("A7-2h Staff Roll Fin / Ending Card Fanfare (0x18): 64Hz tempo, channels & waveform match ASM", ok_18, True, str(m_18))
+
+        # A7-3a..3c. ALL 3 Low-HP Warning Chimes Individually Verified (0x57 HP=1, 0x6E HP=2, 0x6F HP=3)
+        # Uses deterministic poison tick (HP -> HP-1 on B Wait, BGM muted) so 0 RNG randomness!
+        def _make_poison_low_hp_setup(start_hp: int, is_asm: bool) -> Any:
+            def _fn(pb: PyBoy) -> None:
+                _mute_bgm_via_pause(pb)
+                _clear_monsters(pb, layout, is_asm)
+                if is_asm:
+                    pb.memory[0xC120] = start_hp
+                    pb.memory[0xC124] = 0x20
+                    pb.memory[0xC131] = 0x04
+                    pb.memory[0xC12B] = 0x01
+                else:
+                    pb.memory[layout.addr("stats.hp")] = start_hp
+                    pb.memory[layout.addr("stats.max_hp")] = 20
+                    pb.memory[layout.addr("combat.poison_turns")] = 4
+            return _fn
+
+        low_hp_traces: dict[int, tuple[AudioTrace, AudioTrace]] = {}
+        for start_hp, sid, lbl in (
+            (2, 0x57, "A7-3a Low-HP=1 Chime (0x57)"),
+            (3, 0x6E, "A7-3b Low-HP=2 Chime (0x6E)"),
+            (4, 0x6F, "A7-3c Low-HP=3 Chime (0x6F)"),
+        ):
+            ta_lp, ida_lp = _capture_on_hook(
+                th.ASM_ROM_PATH, asm_f1_st, True, c_play_addr, {sid},
+                _make_poison_low_hp_setup(start_hp, True), "b", 45, max_wait=120,
+            )
+            tc_lp, idc_lp = _capture_on_hook(
+                th.C_ROM_PATH, c_f1_st, False, c_play_addr, {sid},
+                _make_poison_low_hp_setup(start_hp, False), "b", 45, max_wait=120,
+            )
+            low_hp_traces[sid] = (ta_lp, tc_lp)
+            ok_lp, m_lp = compare_sfx_traces(ta_lp, tc_lp)
+            rec.equiv(f"{lbl}: channel, duration, reg-sig & waveform match ASM", ok_lp and ida_lp == sid and idc_lp == sid, True, str(m_lp))
+
+        # A7-4a. ROM-Wide Audit Fix #1: ITEM_HP_UP ($12) Pickup -> 0x36 (POPUP_ITEM) then 0x65 (POPUP_STAT)
+        def _capture_hp_up_seq(rom_path: Path, st_bytes: bytes, is_asm: bool) -> tuple[AudioTrace, AudioTrace]:
+            pb = _open_audio_pb(rom_path)
+            try:
+                pb.load_state(io.BytesIO(st_bytes))
+                _mute_bgm_via_pause(pb)
+                _clear_monsters(pb, layout, is_asm)
+                if is_asm:
+                    pr, pc = pb.memory[0xC503], pb.memory[0xC504]
+                    tbase = pb.memory[0x2047 + 2] | (pb.memory[0x2047 + 3] << 8)
+                    pb.memory[0xD500 + 50] = 0x12  # ITEM_HP_UP revealed on ground
+                    pb.memory[0xD600 + 50] = 0x09
+                    pb.memory[tbase + (pr - 1) * 32 + pc] = 0x80 | 50
+                else:
+                    pr = pb.memory[layout.addr("dungeon.player_row")]
+                    pc = pb.memory[layout.addr("dungeon.player_col")]
+                    pb.memory[layout.addr("dungeon.overlay_item") + 50] = 0x12
+                    pb.memory[layout.addr("dungeon.overlay_under_tile") + 50] = 0x09
+                    pb.memory[layout.room_field_addr(0, "tiles") + (pr - 1) * 10 + pc] = 0x80 | 50
+                # Step UP onto $12, then press A -> POPUP_PICKUP_ITEM must fire 0x36 (NOT 0x65!)
+                _tap_pb(pb, "up", 5, 25)
+                h36 = _register_sound_trigger_hook(pb, is_asm, c_play_addr, {0x36, 0x65})
+                pb.button_press("a")
+                for k in range(60):
+                    if k == 4:
+                        pb.button_release("a")
+                    pb.tick(1, False)
+                    if h36:
+                        break
+                if not h36 or h36[0][1] != 0x36:
+                    raise RuntimeError(f"Expected 0x36 on ITEM_HP_UP pickup popup, got {h36} on {rom_path.name}")
+                _deregister_sound_trigger_hook(pb, is_asm, c_play_addr)
+                tr36 = capture_audio_trace(pb, 45)
+                pb.tick(15, False)
+                # Press A -> POPUP_STAT roll-up must fire 0x65!
+                h65 = _register_sound_trigger_hook(pb, is_asm, c_play_addr, {0x65})
+                pb.button_press("a")
+                for k in range(140):
+                    if k == 4:
+                        pb.button_release("a")
+                    pb.tick(1, False)
+                    if h65:
+                        break
+                if not h65:
+                    raise RuntimeError(f"Expected 0x65 on ITEM_HP_UP stat popup on {rom_path.name}")
+                _deregister_sound_trigger_hook(pb, is_asm, c_play_addr)
+                tr65 = capture_audio_trace(pb, 40)
+                return tr36, tr65
+            finally:
+                pb.stop(save=False)
+
+        a_36, a_65 = _capture_hp_up_seq(th.ASM_ROM_PATH, asm_f1_st, True)
+        c_36, c_65 = _capture_hp_up_seq(th.C_ROM_PATH, c_f1_st, False)
+        ok_36, m_36 = compare_sfx_traces(a_36, c_36)
+        ok_65, m_65 = compare_sfx_traces(a_65, c_65)
+        rec.equiv("A7-4a ITEM_HP_UP ($12) Pickup Popup (0x36): channel, duration, reg-sig & waveform match ASM", ok_36, True, str(m_36))
+        rec.equiv("A7-4b ITEM_HP_UP ($12) Stat Roll-Up (0x65): channel, duration, reg-sig & waveform match ASM", ok_65, True, str(m_65))
+
+        # A7-4c..4d. ROM-Wide Audit Fix #2: Crumble Crack (0x45 on $1F->$0F) & Walk-Off Collapse (0x41 on $0F->$0E)
+        def _capture_crumble_pair(rom_path: Path, st_bytes: bytes, is_asm: bool) -> tuple[AudioTrace, AudioTrace]:
+            pb = _open_audio_pb(rom_path)
+            try:
+                pb.load_state(io.BytesIO(st_bytes))
+                _mute_bgm_via_pause(pb)
+                _clear_monsters(pb, layout, is_asm)
+                if is_asm:
+                    pr, pc = pb.memory[0xC503], pb.memory[0xC504]
+                    tbase = pb.memory[0x2047 + 2] | (pb.memory[0x2047 + 3] << 8)
+                    pb.memory[tbase + (pr - 1) * 32 + pc] = 0x1F  # TILE_CRUMBLE north
+                    pb.memory[tbase + pr * 32 + pc] = 0x09        # floor south
+                else:
+                    pr = pb.memory[layout.addr("dungeon.player_row")]
+                    pc = pb.memory[layout.addr("dungeon.player_col")]
+                    croom0 = layout.room_field_addr(0, "tiles")
+                    pb.memory[croom0 + (pr - 1) * 10 + pc] = 0x1F
+                    pb.memory[croom0 + pr * 10 + pc] = 0x09
+                # Step UP onto $1F -> cracks to $0F with 0x45!
+                h45 = _register_sound_trigger_hook(pb, is_asm, c_play_addr, {0x45})
+                pb.button_press("up")
+                for k in range(60):
+                    if k == 4:
+                        pb.button_release("up")
+                    pb.tick(1, False)
+                    if h45:
+                        break
+                if not h45:
+                    raise RuntimeError(f"Expected 0x45 crumble crack on {rom_path.name}")
+                _deregister_sound_trigger_hook(pb, is_asm, c_play_addr)
+                tr45 = capture_audio_trace(pb, 40)
+                pb.tick(20, False)
+                # Step DOWN off $0F -> collapses to $0E behind player with 0x41!
+                h41 = _register_sound_trigger_hook(pb, is_asm, c_play_addr, {0x41})
+                pb.button_press("down")
+                for k in range(80):
+                    if k == 4:
+                        pb.button_release("down")
+                    pb.tick(1, False)
+                    if h41:
+                        break
+                if not h41:
+                    raise RuntimeError(f"Expected 0x41 crumble collapse on {rom_path.name}")
+                _deregister_sound_trigger_hook(pb, is_asm, c_play_addr)
+                tr41 = capture_audio_trace(pb, 40)
+                return tr45, tr41
+            finally:
+                pb.stop(save=False)
+
+        a_45, a_41 = _capture_crumble_pair(th.ASM_ROM_PATH, asm_f1_st, True)
+        c_45, c_41 = _capture_crumble_pair(th.C_ROM_PATH, c_f1_st, False)
+        ok_45, m_45 = compare_sfx_traces(a_45, c_45)
+        ok_41, m_41 = compare_sfx_traces(a_41, c_41)
+        rec.equiv("A7-4c Crumble Floor Crack (0x45, $1F->$0F): channel, duration, reg-sig & waveform match ASM", ok_45, True, str(m_45))
+        rec.equiv("A7-4d Crumble Floor Collapse (0x41, $0F->$0E): channel, duration, reg-sig & waveform match ASM", ok_41, True, str(m_41))
+
+        # A7-4e. ROM-Wide Audit Fix #3: Melee Kill Darken Room (fx=2 class 8 -> 0x56, Bank 1 $5ADE)
+        def _setup_darken_melee(pb: PyBoy, is_asm: bool) -> None:
+            _mute_bgm_via_pause(pb)
+            # Walk up twice BEFORE mutating to skittish class 8 so the monster stays locked adjacent!
+            _tap_pb(pb, "up", 6, 25)
+            _tap_pb(pb, "up", 6, 25)
+            if is_asm:
+                for slot in range(36):
+                    base = 0xC5C0 + slot * 16
+                    if pb.memory[base] != 0 and pb.memory[base + 1] == 1:
+                        pb.memory[base + 0] = 8  # class 8 -> death_fx == 2 (darken room, 0x56)
+                        pb.memory[base + 6] = 1
+            else:
+                for slot in range(36):
+                    if pb.memory[layout.monster_field_addr(slot, "class_id")] != 0 and pb.memory[layout.monster_field_addr(slot, "room_id")] == 1:
+                        pb.memory[layout.monster_field_addr(slot, "class_id")] = 8
+                        pb.memory[layout.monster_field_addr(slot, "hp")] = 1
+
+        a_56, ida_56 = _capture_on_hook(
+            th.ASM_ROM_PATH, asm_f1_st, True, c_play_addr, {0x56},
+            lambda pb: _setup_darken_melee(pb, True), "a", 45, max_wait=240,
+        )
+        c_56, idc_56 = _capture_on_hook(
+            th.C_ROM_PATH, c_f1_st, False, c_play_addr, {0x56},
+            lambda pb: _setup_darken_melee(pb, False), "a", 45, max_wait=240,
+        )
+        ok_56, m_56 = compare_sfx_traces(a_56, c_56)
+        rec.equiv(
+            "A7-4e Melee Kill Darken Room fx=2 SFX (0x56, Bank 1 $5ADE): channel, duration, reg-sig & waveform match ASM",
+            ok_56 and ida_56 == 0x56 and idc_56 == 0x56,
+            True,
+            str(m_56),
+        )
+
+        # A7-4f. Crumble Non-Clobbering Sequencing: $0F->$1F (0x41 -> +~20f -> 0x45) & $0F->$13 (0x40 -> +~20f -> 0x41)
+        def _capture_crumble_overlap(rom_path: Path, st_bytes: bytes, is_asm: bool, dest_tile: int, want: set[int]) -> list[tuple[int, int]]:
+            pb = _open_audio_pb(rom_path)
+            try:
+                pb.load_state(io.BytesIO(st_bytes))
+                _mute_bgm_via_pause(pb)
+                _clear_monsters(pb, layout, is_asm)
+                if is_asm:
+                    pr, pc = pb.memory[0xC503], pb.memory[0xC504]
+                    tbase = pb.memory[0x2047 + 2] | (pb.memory[0x2047 + 3] << 8)
+                    pb.memory[tbase + (pr - 1) * 32 + pc] = 0x1F
+                    pb.memory[tbase + (pr - 2) * 32 + pc] = dest_tile
+                else:
+                    pr = pb.memory[layout.addr("dungeon.player_row")]
+                    pc = pb.memory[layout.addr("dungeon.player_col")]
+                    croom0 = layout.room_field_addr(0, "tiles")
+                    pb.memory[croom0 + (pr - 1) * 10 + pc] = 0x1F
+                    pb.memory[croom0 + (pr - 2) * 10 + pc] = dest_tile
+                _tap_pb(pb, "up", 5, 30)  # step onto $1F -> now standing on $0F
+                ev = _register_sound_trigger_hook(pb, is_asm, c_play_addr, want)
+                pb.button_press("up")
+                for k in range(80):
+                    if k == 4:
+                        pb.button_release("up")
+                    pb.tick(1, False)
+                _deregister_sound_trigger_hook(pb, is_asm, c_play_addr)
+                return list(ev)
+            finally:
+                pb.stop(save=False)
+
+        a_0f1f = _capture_crumble_overlap(th.ASM_ROM_PATH, asm_f1_st, True, 0x1F, {0x41, 0x45})
+        c_0f1f = _capture_crumble_overlap(th.C_ROM_PATH, c_f1_st, False, 0x1F, {0x41, 0x45})
+        a_0f13 = _capture_crumble_overlap(th.ASM_ROM_PATH, asm_f1_st, True, 0x13, {0x40, 0x41})
+        c_0f13 = _capture_crumble_overlap(th.C_ROM_PATH, c_f1_st, False, 0x13, {0x40, 0x41})
+        ok_ov = (
+            [s for _, s in a_0f1f] == [0x41, 0x45]
+            and [s for _, s in c_0f1f] == [0x41, 0x45]
+            and (c_0f1f[1][0] - c_0f1f[0][0]) >= 15
+            and [s for _, s in a_0f13] == [0x40, 0x41]
+            and [s for _, s in c_0f13] == [0x40, 0x41]
+            and (c_0f13[1][0] - c_0f13[0][0]) >= 15
+        )
+        rec.equiv(
+            "A7-4f Crumble CH4 Non-Clobbering Sequencing ($0F->$1F: 0x41->0x45 & $0F->$13: 0x40->0x41 separated by ~20f)",
+            ok_ov,
+            True,
+            f"0F->1F ASM={a_0f1f} C={c_0f1f} | 0F->13 ASM={a_0f13} C={c_0f13}",
+        )
+
+        # A7-4g. TARGET_ADJ Deferred $0F->$0E Crumble Collapse SFX (0x41) on BOTH B-Cancel & A-Attack Resolution
+        def _capture_target_adj_crumble(rom_path: Path, st_bytes: bytes, is_asm: bool, btn: str) -> list[tuple[int, int]]:
+            pb = _open_audio_pb(rom_path)
+            try:
+                pb.load_state(io.BytesIO(st_bytes))
+                _mute_bgm_via_pause(pb)
+                if is_asm:
+                    pr, pc = pb.memory[0xC503], pb.memory[0xC504]
+                    tbase = pb.memory[0x2047 + 2] | (pb.memory[0x2047 + 3] << 8)
+                    pb.memory[tbase + (pr - 1) * 32 + pc] = 0x1F
+                else:
+                    pr = pb.memory[layout.addr("dungeon.player_row")]
+                    pc = pb.memory[layout.addr("dungeon.player_col")]
+                    croom0 = layout.room_field_addr(0, "tiles")
+                    pb.memory[croom0 + (pr - 1) * 10 + pc] = 0x1F
+                _tap_pb(pb, "up", 6, 25)  # step onto $1F -> $0F
+                _tap_pb(pb, "up", 6, 25)  # step off $0F adjacent to natural Tarantula -> TARGET_ADJ ($0F deferred!)
+                ev = _register_sound_trigger_hook(pb, is_asm, c_play_addr, {0x2E, 0x5B, 0x5D, 0x71, 0x41})
+                pb.button_press(btn)
+                for k in range(260):
+                    if k == 4:
+                        pb.button_release(btn)
+                    pb.tick(1, False)
+                _deregister_sound_trigger_hook(pb, is_asm, c_play_addr)
+                return list(ev)
+            finally:
+                pb.stop(save=False)
+
+        a_tadj_b = _capture_target_adj_crumble(th.ASM_ROM_PATH, asm_f1_st, True, "b")
+        c_tadj_b = _capture_target_adj_crumble(th.C_ROM_PATH, c_f1_st, False, "b")
+        a_tadj_a = _capture_target_adj_crumble(th.ASM_ROM_PATH, asm_f1_st, True, "a")
+        c_tadj_a = _capture_target_adj_crumble(th.C_ROM_PATH, c_f1_st, False, "a")
+        ok_tadj = (
+            [s for _, s in a_tadj_b] == [0x41]
+            and [s for _, s in c_tadj_b] == [0x41]
+            and any(s == 0x41 for _, s in a_tadj_a)
+            and len(c_tadj_a) >= 2
+            and c_tadj_a[-1][1] == 0x41
+            and (c_tadj_a[-1][0] - c_tadj_a[0][0]) >= 15
+        )
+        rec.equiv(
+            "A7-4g TARGET_ADJ Deferred $0F->$0E Crumble Collapse SFX (0x41) fires on B-cancel & non-clobbered on A-attack",
+            ok_tadj,
+            True,
+            f"B: ASM={a_tadj_b} C={c_tadj_b} | A: ASM={[(f, hex(s)) for f, s in a_tadj_a]} C={[(f, hex(s)) for f, s in c_tadj_a]}",
+        )
+
+        # A7-4h. Animated Poison-Tick Low-HP Chimes (0x6F at HP=4->3): Cloak (P2), Melee Kill (P1), & Stairs (P3)
+        def _setup_poison_cloak(pb: PyBoy, is_asm: bool) -> None:
+            _mute_bgm_via_pause(pb)
+            _clear_monsters(pb, layout, is_asm)
+            if is_asm:
+                pb.memory[0xC140] = 0x0A
+                pb.memory[0xC120] = 4
+                pb.memory[0xC124] = 0x20
+                pb.memory[0xC131] = 4
+                pb.memory[0xC12B] = 1
+            else:
+                pb.memory[layout.addr("inventory")] = 0x0A
+                pb.memory[layout.addr("stats.hp")] = 4
+                pb.memory[layout.addr("stats.max_hp")] = 20
+                pb.memory[layout.addr("combat.poison_turns")] = 4
+            _tap_pb(pb, "a", 5, 22)
+            _tap_pb(pb, "a", 5, 22)
+
+        a_clk_6f, ia_clk = _capture_on_hook(
+            th.ASM_ROM_PATH, asm_f1_st, True, c_play_addr, {0x6F},
+            lambda pb: _setup_poison_cloak(pb, True), "a", 40, max_wait=180,
+        )
+        c_clk_6f, ic_clk = _capture_on_hook(
+            th.C_ROM_PATH, c_f1_st, False, c_play_addr, {0x6F},
+            lambda pb: _setup_poison_cloak(pb, False), "a", 40, max_wait=180,
+        )
+        ok_clk_6f, m_clk_6f = compare_sfx_traces(a_clk_6f, c_clk_6f)
+
+        def _check_anim_poison_ids(rom_path: Path, st_bytes: bytes, is_asm: bool, mode: str) -> list[int]:
+            pb = _open_audio_pb(rom_path)
+            try:
+                pb.load_state(io.BytesIO(st_bytes))
+                _mute_bgm_via_pause(pb)
+                if mode == "melee_kill":
+                    if is_asm:
+                        for s in range(36):
+                            b = 0xC5C0 + s * 16
+                            if pb.memory[b] != 0 and pb.memory[b + 1] == 1:
+                                pb.memory[b + 6] = 1
+                    else:
+                        for s in range(36):
+                            if pb.memory[layout.monster_field_addr(s, "class_id")] != 0 and pb.memory[layout.monster_field_addr(s, "room_id")] == 1:
+                                pb.memory[layout.monster_field_addr(s, "hp")] = 1
+                    _tap_pb(pb, "up", 6, 25)
+                    _tap_pb(pb, "up", 6, 25)
+                else:  # stairs
+                    _clear_monsters(pb, layout, is_asm)
+                    if is_asm:
+                        pr, pc = pb.memory[0xC503], pb.memory[0xC504]
+                        tb = pb.memory[0x2047 + 2] | (pb.memory[0x2047 + 3] << 8)
+                        pb.memory[tb + pr * 32 + pc] = 0x10
+                    else:
+                        pr = pb.memory[layout.addr("dungeon.player_row")]
+                        pc = pb.memory[layout.addr("dungeon.player_col")]
+                        pb.memory[layout.room_field_addr(0, "tiles") + pr * 10 + pc] = 0x10
+                if is_asm:
+                    pb.memory[0xC120] = 4; pb.memory[0xC124] = 0x20; pb.memory[0xC131] = 4; pb.memory[0xC12B] = 1
+                else:
+                    pb.memory[layout.addr("stats.hp")] = 4; pb.memory[layout.addr("stats.max_hp")] = 20; pb.memory[layout.addr("combat.poison_turns")] = 4
+                ev = _register_sound_trigger_hook(pb, is_asm, c_play_addr, {0x38, 0x3F, 0x53, 0x6F})
+                pb.button_press("a")
+                for k in range(160):
+                    if k == 4:
+                        pb.button_release("a")
+                    pb.tick(1, False)
+                _deregister_sound_trigger_hook(pb, is_asm, c_play_addr)
+                return [s for _, s in ev]
+            finally:
+                pb.stop(save=False)
+
+        a_mk_ids = _check_anim_poison_ids(th.ASM_ROM_PATH, asm_f1_st, True, "melee_kill")
+        c_mk_ids = _check_anim_poison_ids(th.C_ROM_PATH, c_f1_st, False, "melee_kill")
+        a_st_ids = _check_anim_poison_ids(th.ASM_ROM_PATH, asm_f1_st, True, "stairs")
+        c_st_ids = _check_anim_poison_ids(th.C_ROM_PATH, c_f1_st, False, "stairs")
+        ok_ap = (
+            ok_clk_6f and ia_clk == 0x6F and ic_clk == 0x6F
+            and a_mk_ids == [0x38, 0x6F] and c_mk_ids == [0x38, 0x6F]
+            and a_st_ids == c_st_ids and a_st_ids[0] == 0x6F and a_st_ids.count(0x6F) == 1
+        )
+        rec.equiv(
+            "A7-4h Animated Poison-Tick Low-HP Chime (0x6F at HP=4->3): Cloak waveform + Melee Kill & Stairs exact sequence match ASM",
+            ok_ap,
+            True,
+            f"cloak={m_clk_6f} | mk ASM={a_mk_ids} C={c_mk_ids} | stairs ASM={a_st_ids} C={c_st_ids}",
+        )
+
+        # A7-NC1..NC4. Mandatory P7 Cutscene Audio Negative Controls
+        ok_nc1, m_nc1 = compare_bgm_traces(a_l10["0x22"], c_l10["0x18"])
+        rec.exact(
+            "A7-NC1 Wrong Ending BGM: C Staff Roll Fin (0x18) vs ASM Staff Roll BGM (0x22) FAILS comparator",
+            ok_nc1,
+            False,
+            str(m_nc1),
+        )
+        ok_nc2, m_nc2 = compare_bgm_traces(a_l6["0x27"], c_l10["0x2B"])
+        rec.exact(
+            "A7-NC2 Wrong Sky Fanfare: C L10 Sky (0x2B) vs ASM L6 Sky (0x27) FAILS comparator",
+            ok_nc2,
+            False,
+            str(m_nc2),
+        )
+        ok_nc3, m_nc3 = compare_sfx_traces(low_hp_traces[0x57][0], low_hp_traces[0x6F][1])
+        rec.exact(
+            "A7-NC3 Wrong Low-HP Chime: C HP=3 (0x6F) vs ASM HP=1 (0x57) FAILS comparator",
+            ok_nc3,
+            False,
+            str(m_nc3),
+        )
+        ok_nc4, m_nc4 = compare_sfx_traces(a_l6["0x62"], c_67)
+        rec.exact(
+            "A7-NC4 Wrong Cutscene SFX: C Fairy Vanish (0x67) vs ASM Crest Shrine (0x62) FAILS comparator",
+            ok_nc4,
+            False,
+            str(m_nc4),
+        )
+        muted_cutscene = AudioTrace(
+            ch_masks=[0] * len(a_l10["0x22"].ch_masks),
+            nr51=[0] * len(a_l10["0x22"].nr51),
+            regs=[(0,) * 10] * len(a_l10["0x22"].regs),
+            rms=[0.0] * len(a_l10["0x22"].rms),
+            zcr=[0.0] * len(a_l10["0x22"].zcr),
+        )
+        ok_nc5, m_nc5 = compare_bgm_traces(a_l10["0x22"], muted_cutscene)
+        rec.exact(
+            "A7-NC5 Muted Cutscene BGM: silent trace vs ASM Staff Roll BGM (0x22) FAILS comparator",
+            ok_nc5,
+            False,
+            str(m_nc5),
+        )
 
     return rec.finish()
 

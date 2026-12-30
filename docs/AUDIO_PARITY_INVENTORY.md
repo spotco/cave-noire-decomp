@@ -40,13 +40,13 @@ Verified automatically by mandatory suite `audio_parity` ([verify_audio_parity.p
 | `0x16` | `0x17` | Dungeon Theme 3 (Fairy) | `theme_id == 3`, lit, quest active | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A1 |
 | `0x10` | `0x11` | Dark Floor BGM | `is_dark_floor != 0`, quest active | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A1 |
 | `0x12` | `0x13` | Exit Door Escape BGM | `quest_complete != 0` / `CN_EV_QUEST_COMPLETED` | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A1 |
-| `0x1D` | `0x1D` | Fairy Rescue BGM | Fairy Rescue orbit (`anim_items_gb.c` subphase 6, matching Bank 1 `$42A7`; pre-orbit `$20` & post-orbit `$10` `$C03D` fades) | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A6-5a/5b, `visual_parity` V7-8a/8b/8c |
+| `0x1D` | `0x1D` | Fairy Rescue BGM | Fairy Rescue orbit (`anim_items_gb.c` subphase 6, matching Bank 1 `$42A7`; pre-orbit `$20` & post-orbit `$10` `$C03D` fades) | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A6-5a/5b & A7-1a, `visual_parity` V7-8a/8b/8c |
 | `0x1E..0x21` | `0x1E..0x21` | Orb Scan Jingles (`None/Orb/Sword/Shield`) | `ITEM_ORB` use (`$C268`: `7->0x1F, 8->0x20, 9->0x21, else 0x1E`); dismiss runs 32f `$C03D=$10` fade (`TRANS_ANIM_ORB_DISMISS`, Bank 1 `$44F9`) then resumes dungeon BGM (`$6600` -> `0x15`) or `0x2C` | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A3 & A6-6 (scan + `$10` dismiss fade + BGM restore) |
 | `0x25` | — | Game Over BGM | `CN_EV_PLAYER_DIED` (played after `0x00` + `0x3C` 64-tick collapse & 24-VBlank white fade completes, matching ASM `$0C13` → `$70AE`) | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A1 & A3, `visual_parity` V6-6 |
-| `0x26` (`$27..$2B`) | — | Quest Clear BGM (+ L6–L10 all-cleared tier fanfare `$27..$2B` at Bank 1 `$6A7E`) | `CN_EV_QUEST_CLEARED` sky fly-in (`Bank1_6A52`, `anim_clear_gb.c`) | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A1 & A6-8 (`0x2B`), `visual_parity` V9-1..V9-4 |
-| `0x24` / `0x23` | — | All-4 Quests L6 Clear (`0x24`) & L10 Master Clear (`0x23`) Certificate Fanfares | Result Certificate (`Bank1_70BF` `$710A/$7110`, `anim_ending_gb.c`) when all 4 quests cleared `>= level` | `APU-EVENT-TIMELINE` | `audio_parity` A6-8 (`0x23`), `visual_parity` V10-3/V10-4 |
-| `0x22` | — | L6 Good Ending / L10 Master Ending Staff Roll BGM | Ending Staff Roll start (`Bank 0 $0A8F`, `anim_ending_gb.c`) | `APU-EVENT-TIMELINE` | `audio_parity` A6-8 (`0x22`), `visual_parity` V10-4d |
-| `0x18` | — | Staff Roll Fin / Ending Card Fanfare | Staff Roll hero exit `Y == $40` (`Bank 1 $73B9`, `anim_ending_gb.c`) | `APU-EVENT-TIMELINE` | `audio_parity` A6-8 (`0x18`), `visual_parity` V10-4e |
+| `0x26` (`$27..$2B`) | — | Quest Clear BGM (+ all 5 L6–L10 all-cleared tier sky fanfares `$27..$2B` at Bank 1 `$6A7E`/`$6A94`) | `CN_EV_QUEST_CLEARED` sky fly-in (`Bank1_6A52`, `anim_clear_gb.c`) | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A1, A6-8 & A7-2a/2d/2e (all 5 `0x27..0x2B`), `visual_parity` V9-1..V9-4 |
+| `0x24` / `0x23` | — | All-4 Quests L6 Clear (`0x24`) & L10 Master Clear (`0x23`) Certificate Fanfares | Result Certificate (`Bank1_70BF` `$710A/$7110`, `anim_ending_gb.c`) when all 4 quests cleared `>= level` | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A6-8 & A7-2b (`0x24`) / A7-2f (`0x23`), `visual_parity` V10-3/V10-4 |
+| `0x22` | — | L6 Good Ending / L10 Master Ending Staff Roll BGM | Ending Staff Roll start (`Bank 0 $0A8F`, `anim_ending_gb.c`) | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A6-8 & A7-2g (`0x22`), `visual_parity` V10-4d |
+| `0x18` | — | Staff Roll Fin / Ending Card Fanfare | Staff Roll hero exit `Y == $40` (`Bank 1 $73B9`, `anim_ending_gb.c`) | `APU-EVENT-TIMELINE` + `WAVEFORM-ENVELOPE` | `audio_parity` A6-8 & A7-2h (`0x18`), `visual_parity` V10-4e |
 | `0x2C` | — | Stop BGM (`SND_STOP_BGM`) | Pause Opt 2 Mute & Loadout -> Dungeon (stops `ch 3..6` only; SFX `ch 0..2` remain active) | `CYCLE/DURATION-EXACT` (`0.00` RMS) | `audio_parity` A2, `step3_5_1` S2 |
 | `0x00` | — | Stop All (`SND_STOP_ALL`) | Full silence on Konami Logo boot/loop init (`$062D`) & before Quest Clear PCM / Game Over / Lava Burn | `APU-EVENT-TIMELINE` | `audio_parity` A1, A4 & A6-9b; silence gated via `0x2C` in A2 & S2 |
 
@@ -81,7 +81,7 @@ Verified automatically by mandatory suite `audio_parity` ([verify_audio_parity.p
 | `0x6A` | `ch2` (CH4) | `0x80` | Bank 1 `$5B3A` | Monster hits player: `1..5` dmg | `audio_parity` A3; `visual_parity` V6-2, V6-5 |
 | `0x3A` | `ch0, ch2` (CH1+CH4) | `0x80` | Bank 1 `$5B40` | Monster hits player: `6..11` dmg | `audio_parity` A3 |
 | `0x6B` | `ch0, ch2` (CH1+CH4) | `0x80` | Bank 1 `$5B43` | Monster hits player: `>=12` dmg | `visual_parity` V6-6 |
-| `0x6F` / `0x6E` / `0x57` | `ch0` (CH1) | `0x80` | Bank 1 `$5BC5` | Low-HP warning chime after monster damage drops HP to `3` (`0x6F`), `2` (`0x6E`), or `1` (`0x57`) | `audio_parity` A3 (`0x6F`); `visual_parity` V6-5 (all 3) |
+| `0x6F` / `0x6E` / `0x57` | `ch1` (CH2) | `0x80` | Bank 1 `$5BC5` | Low-HP warning chime when monster damage, hole landing, or poison tick (`$0B46 -> $3734`, both `EXPLORE` and animated P1/P2/P3 turns: Melee Kill, Cloak, Stairs, Room Fade, Orb Dismiss) drops HP to `3` (`0x6F`), `2` (`0x6E`), or `1` (`0x57`) | `audio_parity` A3 (`0x6F`) & A7-3a/3b/3c + A7-4h (all 3 + animated); `visual_parity` V6-5 |
 | `0x3C` | `ch3..6` (BGM) | `0x90` | Bank 0 `$0C13` | Pre-Game-Over defeat jingle (played after `0x00` over the 64-tick `$C149=$40` collapse before `0x25` Game Over BGM) | `audio_parity` A3; `visual_parity` V6-6 |
 | `0x2F` | `ch0` (CH1) | `0x80` | Bank 0 `$3486/$3C11` | Adjacent target acquired (`TARGET_MONSTER` / `TARGET_CHEST`) | `sound_gb.c` |
 
@@ -95,14 +95,15 @@ Verified automatically by mandatory suite `audio_parity` ([verify_audio_parity.p
 | `0x47` | `ch0, ch2` (CH1+CH4) | `0x70` | Item Use: `ITEM_BOULDER` | `audio_parity` A3; `visual_parity` V7-5 |
 | `0x54` | `ch0` (CH1) | `0x70` | Item Use: `ITEM_CLOAK` (after 24-tick hold, Bank 1 `$4183`) | `visual_parity` V7-7a |
 | `0x4F` | `ch0` (CH1) | `0x70` | Item Use: `ITEM_FLIGHT` | `visual_parity` V7-4 |
-| `0x55` | `ch0` (CH1) | `0x80` | Item Use: `ITEM_LAMPLIT` | `visual_parity` V7-6 |
+| `0x55` | `ch0` (CH1) | `0x80` | Item Use: `ITEM_LAMPLIT` (`$5611`) **AND** monster death `fx=1` illuminate (`$5AD3`) | `visual_parity` V7-6 |
+| `0x56` | `ch0, ch2` (CH1+CH4) | `0x80` | Monster death `fx=2` darken room (`$5ADE`, melee & Fire/Faigaa kill) | `audio_parity` A7-4e |
 | `0x5E` | `ch0` (CH1) | `0x70` | Item Use: `ITEM_CHANGE` | `visual_parity` V7-3 |
 | `0x6D` | `ch0, ch1, ch2` | `0x70` | Item Use: `ITEM_KEY` / Fairy Cage unlock (`$22` Cage) | `visual_parity` V7-8a/8b/8c |
-| `0x67` | `ch0, ch2` (CH1+CH4) | `0x80` | Fairy Rescue active-room monster vanish poof (`SND_SFX_FAIRY_VANISH`, Bank 1 `$4278`) | `visual_parity` V7-8b |
-| `0x36` | `ch0, ch1, ch2` | `0x80` | Item Pickup (common) | `sound_gb.c` |
-| `0x37` | `ch0, ch1, ch2` | `0x80` | Item Pickup (rare: equipment `>= $18`, Quest 3 Orb, Quest 4 Key) | `sound_gb.c` |
-| `0x65` | `ch0` (CH1) | `0x8A` | Item Pickup: `ITEM_HP_UP ($12)` | `sound_gb.c` |
-| `0x5A` | `ch0` (CH1) | `0x88` | Item Pickup: `ITEM_LUCK ($06)` | `sound_gb.c` |
+| `0x67` | `ch0, ch2` (CH1+CH4) | `0x80` | Fairy Rescue active-room monster vanish poof (`SND_SFX_FAIRY_VANISH`, Bank 1 `$425F`) | `audio_parity` A7-1b; `visual_parity` V7-8b |
+| `0x36` | `ch0, ch1` (CH1+CH2) | `0x80` | Item Pickup popup (common, incl. `ITEM_HP_UP $12` & `ITEM_LUCK $06`, Bank 1 `$5071–$509F`) | `audio_parity` A7-4a |
+| `0x37` | `ch0, ch1, ch2` | `0x80` | Item Pickup popup (rare: equipment `>= $18`, Quest 3 Orb, Quest 4 Key) | `sound_gb.c` |
+| `0x65` | `ch0` (CH1) | `0x8A` | `POPUP_STAT` roll-up: `ITEM_HP_UP ($12)` (`Bank 1 $5DF6`) | `audio_parity` A7-4b |
+| `0x5A` | `ch0` (CH1) | `0x88` | `POPUP_STAT` roll-up: `ITEM_LUCK ($06)` (`Bank 1 $5DF6`) | `anim_trans_gb.c` |
 | `0x48` | `ch0` (CH1) | `0x80` | Gold Pickup (`CN_EV_GOLD_PICKED_UP`) | `audio_parity` A3 |
 | `0x4C` | `ch0, ch2` (CH1+CH4) | `0x80` | Chest Opened (`CN_EV_CHEST_OPENED`) | `audio_parity` A3 |
 | `0x39` | `ch0` (CH1) | `0x80` | Item Dropped (`CN_EV_ITEM_DROPPED`) | `audio_parity` A3 |
@@ -113,18 +114,18 @@ Verified automatically by mandatory suite `audio_parity` ([verify_audio_parity.p
 | `0x4E` | `ch0` (CH1) | `0x80` | Initial B1F Floor-Entry Banner Chime (`Bank 0 $08EB`, Loadout -> B1F) | `audio_parity` A3; `visual_parity` V8-1 |
 | `0x3F` / `0x53` | `ch0` (CH1) | `0x80` | Avatar-Specific Floor Descent Jingle (`Bank 0 $08FE/$0B7F`: `0x3F` Pentaro Av0, `0x53` Hinako Av1; B1F & Stairs) | `audio_parity` A3; `visual_parity` V8-1, V8-3 |
 | `0x64` | `ch0` (CH1) | `0x88` | Stat Popup Decrement (`Bank 1 $5DE3`, e.g., dropping equipped Sword/Shield) | `audio_parity` A3; `visual_parity` V8-7c |
-| `0x45` | `ch2` (CH4) | `0x80` | Crumble Floor Crack (`0x1F -> 0x0F`, Bank 1 `$6937`) | `visual_parity` V7-4 (Flight crumble) |
+| `0x45` | `ch2` (CH4) | `0x80` | Crumble Floor Crack (`0x1F -> 0x0F`, Bank 1 `$6937`; separated +20t after `0x41` on `$0F -> $1F`) | `audio_parity` A7-4c/4f; `visual_parity` V7-4 (Flight crumble) |
 | `0x4A` | `ch0` (CH1) | `0x80` | Warped (`CN_EV_WARPED`, Bank 0 `$3073`) | `visual_parity` V8-4 |
 | `0x43` | `ch0, ch2` (CH1+CH4) | `0x80` | Secret Wall Opened (`CN_EV_SECRET_OPENED`) | `sound_gb.c` |
 | `0x4B` | `ch0` (CH1) | `0x80` | Action Blocked / Wall Bump (`CN_EV_ACTION_BLOCKED`) | `audio_parity` A2, A3 |
-| `0x40` | `ch2` (CH4) | `0x80` | Shallow Water Step (`tile == 0x13`) | `sound_gb.c` |
-| `0x41` | `ch0, ch2` (CH1+CH4) | `0x80` | Crumbled Floor Collapse (`0x0F -> 0x0E`, Bank 0 `$0CF3`) | `sound_gb.c` |
+| `0x40` | `ch2` (CH4) | `0x80` | Shallow Water Step (`tile == 0x13`; precedes `0x41` by 20t on `$0F -> $13`) | `audio_parity` A7-4f |
+| `0x41` | `ch0, ch2` (CH1+CH4) | `0x80` | Crumbled Floor Collapse (`0x0F -> 0x0E`, Bank 0 `$0CF3`, incl. `TARGET_ADJ` deferral & non-clobbering `$0F -> $1F`/`$13`) | `audio_parity` A7-4d/4f/4g |
 | `0x66` | `ch0, ch2` (CH1+CH4) | `0x90` | P5 Quest Clear Exit Door Ascent (`Bank 0 $0C0E`, after `0x00` Stop All) | `audio_parity` A3; `visual_parity` V9-1..V9-4 |
 | `0x60` / `0x5F` | `ch0` (CH1) | `0x80` | P5 Quest Clear Q2 Gold Tally: 10-gold bag (`0x60`, Bank 1 `$6D17`) & 1-gold coin (`0x5F`, `$6DA7`) | `audio_parity` A3; `visual_parity` V9-2 |
 | `0x61` | `ch0` (CH1) | `0x80` | P5 Quest Clear Q3 Orb Placement (`Bank 1 $6E6D`) | `audio_parity` A3; `visual_parity` V9-3 |
 | `0x6C` | `ch0` (CH1) | `0x80` | P5 Quest Clear Q4 Fairy Fly-Out (`Bank 1 $6EF2`) | `audio_parity` A3; `visual_parity` V9-4 |
 | `0x4D` | `ch0, ch1` (CH1+CH2) | `0x90` | P5 Quest Clear Banner Drop Fanfare (`Bank 1 $6C05`, 32f after Bank 2 25f PCM) | `audio_parity` A3; `visual_parity` V9-1..V9-4 |
-| `0x62` | `ch0` (CH1) | `0x80` | P6 L6/L10 Crest Shrine Emblem Placement (`Bank 1 $71D4`, `anim_ending_gb.c`) | `audio_parity` A6-8; `visual_parity` V10-2..V10-4 |
+| `0x62` | `ch0, ch1, ch2` (CH1+CH3+CH4) | `0x80` | P6 L6/L10 Crest Shrine Emblem Placement (`Bank 1 $71D4`, `anim_ending_gb.c`) | `audio_parity` A6-8 & A7-2c; `visual_parity` V10-2..V10-4 |
 
 ---
 
@@ -138,7 +139,7 @@ Audio regression checks are explicitly separated into three verification mechani
 | **Live disposable-ROM mutation** | `audio_mut_disable_live_fade` (`gb_sound_fade_out(0x04u)` -> `gb_sound_play(SND_STOP_BGM)` in `anim_trans_gb.c`) | `audio_parity` A6-NC | Replacing live Game Over `$C03D=$04` fade-out with a direct `0x2C` BGM cut fails live progressive mid-fade RMS & silence-onset detection. |
 | **Live disposable-ROM mutation** | `audio_mut_disable_pcm` (early `return` in `gb_sound_play_pcm_bank2`) | `step3_5_1` S2 | Disabling Bank 2 PCM drops CH3 PCM frames & RMS to `0.0` and fails S2. |
 | **Live disposable-ROM mutation** | `audio_mut_disable_sfx` (drop `sound_id >= 0x2D` in `sound_driver_play`) | `step3_5_1` S2 | Disabling SFX drops muted Attack CH4 activity & RMS to `0.0` and fails S2. |
-| **Live captured-trace cross-checks** | `NC1a` (C Attack `0x2E` vs ASM Stat-Up `0x63`), `NC1b` (C Stat-Up `0x63` vs ASM Kill `0x38`) | `audio_parity` A5 NC1a/b | Real non-silent, multi-frame SFX traces from different sound IDs fail `compare_sfx_traces`. |
+| **Live captured-trace cross-checks** | `NC1a` (`0x2E` vs `0x63`), `NC1b` (`0x63` vs `0x38`), `A7-NC1` (`0x18` vs `0x22`), `A7-NC2` (`0x2B` vs `0x27`), `A7-NC3` (`0x6F` vs `0x57`), `A7-NC4` (`0x67` vs `0x62`), `A7-NC5` (muted silence vs `0x22`) | `audio_parity` A5 & A7 | Real non-silent BGM/SFX traces from swapped cutscene/gameplay sound IDs (and muted cutscene BGM) fail `compare_bgm_traces` / `compare_sfx_traces` loudly. |
 | **Synthetic comparator unit controls** | `NC1c` (reversed `regs[::-1]` with identical waveform & register set), `NC2` (`59.73 Hz` `-6.68%` tempo drift), `NC3` (`54f` slow PCM), `NC4` (`0.10` RMS mute leak) | `audio_parity` A5 NC1c/2/3/4 | Proves order-sensitivity of SFX register timelines, 64 Hz tempo discrimination, 25f PCM duration bounds, and silence threshold enforcement. |
 
 ---
@@ -172,9 +173,9 @@ Every write to `$C03D` in `src/bank_000.asm` and `src/bank_001.asm` has been aud
 
 ---
 
-## 8. Documented Exclusions & `NOT-COMPARED` Cutscenes
+## 8. Documented Exclusions & Exhaustive ROM-Wide Call-Site Audit
 
-All 10/10 ASM `$C03D` BGM fade sites and all P6 Certificate/Shrine/Ending audio tracks (`0x24`, `0x23`, `0x62`, `0x22`, `0x18`) are now ported and verified live against `src/game.gb`. Only the following intentional hardware-cleanliness difference remains documented:
+An exhaustive ROM-wide audit confirmed **95/95** ASM `Call_000_00d9` / `Jump_000_00d9_SoundTrampoline` call sites (`43` Bank 0 + `52` Bank 1), **10/10** `$C03D` BGM fade sites, and **1/1** Bank 2 1-bit PCM routine (`PlayPcmVoiceSample`) are ported and verified live against `src/game.gb` (unused Bank 7 table slots `0x01..0x0E`, `0x3E`, `0x51`, `0x52`, `0x58`, `0x68` have zero callers in ASM). **Zero unported cutscene audio exceptions remain.** Only the following intentional hardware-cleanliness difference is documented:
 
 | Item | Sound ID(s) | Reason / Status |
 |---|---|---|
