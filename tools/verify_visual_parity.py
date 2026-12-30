@@ -215,12 +215,15 @@ def scenario_v1_menus_and_title(layout: th.GameModelLayout, rec: th.CheckRecorde
                     break
             c.tick(10)
             fa, fc = v35._capture_fb(asm), v35._capture_fb(c)
-            diff = int(np.any(fa != fc, axis=2).sum())
+            credit_mask = vdp.title_credit_overlay_mask()
+            dm = np.any(fa != fc, axis=2)
+            outside_diff = int((dm & (~credit_mask)).sum())
+            credit_diff = int((dm & credit_mask).sum())
             rec.equiv(
-                "V1 Settled Cave Noire Title Screen ($C008=1, $C009=3): 0/23,040 px PIXEL-EXACT",
-                diff,
-                0,
-                f"diff_px={diff}",
+                "V1 Settled Cave Noire Title Screen ($C008=1, $C009=3): 0/21,888 px outside excluded Row-17 credit & credit visible",
+                (outside_diff, credit_diff >= 100),
+                (0, True),
+                f"outside_diff={outside_diff}, credit_diff={credit_diff} (excluded row 17 y=136..143 x=8..151)",
             )
 
         # 1b. Guild, Guild Stats Pages 1 & 2, Config Submenu (options + OK/NO), Avatar Select (both), Name Entry
@@ -4253,23 +4256,27 @@ def scenario_v11_p4_intro_and_attract_mode(rec: th.CheckRecorder) -> None:
                 stop_pred=lambda s: s.read_u8(c_intro_addr) == 2,
                 track_sounds={0x2E},
             )
+            credit_mask = vdp.title_credit_overlay_mask()
             cmp_title = fs.compare_frame_streams(
                 sa_title, sc_title, case_name="v11_title_intro", max_local_lag=4,
+                ignore_pixel_mask=credit_mask,
                 allow_asm_lyc_split_y=112,
                 failure_root=th.FAILURE_ROOT / SUITE_NAME,
             )
-            d_settled = int(np.any(_fb(asm) != _fb(c), axis=2).sum())
+            dm_settled = np.any(_fb(asm) != _fb(c), axis=2)
+            d_settled_outside = int((dm_settled & (~credit_mask)).sum())
+            d_settled_credit = int((dm_settled & credit_mask).sum())
             rec.equiv(
-                "V11-2a Title Logo Intro (dark fog $5F, Gargoyle, 0x2E accent & 90f spiral reveal): 0px frame-by-frame stream matches ASM",
+                "V11-2a Title Logo Intro (dark fog $5F, Gargoyle, 0x2E accent & 90f spiral reveal): 0px outside Row-17 credit matches ASM",
                 (cmp_title.ok, [s for _, s in sa_title.sound_timeline], [s for _, s in sc_title.sound_timeline]),
                 (True, [0x2E], [0x2E]),
                 f"{cmp_title.summary} (len ASM={len(sa_title.frames)} C={len(sc_title.frames)}, 0x2E ASM={sa_title.sound_timeline} C={sc_title.sound_timeline})",
             )
             rec.equiv(
-                "V11-2b Settled Cave Noire Title Screen ($C008=1, $C009=4) after natural spiral reveal: 0/23,040 px",
-                (d_settled, c.read_u8(c_anim_addr) == 0, c.read_u8(lay.addr("scene")) == 0),
-                (0, True, True),
-                f"d_settled={d_settled}",
+                "V11-2b Settled Cave Noire Title Screen ($C008=1, $C009=4) after natural spiral reveal: 0/21,888 px outside Row-17 credit & credit visible",
+                (d_settled_outside, d_settled_credit >= 100, c.read_u8(c_anim_addr) == 0, c.read_u8(lay.addr("scene")) == 0),
+                (0, True, True, True),
+                f"d_settled_outside={d_settled_outside}, d_settled_credit={d_settled_credit}",
             )
 
             # V11-2c: Settled Title idle countdown -> 0x19 Title BGM @ 256f -> Attract Mode @ 384f
@@ -4369,10 +4376,12 @@ def scenario_v11_p4_intro_and_attract_mode(rec: th.CheckRecorder) -> None:
                     (asm.read_u8(0xC008) != 1 or asm.read_u8(0xC009) < 2)
                     and c.read_u8(c_intro_addr) == 1
                 )
-                # Now press START #1 -> skips directly to Settled Title (0/23,040 px)
+                # Now press START #1 -> skips directly to Settled Title (0/21,888 px outside Row-17 credit)
                 asm.tap("start", 6, 25)
                 c.tap("start", 6, 25)
-                d_skip_title = int(np.any(_fb(asm) != _fb(c), axis=2).sum())
+                dm_skip = np.any(_fb(asm) != _fb(c), axis=2)
+                d_skip_title = int((dm_skip & (~vdp.title_credit_overlay_mask())).sum())
+                d_skip_credit = int((dm_skip & vdp.title_credit_overlay_mask()).sum())
                 # Press START #2 -> enters Guild (0/23,040 px) with 0 RNG calls & seed 0x1991 intact!
                 asm.tap("start", 6, 45)
                 c.tap("start", 6, 35)
@@ -4381,10 +4390,10 @@ def scenario_v11_p4_intro_and_attract_mode(rec: th.CheckRecorder) -> None:
                 a_rng = th.read_asm_rng(asm)
                 c_tot_rng, _, _ = th.read_c_det_rng_log(c, det_log_addr)
                 rec.equiv(
-                    f"V11-4 START-skip from {skip_name}: A no-op, START#1->Title (0px), START#2->Guild (0px), RNG=0x1991 (0 calls)",
-                    (still_in_intro, d_skip_title, d_skip_guild, a_rng, c_rng, c_tot_rng),
-                    (True, 0, 0, 0x1991, 0x1991, 0),
-                    f"a_noop={still_in_intro}, title={d_skip_title}, guild={d_skip_guild}, rng=({hex(a_rng)},{hex(c_rng)}), calls={c_tot_rng}",
+                    f"V11-4 START-skip from {skip_name}: A no-op, START#1->Title (0px outside credit), START#2->Guild (0px), RNG=0x1991 (0 calls)",
+                    (still_in_intro, d_skip_title, d_skip_credit >= 100, d_skip_guild, a_rng, c_rng, c_tot_rng),
+                    (True, 0, True, 0, 0x1991, 0x1991, 0),
+                    f"a_noop={still_in_intro}, title_out={d_skip_title}, credit={d_skip_credit}, guild={d_skip_guild}, rng=({hex(a_rng)},{hex(c_rng)}), calls={c_tot_rng}",
                 )
 
         # Mandatory Negative Controls for V11:

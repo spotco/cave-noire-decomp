@@ -39,6 +39,7 @@
 #include "gfx_loader.h"
 #include "sound_gb.h"
 #include "anim_gb.h"
+#include "title_overlay.h"
 #include "gen/assets_en.h"
 
 #ifdef CN_ENABLE_AUTOPLAY
@@ -120,6 +121,7 @@ static void intro_load_settled_title(void) {
     gfx_copy_raw_banked(ASSET_BANK_2, 0x99E3u, 0x4002u, 14u); /* "PUSH START KEY" */
     gfx_copy_raw_banked(ASSET_BANK_2, 0x9964u, 0x401Au, 12u); /* "©KONAMI 1991" */
     core_lcd_on();
+    title_overlay_apply(0x9800u);
 }
 
 /* Exact Bank 0 $1EBA ($1ECC + $1EE2 + $0E37):
@@ -159,6 +161,7 @@ static void intro_load_title_intro_screen(void) {
     gfx_load_tile_anim_buffers(0u, g_tile_anim_d700, g_tile_anim_d800);
 
     core_lcd_on();
+    title_overlay_apply(0x9C00u);
 
     g_intro_anim.stage       = INTRO_STAGE_TITLE_RUN;
     g_intro_anim.sub         = 0u;

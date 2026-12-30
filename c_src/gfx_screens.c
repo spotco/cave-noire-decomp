@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include "core.h"
 #include "gfx_loader.h"
+#include "title_overlay.h"
 #include "gen/assets_en.h"
 
 /* Bank 4 Quest Clear command stream table (Call_000_1cbe, $1CE3) */
@@ -79,6 +80,7 @@ void gfx_load_title_banner_screen(void) {
     gfx_copy_raw_banked(ASSET_BANK_2, 0x99E3u, 0x4002u, 14u);  /* "PUSH START KEY" */
     gfx_copy_raw_banked(ASSET_BANK_2, 0x9964u, 0x401Au, 12u);  /* "©KONAMI 1991" */
     core_lcd_on();
+    title_overlay_apply(0x9800u);
 }
 
 /* Guild Menu (Bank1_6487 -> Call_000_1c7f_LoadVramGraphics) */

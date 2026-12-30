@@ -189,6 +189,18 @@ def _warp_ff_vram_9497_mask(asm: th.RomSession, c: th.RomSession) -> np.ndarray 
     return None
 
 
+def title_credit_overlay_mask() -> np.ndarray:
+    """Surgical pixel mask for the intentional always-on C-build Title Screen credit
+    (`"gh spotco@cave-noire-decomp"` in `c_src/title_overlay.h`):
+      BG row 17 (y=136..143), cols 1..18 (x=8..151) = 1,152 px out of 23,040 px.
+    All other 21,888 px on the Title Screen (including row 9 where `#define CAVE_NOIRE_ENHANCED`
+    renders `"Enhanced"`) remain strictly gated at 0 differing pixels vs. ASM.
+    """
+    mask = np.zeros((144, 160), dtype=bool)
+    mask[136:144, 8:152] = True
+    return mask
+
+
 def _game_over_vram_936f_mask(asm: th.RomSession, c: th.RomSession) -> np.ndarray | None:
     """Return a surgical 8-pixel mask (`y=127, x=80..87`) for Konami's documented
     original-ROM Game Over quirk: Bank 6 `$7D0F` RLE is 879 bytes (`$9000..$936E`),

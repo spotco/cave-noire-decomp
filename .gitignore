@@ -5,8 +5,11 @@ src/*.map
 c_src/build/
 c_src/build_det/
 c_src/build_autoplay/
+c_src/build_enhanced/
 c_src/gen/
 c_src/*.gb
+c_src/*.gb.ram
+c_src/*.gb.state
 c_src/*.ihx
 c_src/*.map
 c_src/*.noi

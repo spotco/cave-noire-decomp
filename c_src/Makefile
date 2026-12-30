@@ -1,8 +1,10 @@
 # Cave Noire — GBDK-2020 C Port & Native Desktop Test Makefile
 #
 # Targets:
-#   make                 - build c_src/cave_noire_c.gb (256 KB MBC5)
+#   make                 - build c_src/cave_noire_c.gb (512 KB MBC5, parity build + title credit)
+#   make enhanced        - build c_src/cave_noire_c_enhanced.gb (-DCAVE_NOIRE_ENHANCED=1)
 #   make deterministic   - build test-only c_src/cave_noire_c_deterministic.gb + native_trace_runner_det (-DCN_DETERMINISTIC_RNG=1)
+#   make ASSET_DIR=../scratch/extracted_assets - rebuild using extracted art/text/sound workspace
 #   make frontend        - build c_src/build/cave_noire_tui (minimal desktop TUI frontend)
 #   make test-native     - compile & run desktop C unit tests + trace runner + TUI (GCC/Clang, no GBDK)
 #   make test-sanitizers - compile & run desktop C tests + trace runner under ASan + UBSan
@@ -29,13 +31,32 @@ endif
 TARGET          := cave_noire_c.gb
 DET_TARGET      := cave_noire_c_deterministic.gb
 AUTO_TARGET     := cave_noire_c_autoplay.gb
+ENH_TARGET      := cave_noire_c_enhanced.gb
 BUILD           := build
 BUILD_DET       := build_det
 BUILD_AUTO      := build_autoplay
+BUILD_ENH       := build_enhanced
 GEN             := gen
 DET_SEED        ?= 0x1991u
-DET_CFLAGS      := -DCN_DETERMINISTIC_RNG=1 -DCN_DETERMINISTIC_SEED=$(DET_SEED)
-AUTO_CFLAGS     := -DCN_ENABLE_AUTOPLAY=1
+EXTRA_CFLAGS    ?=
+ENHANCED        ?= 0
+ifeq ($(ENHANCED),1)
+BASE_CFLAGS     := -DCAVE_NOIRE_ENHANCED=1 $(EXTRA_CFLAGS)
+else
+BASE_CFLAGS     := $(EXTRA_CFLAGS)
+endif
+DET_CFLAGS      := -DCN_DETERMINISTIC_RNG=1 -DCN_DETERMINISTIC_SEED=$(DET_SEED) $(EXTRA_CFLAGS)
+AUTO_CFLAGS     := -DCN_ENABLE_AUTOPLAY=1 $(EXTRA_CFLAGS)
+ENH_CFLAGS      := -DCAVE_NOIRE_ENHANCED=1 $(EXTRA_CFLAGS)
+
+# Optional extracted asset workspace overrides (art + text + sound)
+ASSET_DIR       ?=
+TEXT_DIR        ?= $(if $(ASSET_DIR),$(ASSET_DIR)/text,)
+GFX_DIR         ?= $(if $(ASSET_DIR),$(ASSET_DIR)/gfx,)
+AUDIO_DIR       ?= $(if $(ASSET_DIR),$(ASSET_DIR)/audio,)
+EXPORT_FLAGS    := $(if $(TEXT_DIR),--text-dir "$(TEXT_DIR)",) \
+                   $(if $(GFX_DIR),--gfx-dir "$(GFX_DIR)",) \
+                   $(if $(AUDIO_DIR),--audio-dir "$(AUDIO_DIR)",)
 NATIVE_MENU     := $(BUILD)/test_menu_logic$(EXE)
 NATIVE_DUNGEON  := $(BUILD)/test_dungeon_engine$(EXE)
 NATIVE_WORLD    := $(BUILD)/test_player_world$(EXE)
@@ -73,14 +94,18 @@ DET_GEN_OBJS  := $(patsubst $(GEN)/%.c,$(BUILD_DET)/%.o,$(GEN_SRCS))
 AUTO_CORE_SRCS := $(CORE_SRCS) cn_ai.c autoplay_gb.c
 AUTO_CORE_OBJS := $(patsubst %.c,$(BUILD_AUTO)/%.o,$(AUTO_CORE_SRCS))
 AUTO_GEN_OBJS  := $(patsubst $(GEN)/%.c,$(BUILD_AUTO)/%.o,$(GEN_SRCS))
+ENH_CORE_OBJS  := $(patsubst %.c,$(BUILD_ENH)/%.o,$(CORE_SRCS))
+ENH_GEN_OBJS   := $(patsubst $(GEN)/%.c,$(BUILD_ENH)/%.o,$(GEN_SRCS))
 
 PORTABLE_HDRS := game_model.h det_rng.h dungeon_common.h dungeon_engine.h combat_monsters.h \
                  items_sram.h player_world.h game_turn.h menu_logic.h \
                  cn_data.h cn_core.h
 
-.PHONY: all deterministic autoplay assets clean-assets frontend play play-standalone-c play-standalone-asm test-native test-sanitizers test-coverage clean
+.PHONY: all enhanced deterministic autoplay assets clean-assets frontend play play-standalone-c play-standalone-asm test-native test-sanitizers test-coverage clean
 
 all: $(TARGET)
+
+enhanced: $(ENH_TARGET)
 
 deterministic: $(DET_TARGET) $(NATIVE_TRACE_DET)
 
@@ -100,7 +125,7 @@ play-standalone-asm:
 assets: $(GEN_HDR)
 
 $(GEN_HDR) $(GEN_SRCS): ../tools/export_assets_c.py $(ASSET_DEPS)
-	$(PYTHON) ../tools/export_assets_c.py --lang $(LANG) --out $(GEN)
+	$(PYTHON) ../tools/export_assets_c.py --lang $(LANG) --out $(GEN) $(EXPORT_FLAGS)
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -111,6 +136,9 @@ $(BUILD_DET):
 $(BUILD_AUTO):
 	mkdir -p $(BUILD_AUTO)
 
+$(BUILD_ENH):
+	mkdir -p $(BUILD_ENH)
+
 # Dedicated ROM banks for portable C99 modules (zero GBDK pragmas inside modules):
 #   Bank 8  : dungeon_engine.o
 #   Bank 9  : combat_monsters.o
@@ -120,67 +148,131 @@ $(BUILD_AUTO):
 #   Bank 13 : cn_core.o
 #   Bank 14 : cn_data.o
 $(BUILD)/dungeon_engine.o: dungeon_engine.c $(PORTABLE_HDRS) | $(BUILD)
-	$(LCC) -Wf-bo8 -c -o $@ $<
+	$(LCC) $(BASE_CFLAGS) -Wf-bo8 -c -o $@ $<
 
 $(BUILD)/combat_monsters.o: combat_monsters.c $(PORTABLE_HDRS) | $(BUILD)
-	$(LCC) -Wf-bo9 -c -o $@ $<
+	$(LCC) $(BASE_CFLAGS) -Wf-bo9 -c -o $@ $<
 
 $(BUILD)/items_sram.o: items_sram.c $(PORTABLE_HDRS) | $(BUILD)
-	$(LCC) -Wf-bo10 -c -o $@ $<
+	$(LCC) $(BASE_CFLAGS) -Wf-bo10 -c -o $@ $<
 
 $(BUILD)/player_world.o: player_world.c $(PORTABLE_HDRS) | $(BUILD)
-	$(LCC) -Wf-bo11 -c -o $@ $<
+	$(LCC) $(BASE_CFLAGS) -Wf-bo11 -c -o $@ $<
 
 $(BUILD)/menu_logic.o: menu_logic.c $(PORTABLE_HDRS) | $(BUILD)
-	$(LCC) -Wf-bo12 -c -o $@ $<
+	$(LCC) $(BASE_CFLAGS) -Wf-bo12 -c -o $@ $<
 
 $(BUILD)/game_turn.o: game_turn.c $(PORTABLE_HDRS) | $(BUILD)
-	$(LCC) -Wf-bo12 -c -o $@ $<
+	$(LCC) $(BASE_CFLAGS) -Wf-bo12 -c -o $@ $<
 
 $(BUILD)/cn_core.o: cn_core.c $(PORTABLE_HDRS) | $(BUILD)
-	$(LCC) -Wf-bo13 -c -o $@ $<
+	$(LCC) $(BASE_CFLAGS) -Wf-bo13 -c -o $@ $<
 
 $(BUILD)/cn_data.o: cn_data.c $(PORTABLE_HDRS) | $(BUILD)
-	$(LCC) -Wf-bo14 -c -o $@ $<
+	$(LCC) $(BASE_CFLAGS) -Wf-bo14 -c -o $@ $<
 
-$(BUILD)/gfx_screens.o: gfx_screens.c $(GEN_HDR) core.h gfx_loader.h | $(BUILD)
-	$(LCC) -Wf-bo14 -c -o $@ $<
+$(BUILD)/gfx_screens.o: gfx_screens.c $(GEN_HDR) core.h gfx_loader.h title_overlay.h | $(BUILD)
+	$(LCC) $(BASE_CFLAGS) -Wf-bo14 -c -o $@ $<
 
 $(BUILD)/menu_view.o: menu_view.c $(GEN_HDR) core.h gfx_loader.h menu_view.h $(PORTABLE_HDRS) | $(BUILD)
-	$(LCC) -Wf-bo14 -c -o $@ $<
+	$(LCC) $(BASE_CFLAGS) -Wf-bo14 -c -o $@ $<
 
 $(BUILD)/dungeon_overlay.o: dungeon_overlay.c $(GEN_HDR) core.h gfx_loader.h dungeon_overlay.h $(PORTABLE_HDRS) | $(BUILD)
-	$(LCC) -Wf-bo14 -c -o $@ $<
+	$(LCC) $(BASE_CFLAGS) -Wf-bo14 -c -o $@ $<
 
 $(BUILD)/sound_gb.o: sound_gb.c sound_gb.h $(PORTABLE_HDRS) | $(BUILD)
-	$(LCC) -Wf-bo15 -c -o $@ $<
+	$(LCC) $(BASE_CFLAGS) -Wf-bo15 -c -o $@ $<
 
 $(BUILD)/anim_gb.o: anim_gb.c anim_gb.h $(GEN_HDR) gfx_loader.h sound_gb.h $(PORTABLE_HDRS) | $(BUILD)
-	$(LCC) -Wf-bo16 -c -o $@ $<
+	$(LCC) $(BASE_CFLAGS) -Wf-bo16 -c -o $@ $<
 
 $(BUILD)/anim_items_gb.o: anim_items_gb.c anim_gb.h $(GEN_HDR) gfx_loader.h sound_gb.h $(PORTABLE_HDRS) | $(BUILD)
-	$(LCC) -Wf-bo17 -c -o $@ $<
+	$(LCC) $(BASE_CFLAGS) -Wf-bo17 -c -o $@ $<
 
 $(BUILD)/anim_trans_gb.o: anim_trans_gb.c anim_gb.h $(GEN_HDR) core.h gfx_loader.h sound_gb.h $(PORTABLE_HDRS) | $(BUILD)
-	$(LCC) -Wf-bo18 -c -o $@ $<
+	$(LCC) $(BASE_CFLAGS) -Wf-bo18 -c -o $@ $<
 
 $(BUILD)/anim_clear_gb.o: anim_clear_gb.c anim_gb.h $(GEN_HDR) core.h gfx_loader.h dungeon_overlay.h sound_gb.h $(PORTABLE_HDRS) | $(BUILD)
-	$(LCC) -Wf-bo19 -c -o $@ $<
+	$(LCC) $(BASE_CFLAGS) -Wf-bo19 -c -o $@ $<
 
 $(BUILD)/anim_ending_gb.o: anim_ending_gb.c anim_gb.h $(GEN_HDR) core.h gfx_loader.h sound_gb.h $(PORTABLE_HDRS) | $(BUILD)
-	$(LCC) -Wf-bo20 -c -o $@ $<
+	$(LCC) $(BASE_CFLAGS) -Wf-bo20 -c -o $@ $<
 
-$(BUILD)/anim_intro_gb.o: anim_intro_gb.c anim_gb.h $(GEN_HDR) core.h gfx_loader.h sound_gb.h $(PORTABLE_HDRS) | $(BUILD)
-	$(LCC) -Wf-bo21 -c -o $@ $<
+$(BUILD)/anim_intro_gb.o: anim_intro_gb.c anim_gb.h $(GEN_HDR) core.h gfx_loader.h sound_gb.h title_overlay.h $(PORTABLE_HDRS) | $(BUILD)
+	$(LCC) $(BASE_CFLAGS) -Wf-bo21 -c -o $@ $<
 
 $(BUILD)/%.o: %.c $(GEN_HDR) core.h gfx_loader.h menu_view.h dungeon_view.h dungeon_overlay.h anim_gb.h sound_gb.h sram_io.h wram.h $(PORTABLE_HDRS) | $(BUILD)
-	$(LCC) -c -o $@ $<
+	$(LCC) $(BASE_CFLAGS) -c -o $@ $<
 
 $(BUILD)/%.o: $(GEN)/%.c $(GEN_HDR) | $(BUILD)
 	$(LCC) -c -o $@ $<
 
 $(TARGET): $(CORE_OBJS) $(GEN_OBJS)
 	$(LCC) $(LCCFLAGS) -o $@ $(CORE_OBJS) $(GEN_OBJS)
+
+# Enhanced build (-DCAVE_NOIRE_ENHANCED=1) into build_enhanced/
+$(BUILD_ENH)/dungeon_engine.o: dungeon_engine.c $(PORTABLE_HDRS) | $(BUILD_ENH)
+	$(LCC) $(ENH_CFLAGS) -Wf-bo8 -c -o $@ $<
+
+$(BUILD_ENH)/combat_monsters.o: combat_monsters.c $(PORTABLE_HDRS) | $(BUILD_ENH)
+	$(LCC) $(ENH_CFLAGS) -Wf-bo9 -c -o $@ $<
+
+$(BUILD_ENH)/items_sram.o: items_sram.c $(PORTABLE_HDRS) | $(BUILD_ENH)
+	$(LCC) $(ENH_CFLAGS) -Wf-bo10 -c -o $@ $<
+
+$(BUILD_ENH)/player_world.o: player_world.c $(PORTABLE_HDRS) | $(BUILD_ENH)
+	$(LCC) $(ENH_CFLAGS) -Wf-bo11 -c -o $@ $<
+
+$(BUILD_ENH)/menu_logic.o: menu_logic.c $(PORTABLE_HDRS) | $(BUILD_ENH)
+	$(LCC) $(ENH_CFLAGS) -Wf-bo12 -c -o $@ $<
+
+$(BUILD_ENH)/game_turn.o: game_turn.c $(PORTABLE_HDRS) | $(BUILD_ENH)
+	$(LCC) $(ENH_CFLAGS) -Wf-bo12 -c -o $@ $<
+
+$(BUILD_ENH)/cn_core.o: cn_core.c $(PORTABLE_HDRS) | $(BUILD_ENH)
+	$(LCC) $(ENH_CFLAGS) -Wf-bo13 -c -o $@ $<
+
+$(BUILD_ENH)/cn_data.o: cn_data.c $(PORTABLE_HDRS) | $(BUILD_ENH)
+	$(LCC) $(ENH_CFLAGS) -Wf-bo14 -c -o $@ $<
+
+$(BUILD_ENH)/gfx_screens.o: gfx_screens.c $(GEN_HDR) core.h gfx_loader.h title_overlay.h | $(BUILD_ENH)
+	$(LCC) $(ENH_CFLAGS) -Wf-bo14 -c -o $@ $<
+
+$(BUILD_ENH)/menu_view.o: menu_view.c $(GEN_HDR) core.h gfx_loader.h menu_view.h $(PORTABLE_HDRS) | $(BUILD_ENH)
+	$(LCC) $(ENH_CFLAGS) -Wf-bo14 -c -o $@ $<
+
+$(BUILD_ENH)/dungeon_overlay.o: dungeon_overlay.c $(GEN_HDR) core.h gfx_loader.h dungeon_overlay.h $(PORTABLE_HDRS) | $(BUILD_ENH)
+	$(LCC) $(ENH_CFLAGS) -Wf-bo14 -c -o $@ $<
+
+$(BUILD_ENH)/sound_gb.o: sound_gb.c sound_gb.h $(PORTABLE_HDRS) | $(BUILD_ENH)
+	$(LCC) $(ENH_CFLAGS) -Wf-bo15 -c -o $@ $<
+
+$(BUILD_ENH)/anim_gb.o: anim_gb.c anim_gb.h $(GEN_HDR) gfx_loader.h sound_gb.h $(PORTABLE_HDRS) | $(BUILD_ENH)
+	$(LCC) $(ENH_CFLAGS) -Wf-bo16 -c -o $@ $<
+
+$(BUILD_ENH)/anim_items_gb.o: anim_items_gb.c anim_gb.h $(GEN_HDR) gfx_loader.h sound_gb.h $(PORTABLE_HDRS) | $(BUILD_ENH)
+	$(LCC) $(ENH_CFLAGS) -Wf-bo17 -c -o $@ $<
+
+$(BUILD_ENH)/anim_trans_gb.o: anim_trans_gb.c anim_gb.h $(GEN_HDR) core.h gfx_loader.h sound_gb.h $(PORTABLE_HDRS) | $(BUILD_ENH)
+	$(LCC) $(ENH_CFLAGS) -Wf-bo18 -c -o $@ $<
+
+$(BUILD_ENH)/anim_clear_gb.o: anim_clear_gb.c anim_gb.h $(GEN_HDR) core.h gfx_loader.h dungeon_overlay.h sound_gb.h $(PORTABLE_HDRS) | $(BUILD_ENH)
+	$(LCC) $(ENH_CFLAGS) -Wf-bo19 -c -o $@ $<
+
+$(BUILD_ENH)/anim_ending_gb.o: anim_ending_gb.c anim_gb.h $(GEN_HDR) core.h gfx_loader.h sound_gb.h $(PORTABLE_HDRS) | $(BUILD_ENH)
+	$(LCC) $(ENH_CFLAGS) -Wf-bo20 -c -o $@ $<
+
+$(BUILD_ENH)/anim_intro_gb.o: anim_intro_gb.c anim_gb.h $(GEN_HDR) core.h gfx_loader.h sound_gb.h title_overlay.h $(PORTABLE_HDRS) | $(BUILD_ENH)
+	$(LCC) $(ENH_CFLAGS) -Wf-bo21 -c -o $@ $<
+
+$(BUILD_ENH)/%.o: %.c $(GEN_HDR) core.h gfx_loader.h menu_view.h dungeon_view.h dungeon_overlay.h anim_gb.h sound_gb.h sram_io.h wram.h $(PORTABLE_HDRS) | $(BUILD_ENH)
+	$(LCC) $(ENH_CFLAGS) -c -o $@ $<
+
+$(BUILD_ENH)/%.o: $(GEN)/%.c $(GEN_HDR) | $(BUILD_ENH)
+	$(LCC) -c -o $@ $<
+
+$(ENH_TARGET): $(ENH_CORE_OBJS) $(ENH_GEN_OBJS)
+	$(LCC) $(LCCFLAGS) -o $@ $(ENH_CORE_OBJS) $(ENH_GEN_OBJS)
 
 # Test-only deterministic build (-DCN_DETERMINISTIC_RNG=1) into build_det/
 $(BUILD_DET)/dungeon_engine.o: dungeon_engine.c $(PORTABLE_HDRS) | $(BUILD_DET)
@@ -207,7 +299,7 @@ $(BUILD_DET)/cn_core.o: cn_core.c $(PORTABLE_HDRS) | $(BUILD_DET)
 $(BUILD_DET)/cn_data.o: cn_data.c $(PORTABLE_HDRS) | $(BUILD_DET)
 	$(LCC) $(DET_CFLAGS) -Wf-bo14 -c -o $@ $<
 
-$(BUILD_DET)/gfx_screens.o: gfx_screens.c $(GEN_HDR) core.h gfx_loader.h | $(BUILD_DET)
+$(BUILD_DET)/gfx_screens.o: gfx_screens.c $(GEN_HDR) core.h gfx_loader.h title_overlay.h | $(BUILD_DET)
 	$(LCC) $(DET_CFLAGS) -Wf-bo14 -c -o $@ $<
 
 $(BUILD_DET)/menu_view.o: menu_view.c $(GEN_HDR) core.h gfx_loader.h menu_view.h $(PORTABLE_HDRS) | $(BUILD_DET)
@@ -234,7 +326,7 @@ $(BUILD_DET)/anim_clear_gb.o: anim_clear_gb.c anim_gb.h $(GEN_HDR) core.h gfx_lo
 $(BUILD_DET)/anim_ending_gb.o: anim_ending_gb.c anim_gb.h $(GEN_HDR) core.h gfx_loader.h sound_gb.h $(PORTABLE_HDRS) | $(BUILD_DET)
 	$(LCC) $(DET_CFLAGS) -Wf-bo20 -c -o $@ $<
 
-$(BUILD_DET)/anim_intro_gb.o: anim_intro_gb.c anim_gb.h $(GEN_HDR) core.h gfx_loader.h sound_gb.h $(PORTABLE_HDRS) | $(BUILD_DET)
+$(BUILD_DET)/anim_intro_gb.o: anim_intro_gb.c anim_gb.h $(GEN_HDR) core.h gfx_loader.h sound_gb.h title_overlay.h $(PORTABLE_HDRS) | $(BUILD_DET)
 	$(LCC) $(DET_CFLAGS) -Wf-bo21 -c -o $@ $<
 
 $(BUILD_DET)/%.o: %.c $(GEN_HDR) core.h gfx_loader.h menu_view.h dungeon_view.h dungeon_overlay.h anim_gb.h sound_gb.h sram_io.h wram.h $(PORTABLE_HDRS) | $(BUILD_DET)
@@ -274,7 +366,7 @@ $(BUILD_AUTO)/cn_core.o: cn_core.c $(PORTABLE_HDRS) | $(BUILD_AUTO)
 $(BUILD_AUTO)/cn_data.o: cn_data.c $(PORTABLE_HDRS) | $(BUILD_AUTO)
 	$(LCC) $(AUTO_CFLAGS) -Wf-bo14 -c -o $@ $<
 
-$(BUILD_AUTO)/gfx_screens.o: gfx_screens.c $(GEN_HDR) core.h gfx_loader.h | $(BUILD_AUTO)
+$(BUILD_AUTO)/gfx_screens.o: gfx_screens.c $(GEN_HDR) core.h gfx_loader.h title_overlay.h | $(BUILD_AUTO)
 	$(LCC) $(AUTO_CFLAGS) -Wf-bo14 -c -o $@ $<
 
 $(BUILD_AUTO)/menu_view.o: menu_view.c $(GEN_HDR) core.h gfx_loader.h menu_view.h $(PORTABLE_HDRS) | $(BUILD_AUTO)
@@ -301,7 +393,7 @@ $(BUILD_AUTO)/anim_clear_gb.o: anim_clear_gb.c anim_gb.h $(GEN_HDR) core.h gfx_l
 $(BUILD_AUTO)/anim_ending_gb.o: anim_ending_gb.c anim_gb.h $(GEN_HDR) core.h gfx_loader.h sound_gb.h $(PORTABLE_HDRS) | $(BUILD_AUTO)
 	$(LCC) $(AUTO_CFLAGS) -Wf-bo20 -c -o $@ $<
 
-$(BUILD_AUTO)/anim_intro_gb.o: anim_intro_gb.c anim_gb.h $(GEN_HDR) core.h gfx_loader.h sound_gb.h $(PORTABLE_HDRS) | $(BUILD_AUTO)
+$(BUILD_AUTO)/anim_intro_gb.o: anim_intro_gb.c anim_gb.h $(GEN_HDR) core.h gfx_loader.h sound_gb.h title_overlay.h $(PORTABLE_HDRS) | $(BUILD_AUTO)
 	$(LCC) $(AUTO_CFLAGS) -Wf-bo21 -c -o $@ $<
 
 $(BUILD_AUTO)/%.o: %.c $(GEN_HDR) core.h gfx_loader.h menu_view.h dungeon_view.h dungeon_overlay.h anim_gb.h sound_gb.h sram_io.h wram.h cn_ai.h $(PORTABLE_HDRS) | $(BUILD_AUTO)
@@ -366,4 +458,4 @@ clean-assets:
 	rm -rf $(GEN)
 
 clean:
-	rm -rf $(BUILD) $(BUILD_DET) $(BUILD_AUTO) $(GEN) $(TARGET) $(DET_TARGET) $(AUTO_TARGET) *.ihx *.map *.noi *.sym *.cdb
+	rm -rf $(BUILD) $(BUILD_DET) $(BUILD_AUTO) $(BUILD_ENH) $(GEN) $(TARGET) $(DET_TARGET) $(AUTO_TARGET) $(ENH_TARGET) *.ihx *.map *.noi *.sym *.cdb

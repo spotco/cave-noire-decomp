@@ -479,9 +479,10 @@ class RomSession:
     a fresh session, plus savestate save/load.
     """
 
-    def __init__(self, rom_path: Path, name: str = "rom") -> None:
+    def __init__(self, rom_path: Path, name: str = "rom", *, load_disk_sram: bool | None = None) -> None:
         self.rom_path = Path(rom_path)
         self.name = name
+        self.load_disk_sram = load_disk_sram
         self._pb: PyBoy | None = None
         self.frames_elapsed: int = 0
         self.event_log: list[dict[str, Any]] = []
@@ -490,7 +491,20 @@ class RomSession:
     def __enter__(self) -> "RomSession":
         if not self.rom_path.exists():
             raise FileNotFoundError(f"ROM not found: {self.rom_path}")
-        self._pb = PyBoy(str(self.rom_path), window="null")
+        # For canonical repo ROMs under src/ or c_src/, isolate via BytesIO by
+        # default so a user's personal *.gb.ram save file never pollutes tests.
+        # Temp copies (e.g. cold-reboot SRAM reload tests) still load their temp .ram.
+        use_disk_sram = self.load_disk_sram
+        if use_disk_sram is None:
+            resolved_parent = self.rom_path.resolve().parent
+            use_disk_sram = resolved_parent not in (
+                (REPO_ROOT / "src").resolve(),
+                (REPO_ROOT / "c_src").resolve(),
+            )
+        if use_disk_sram:
+            self._pb = PyBoy(str(self.rom_path), window="null")
+        else:
+            self._pb = PyBoy(io.BytesIO(self.rom_path.read_bytes()), window="null")
         self.frames_elapsed = 0
         self.event_log = []
         self.rng_interventions = []
