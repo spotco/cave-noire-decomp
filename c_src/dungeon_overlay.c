@@ -79,8 +79,12 @@ static const uint8_t FLOOR_MAP_EXITS_TILES[16][4] = {
     { 0x07u, 0x0Bu, 0x0Du, 0x0Eu }, { 0x10u, 0x0Fu, 0x0Du, 0x0Eu }
 };
 
-/* Exact Bank 1 $654D Pause Menu cursor Y coordinates for Map / Status / BGM / Retire. */
+/* Exact Bank 1 $654D Pause Menu cursor Y coordinates for Map / Status / BGM / (Auto) / Retire. */
+#ifdef CAVE_NOIRE_ENHANCED
+static const uint8_t PAUSE_MENU_CURSOR_Y[5] = { 0x28u, 0x40u, 0x58u, 0x70u, 0x88u };
+#else
 static const uint8_t PAUSE_MENU_CURSOR_Y[4] = { 0x28u, 0x40u, 0x58u, 0x78u };
+#endif
 
 /* Cached Pause Floor Map active-room marker screen coordinates (Call_001_6737). */
 static uint8_t g_pause_map_marker_y;
@@ -488,9 +492,24 @@ void dungeon_overlay_update_sprites(const GameModel *m, uint8_t ov_mode, uint8_t
             ov_set_oam(3u, 0x58u, 0x68u, 0x2Cu, 0x00u);
             ov_set_oam(4u, 0x58u, 0x70u, 0x2Eu, 0x00u);
         }
+#ifdef CAVE_NOIRE_ENHANCED
+        /* Enhanced AUTO*ON / AUTO*OFF right below BGM*ON reusing Pause Menu dot/ON/OFF sprites */
+        ov_set_oam(5u, 0x70u, 0x68u, 0x26u, 0x00u);
+        if (m->ui.auto_enabled != 0u) {
+            ov_set_oam(6u, 0x70u, 0x70u, 0x28u, 0x00u);
+            ov_set_oam(7u, 0x70u, 0x78u, 0x2Au, 0x00u);
+        } else {
+            ov_set_oam(6u, 0x70u, 0x70u, 0x2Cu, 0x00u);
+            ov_set_oam(7u, 0x70u, 0x78u, 0x2Eu, 0x00u);
+        }
+        for (i = 8u; i < 40u; i++) {
+            move_sprite(i, 0u, 0u);
+        }
+#else
         for (i = 5u; i < 40u; i++) {
             move_sprite(i, 0u, 0u);
         }
+#endif
     } else if (ov_mode == DUNGEON_OV_PAUSE_MAP) {
         /* Exact Bank 1 Call_001_6737: active-room player marker sprite pair (slots 0..1). */
         if (g_pause_map_marker_y != 0u) {

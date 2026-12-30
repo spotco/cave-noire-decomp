@@ -103,6 +103,9 @@ def main():
     print(f"Loading {rom_path}")
     print(f"Press Z in the game window to save - copies go to {OUT_DIR}/{out_prefix}_<n>.state")
     print("Press X to load the most recent Z-save. Esc to quit.")
+    from pyboy_controls import print_pyboy_controls
+
+    print_pyboy_controls("sdl2")
 
     pyboy = PyBoy(
         str(rom_path),

@@ -86,11 +86,26 @@ static void draw_two_digit_sprites(uint8_t s0, uint8_t y, uint8_t x0, uint8_t x1
 }
 
 static void draw_guild_sprites(const GameModel *m) {
+#ifdef CAVE_NOIRE_ENHANCED
+    /* Enhanced Guild Menu: 3 rows (Quest y=0x20, Config y=0x30, Auto y=0x40)
+     * plus 8x16 OBJ ':ON' (0x20/0x22) / ':OFF' (0x24/0x26) at x=0x48/0x50.
+     */
+    static const uint8_t ENH_GUILD_Y[3] = { 0x20u, 0x30u, 0x40u };
+    uint8_t idx = (m->ui.guild_cursor <= GUILD_OPTION_AUTO) ? m->ui.guild_cursor : 0u;
+    uint8_t y = ENH_GUILD_Y[idx];
+    uint8_t st = (m->ui.auto_enabled != 0u) ? 0x20u : 0x24u;
+    set_oam_sprite(0u, y, 0x20u, 0x00u, 0x00u);
+    set_oam_sprite(1u, y, 0x28u, 0x02u, 0x00u);
+    set_oam_sprite(2u, 0x40u, 0x48u, st, 0x00u);
+    set_oam_sprite(3u, 0x40u, 0x50u, (uint8_t)(st + 2u), 0x00u);
+    hide_oam_from(4u);
+#else
     /* Provenance: Bank 1 $64AF/$64C5/$64CD (8x16 pointing hand sprite pair) */
     uint8_t y = (m->ui.guild_cursor == GUILD_OPTION_QUEST) ? 0x28u : 0x40u;
     set_oam_sprite(0u, y, 0x20u, 0x00u, 0x00u);
     set_oam_sprite(1u, y, 0x28u, 0x02u, 0x00u);
     hide_oam_from(2u);
+#endif
 }
 
 static void draw_config_menu_sprites(const GameModel *m) {

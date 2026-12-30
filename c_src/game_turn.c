@@ -744,7 +744,11 @@ WorldEvent game_turn_step(GameModel *m, uint8_t pressed_input, const GameTurnOps
         m->ui.frame_ticks++;
 
         if (m->combat.item_menu_action == PAUSE_OPT_RETIRE &&
-            (pressed_input & (INPUT_START | INPUT_A | INPUT_B)) == (INPUT_START | INPUT_A | INPUT_B)) {
+            ((pressed_input & (INPUT_START | INPUT_A | INPUT_B)) == (INPUT_START | INPUT_A | INPUT_B)
+#ifdef CAVE_NOIRE_ENHANCED
+             || (pressed_input & INPUT_A) != 0u
+#endif
+            )) {
             m->combat.substate  = SUBSTATE_EXPLORE;
             d->run_outcome      = RUN_ACTIVE;
             d->last_world_event = WORLD_EVENT_RETURNED_TO_GUILD;
@@ -765,6 +769,13 @@ WorldEvent game_turn_step(GameModel *m, uint8_t pressed_input, const GameTurnOps
             }
             return WORLD_EVENT_NONE;
         }
+#ifdef CAVE_NOIRE_ENHANCED
+        if ((pressed_input & (INPUT_LEFT | INPUT_RIGHT)) != 0u &&
+            m->combat.item_menu_action == PAUSE_OPT_AUTO) {
+            m->ui.auto_enabled = (uint8_t)(m->ui.auto_enabled ^ 1u);
+            return WORLD_EVENT_NONE;
+        }
+#endif
         if ((pressed_input & INPUT_A) != 0u) {
             if (m->combat.item_menu_action == PAUSE_OPT_MAP) {
                 m->combat.substate = SUBSTATE_PAUSE_MAP;
@@ -773,6 +784,11 @@ WorldEvent game_turn_step(GameModel *m, uint8_t pressed_input, const GameTurnOps
             } else if (m->combat.item_menu_action == PAUSE_OPT_BGM) {
                 m->ui.bgm_muted = (uint8_t)(m->ui.bgm_muted ^ 1u);
             }
+#ifdef CAVE_NOIRE_ENHANCED
+            else if (m->combat.item_menu_action == PAUSE_OPT_AUTO) {
+                m->ui.auto_enabled = (uint8_t)(m->ui.auto_enabled ^ 1u);
+            }
+#endif
             return WORLD_EVENT_NONE;
         }
         if ((pressed_input & INPUT_B) != 0u) {

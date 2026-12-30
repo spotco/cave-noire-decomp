@@ -94,6 +94,9 @@ void gfx_load_guild_screen(void) {
     gfx_execute_command_stream(ASSET_BANK_4, 0x6E1Cu);
     gfx_decompress_rle_with_dest_banked(ASSET_BANK_4, 0x760Fu);
     core_lcd_on();
+#ifdef CAVE_NOIRE_ENHANCED
+    enh_apply_guild_overlay();
+#endif
 }
 
 /* Config Submenu (Bank1_67B0 -> Call_000_1c49_LoadScreenData) */
@@ -223,6 +226,9 @@ void gfx_load_pause_menu_bg(void) {
     gfx_execute_command_stream(ASSET_BANK_5, 0x6170u);
     gfx_decompress_rle_with_dest_banked(ASSET_BANK_5, 0x6534u);
     core_lcd_on();
+#ifdef CAVE_NOIRE_ENHANCED
+    enh_apply_pause_overlay();
+#endif
 }
 
 /* Gold Pickup Popup BG (Jump_001_5003 -> Call_000_1af2). */

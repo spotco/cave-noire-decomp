@@ -58,6 +58,9 @@ typedef enum {
 typedef enum {
     GUILD_OPTION_QUEST  = 0u,
     GUILD_OPTION_CONFIG = 1u
+#ifdef CAVE_NOIRE_ENHANCED
+    , GUILD_OPTION_AUTO = 2u
+#endif
 } GuildOption;
 
 typedef enum {
@@ -141,7 +144,12 @@ typedef enum {
     PAUSE_OPT_MAP    = 0u,
     PAUSE_OPT_STATUS = 1u,
     PAUSE_OPT_BGM    = 2u,
+#ifdef CAVE_NOIRE_ENHANCED
+    PAUSE_OPT_AUTO   = 3u,
+    PAUSE_OPT_RETIRE = 4u
+#else
     PAUSE_OPT_RETIRE = 3u
+#endif
 } PauseMenuOption;
 
 /* Item Menu top-level action selector (provenance: WRAM $C02B). */
@@ -335,6 +343,9 @@ typedef struct {
     uint8_t loadout_timer;                    /* Countdown ticks until next item reveal */
     uint8_t frame_ticks;                      /* Wrapping frame counter for cursor blink */
     uint8_t bgm_muted;                        /* $C112: 0=BGM ON, 1=BGM OFF (Pause opt 2) */
+#ifdef CAVE_NOIRE_ENHANCED
+    uint8_t auto_enabled;                     /* Enhanced only: 0=AUTO OFF (default), 1=AUTO ON */
+#endif
 } MenuUiState;
 
 /* Single generated room on the current dungeon floor (provenance: $C300/$C800/$C460). */

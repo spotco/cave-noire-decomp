@@ -30,6 +30,9 @@
 #include "sound_gb.h"
 #include "anim_gb.h"
 #include "gen/assets_en.h"
+#ifdef CAVE_NOIRE_ENHANCED
+extern volatile uint8_t g_enh_ai_active;
+#endif
 
 /* Exact Bank 0 $3132 (fade-out) and $312A (fade-in) palette step tables. */
 static const uint8_t END_FADE_OUT_PAL[4][2] = {
@@ -561,6 +564,12 @@ uint8_t anim_ending_tick(GameModel *m) {
     /* Poll joypad every VBlank so rising edges are crisp on all interactive P6 stages. */
     core_poll_joypad();
     pressed = g_joy_pressed;
+#ifdef CAVE_NOIRE_ENHANCED
+    if (g_enh_ai_active != 0u && pressed == 0u && (sys_time & 0x0Fu) == 0u) {
+        g_end_anim.cursor = 0u;
+        pressed |= J_A;
+    }
+#endif
 
     switch (st) {
         case END_STAGE_CERT_FADEOUT:

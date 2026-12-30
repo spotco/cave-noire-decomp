@@ -9,7 +9,7 @@
  * cleanly through a compact Bank-0 dispatcher to preserve comfortable Bank 0 headroom.
  */
 
-#ifdef CN_ENABLE_AUTOPLAY
+#if defined(CN_ENABLE_AUTOPLAY) || defined(CAVE_NOIRE_ENHANCED)
 
 #include <gb/gb.h>
 #include <stdint.h>
@@ -110,4 +110,4 @@ uint8_t gb_autoplay_choose_input(const CnGame *g) {
     return act;
 }
 
-#endif /* CN_ENABLE_AUTOPLAY */
+#endif /* CN_ENABLE_AUTOPLAY || CAVE_NOIRE_ENHANCED */

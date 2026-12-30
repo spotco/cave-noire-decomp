@@ -1170,6 +1170,12 @@ uint8_t sound_dispatch_step(
                 sound_driver_play(SND_SFX_CURSOR_CONFIRM);
             }
         } else if (res->scene == SCENE_GUILD || res->scene == SCENE_CONFIG_AVATAR) {
+#ifdef CAVE_NOIRE_ENHANCED
+            if (res->scene == SCENE_GUILD && m->ui.guild_cursor == GUILD_OPTION_AUTO &&
+                (input & (INPUT_A | INPUT_LEFT | INPUT_RIGHT)) != 0u) {
+                sound_driver_play(SND_SFX_MENU_OK);
+            } else
+#endif
             if ((input & (INPUT_UP | INPUT_DOWN | INPUT_LEFT | INPUT_RIGHT)) != 0u) {
                 sound_driver_play(SND_SFX_CURSOR);
             }

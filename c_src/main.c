@@ -25,6 +25,9 @@ extern uint8_t g_ai_enabled;
 extern void    gb_autoplay_init(uint8_t target_quest, uint8_t target_level);
 extern uint8_t gb_autoplay_choose_input(const CnGame *g);
 #endif
+#ifdef CAVE_NOIRE_ENHANCED
+#include "enhanced_gb.h"
+#endif
 
 /* Global game state (exported symbol `_g_game` for deterministic oracle checks
  * via `_g_model_layout` v9). Bound into `g_cn_game` without duplicating WRAM.
@@ -75,6 +78,9 @@ void main(void) {
      */
     disable_interrupts();
     add_VBL(gb_vbl_sync_palettes);
+#ifdef CAVE_NOIRE_ENHANCED
+    add_VBL(enh_vbl_isr);
+#endif
     add_LCD(gb_lcd_qc_mask_isr);
     add_low_priority_TIM(gb_sound_timer_isr);
     TMA_REG = 0x00u;
@@ -114,6 +120,9 @@ void main(void) {
                 if ((af & ANIM_TICK_DONE) != 0u) {
                     if ((af & ANIM_TICK_ENTER_GUILD) != 0u) {
                         last_bg_scene = g_game.scene;
+#ifdef CAVE_NOIRE_ENHANCED
+                        enh_reset_quest_pick();
+#endif
                         if (g_game.scene == SCENE_TITLE) {
                             gb_anim_reset();
                             gb_anim_intro_op(0u);
@@ -193,12 +202,22 @@ void main(void) {
                 }
             }
 #endif
-            /* Exact Bank 0 Call_000_0322 ($65CB): Pause Menu Retire checks HELD START+A+B. */
+#ifdef CAVE_NOIRE_ENHANCED
+            if (g_game.ui.auto_enabled != 0u &&
+                g_enh_idle_ready != 0u &&
+                input == INPUT_NONE) {
+                if ((sys_time & 1u) == 0u) {
+                    input = enh_choose_auto_input(&g_cn_game, &g_game);
+                }
+            }
+#endif
+            /* Exact Bank 0 Call_000_0322 ($65CB): Pause Menu Retire checks HELD START+A+B
+             * (purely held state, matching ASM $C00E & $B0 == $B0 without edge gate).
+             */
             if (g_game.scene == SCENE_DUNGEON &&
                 g_game.combat.substate == SUBSTATE_PAUSE_MENU &&
                 g_game.combat.item_menu_action == PAUSE_OPT_RETIRE &&
-                (g_joy_held & (J_START | J_A | J_B)) == (J_START | J_A | J_B) &&
-                (g_joy_pressed & (J_START | J_A | J_B)) != 0u) {
+                (g_joy_held & (J_START | J_A | J_B)) == (J_START | J_A | J_B)) {
                 input = (uint8_t)(INPUT_START | INPUT_A | INPUT_B);
             }
 
@@ -246,6 +265,11 @@ void main(void) {
                     if (res.scene != SCENE_DUNGEON) {
                         gb_anim_reset();
                         gb_anim_clear_reset_all();
+#ifdef CAVE_NOIRE_ENHANCED
+                        if (res.scene == SCENE_GUILD || res.scene == SCENE_TITLE) {
+                            enh_reset_quest_pick();
+                        }
+#endif
                         if (res.scene == SCENE_TITLE) {
                             /* Exact Bank 0 $031E -> $06B2: Pause Retire returns to Konami Logo */
                             last_bg_scene = SCENE_TITLE;
@@ -285,6 +309,11 @@ void main(void) {
                 }
 
                 if (res.scene_changed != 0u) {
+#ifdef CAVE_NOIRE_ENHANCED
+                    if (res.scene == SCENE_GUILD || res.scene == SCENE_TITLE) {
+                        enh_reset_quest_pick();
+                    }
+#endif
                     /* Avoid redundant VRAM reload between paired sub-scenes on same BG */
                     bool same_bg =
                         ((last_bg_scene == SCENE_QUEST_SELECT && res.scene == SCENE_LEVEL_SELECT) ||

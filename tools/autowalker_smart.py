@@ -933,6 +933,10 @@ def main():
     counter = [0]
     symbols = load_game_sym(GAME_SYM_PATH)
 
+    if args.render:
+        from pyboy_controls import print_pyboy_controls
+
+        print_pyboy_controls("sdl2")
     pyboy = PyBoy(str(rom_path), window="SDL2" if args.render else "null", sound_emulated=args.log_apu)
     if not args.render:
         pyboy.set_emulation_speed(0)

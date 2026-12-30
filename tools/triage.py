@@ -212,7 +212,9 @@ def replay_main(rom_path: Path, state_path: Path) -> None:
     discovery happened. Deliberately NOT tools/autowalker.py --render --state X, which
     would resume the bot's own decision loop and walk away from the moment within ~1s."""
     from pyboy import PyBoy
+    from pyboy_controls import print_pyboy_controls
 
+    print_pyboy_controls("sdl2")
     pyboy = PyBoy(str(rom_path), window="SDL2", sound_emulated=False)
     try:
         with open(state_path, "rb") as f:

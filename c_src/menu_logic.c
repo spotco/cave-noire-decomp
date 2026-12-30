@@ -212,6 +212,9 @@ void game_model_init(GameModel *m) {
     m->ui.loadout_revealed = 0u;
     m->ui.loadout_timer = 0u;
     m->ui.frame_ticks = 0u;
+#ifdef CAVE_NOIRE_ENHANCED
+    m->ui.auto_enabled = 0u;
+#endif
 
     memset(&m->dungeon, 0, sizeof(m->dungeon));
     memset(&m->combat, 0, sizeof(m->combat));
@@ -226,6 +229,37 @@ static void step_title(GameModel *m, uint8_t pressed) {
 }
 
 static void step_guild(GameModel *m, uint8_t pressed) {
+#ifdef CAVE_NOIRE_ENHANCED
+    if (pressed & INPUT_UP) {
+        m->ui.guild_cursor = (m->ui.guild_cursor == GUILD_OPTION_QUEST)
+            ? GUILD_OPTION_AUTO
+            : (uint8_t)(m->ui.guild_cursor - 1u);
+    } else if (pressed & INPUT_DOWN) {
+        m->ui.guild_cursor = (m->ui.guild_cursor >= GUILD_OPTION_AUTO)
+            ? GUILD_OPTION_QUEST
+            : (uint8_t)(m->ui.guild_cursor + 1u);
+    } else if ((pressed & (INPUT_LEFT | INPUT_RIGHT)) != 0u &&
+               m->ui.guild_cursor == GUILD_OPTION_AUTO) {
+        m->ui.auto_enabled = (uint8_t)(m->ui.auto_enabled ^ 1u);
+    } else if (pressed & INPUT_A) {
+        if (m->ui.guild_cursor == GUILD_OPTION_QUEST) {
+            menu_ensure_default_name(&m->profile);
+            if (m->quest.quest_type >= QUEST_MONSTER && m->quest.quest_type <= QUEST_FAIRY) {
+                quest_map_pos_from_kind(m->quest.quest_type, &m->ui.map_row, &m->ui.map_col);
+            } else {
+                m->ui.map_row = 1u;
+                m->ui.map_col = 0u;
+            }
+            m->scene = SCENE_QUEST_SELECT;
+        } else if (m->ui.guild_cursor == GUILD_OPTION_CONFIG) {
+            m->ui.config_option = CONFIG_OPT_EXIT;
+            m->ui.config_confirm = CONFIG_CONFIRM_NONE;
+            m->scene = SCENE_CONFIG_MENU;
+        } else {
+            m->ui.auto_enabled = (uint8_t)(m->ui.auto_enabled ^ 1u);
+        }
+    }
+#else
     /* Exact Bank 1 $64DC / $6505 = {$42,$00,$01,$41}: UP/DOWN wrap between 0 (Quest) and 1 (Config). */
     if (pressed & (INPUT_UP | INPUT_DOWN)) {
         m->ui.guild_cursor = (m->ui.guild_cursor == GUILD_OPTION_QUEST)
@@ -249,6 +283,7 @@ static void step_guild(GameModel *m, uint8_t pressed) {
             m->scene = SCENE_CONFIG_MENU;
         }
     }
+#endif
 }
 
 static void clear_profile_fields(PlayerProfile *profile) {

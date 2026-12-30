@@ -45,6 +45,9 @@
 #ifdef CN_ENABLE_AUTOPLAY
 extern uint8_t g_ai_enabled;
 #endif
+#ifdef CAVE_NOIRE_ENHANCED
+extern volatile uint8_t g_enh_ai_active;
+#endif
 
 AnimIntroState g_intro_anim;
 
@@ -427,6 +430,11 @@ uint8_t anim_intro_tick(void) {
     if (g_ai_enabled != 0u &&
         g_intro_anim.stage == INTRO_STAGE_KONAMI_SCROLL &&
         g_intro_anim.wy >= 0x22u) {
+        pressed |= J_START;
+    }
+#endif
+#ifdef CAVE_NOIRE_ENHANCED
+    if (g_enh_ai_active != 0u && pressed == 0u && (sys_time & 0x0Fu) == 0u) {
         pressed |= J_START;
     }
 #endif

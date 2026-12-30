@@ -44,13 +44,20 @@ from PIL import Image
 TOOLS_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS_DIR))
 import paired_session as ps  # noqa: E402
+import pyboy_controls  # noqa: E402
 import test_harness as th  # noqa: E402
 
 SCALE = 3
 PANEL_W = 160 * SCALE
 PANEL_H = 144 * SCALE
 
-STANDALONE_MODES = ("standalone-c", "standalone-asm", "natural-rng-c", "natural-rng-asm")
+STANDALONE_MODES = (
+    "standalone-c",
+    "standalone-asm",
+    "standalone-enhanced",
+    "natural-rng-c",
+    "natural-rng-asm",
+)
 ALL_MODES = ("paired",) + STANDALONE_MODES
 
 KEY_HELP = (
@@ -86,6 +93,12 @@ def resolve_mode_roms(
             "rom": Path(c_rom_arg) if c_rom_arg else th.C_ROM_PATH,
             "label": "Release C ROM (natural RNG, standalone diagnostic)",
         }
+    if mode == "standalone-enhanced":
+        return {
+            "mode": "standalone-enhanced",
+            "rom": Path(c_rom_arg) if c_rom_arg else (th.REPO_ROOT / "c_src" / "cave_noire_c_enhanced.gb"),
+            "label": "Enhanced C ROM (-DCAVE_NOIRE_ENHANCED=1, standalone)",
+        }
     if mode in ("standalone-asm", "natural-rng-asm"):
         return {
             "mode": "standalone-asm",
@@ -117,6 +130,7 @@ def _run_standalone_diagnostic(rom_path: Path, label: str, mute: bool) -> int:
     print(f"DIAGNOSTIC MODE: {label}")
     print(f"ROM: {rom_path}")
     print("NOTE: Paired dual-parity checks are DISABLED in standalone diagnostic mode.")
+    pyboy_controls.print_pyboy_controls("sdl2")
     from pyboy import PyBoy
 
     pb = PyBoy(str(rom_path), window="SDL2", sound_emulated=not mute)
@@ -221,7 +235,7 @@ def _read_terminal_key() -> str | None:
 def _run_tui_interactive(sess: ps.PairedParitySession) -> int:
     print("Cave Noire Paired Deterministic Play (TUI Mode)")
     print(f"Seed: 0x{sess.seed:04X} | Visual policy: {sess.policy.visual_mode} | Audio compared: False")
-    print(KEY_HELP.replace("S=Save", "P=Save"))
+    pyboy_controls.print_pyboy_controls("paired")
     boot = sess.last_outcome
     assert boot is not None
     print(f"[boot] {boot.summary_text} | vis={boot.visual_tier} | {boot.timings.total_ms:.1f}ms")
@@ -264,6 +278,7 @@ def _run_tui_interactive(sess: ps.PairedParitySession) -> int:
 
 
 def _run_tk_interactive(sess: ps.PairedParitySession) -> int:
+    pyboy_controls.print_pyboy_controls("paired")
     import tkinter as tk
     from PIL import ImageTk
 

@@ -94,14 +94,17 @@ DET_GEN_OBJS  := $(patsubst $(GEN)/%.c,$(BUILD_DET)/%.o,$(GEN_SRCS))
 AUTO_CORE_SRCS := $(CORE_SRCS) cn_ai.c autoplay_gb.c
 AUTO_CORE_OBJS := $(patsubst %.c,$(BUILD_AUTO)/%.o,$(AUTO_CORE_SRCS))
 AUTO_GEN_OBJS  := $(patsubst $(GEN)/%.c,$(BUILD_AUTO)/%.o,$(GEN_SRCS))
-ENH_CORE_OBJS  := $(patsubst %.c,$(BUILD_ENH)/%.o,$(CORE_SRCS))
-ENH_GEN_OBJS   := $(patsubst $(GEN)/%.c,$(BUILD_ENH)/%.o,$(GEN_SRCS))
+ENH_GEN_SRC    := $(GEN)/assets_enhanced.c
+ENH_GEN_HDR    := $(GEN)/assets_enhanced.h
+ENH_CORE_SRCS  := $(CORE_SRCS) cn_ai.c autoplay_gb.c enhanced_gb.c enhanced_b22.c
+ENH_CORE_OBJS  := $(patsubst %.c,$(BUILD_ENH)/%.o,$(ENH_CORE_SRCS))
+ENH_GEN_OBJS   := $(patsubst $(GEN)/%.c,$(BUILD_ENH)/%.o,$(GEN_SRCS)) $(BUILD_ENH)/assets_enhanced.o
 
 PORTABLE_HDRS := game_model.h det_rng.h dungeon_common.h dungeon_engine.h combat_monsters.h \
                  items_sram.h player_world.h game_turn.h menu_logic.h \
                  cn_data.h cn_core.h
 
-.PHONY: all enhanced deterministic autoplay assets clean-assets frontend play play-standalone-c play-standalone-asm test-native test-sanitizers test-coverage clean
+.PHONY: all enhanced deterministic autoplay assets clean-assets frontend play play-standalone-c play-standalone-enhanced play-standalone-asm test-native test-sanitizers test-coverage clean
 
 all: $(TARGET)
 
@@ -119,6 +122,9 @@ play: $(DET_TARGET)
 play-standalone-c: $(TARGET)
 	$(PYTHON) ../tools/play_paired.py --mode standalone-c
 
+play-standalone-enhanced: $(ENH_TARGET)
+	$(PYTHON) ../tools/play_paired.py --mode standalone-enhanced
+
 play-standalone-asm:
 	$(PYTHON) ../tools/play_paired.py --mode standalone-asm
 
@@ -126,6 +132,9 @@ assets: $(GEN_HDR)
 
 $(GEN_HDR) $(GEN_SRCS): ../tools/export_assets_c.py $(ASSET_DEPS)
 	$(PYTHON) ../tools/export_assets_c.py --lang $(LANG) --out $(GEN) $(EXPORT_FLAGS)
+
+$(ENH_GEN_HDR) $(ENH_GEN_SRC): ../tools/export_enhanced_assets_c.py ../src/assets/enhanced/enhanced_assets.json
+	$(PYTHON) ../tools/export_enhanced_assets_c.py --in ../src/assets/enhanced/enhanced_assets.json --out $(GEN)
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -211,6 +220,20 @@ $(TARGET): $(CORE_OBJS) $(GEN_OBJS)
 	$(LCC) $(LCCFLAGS) -o $@ $(CORE_OBJS) $(GEN_OBJS)
 
 # Enhanced build (-DCAVE_NOIRE_ENHANCED=1) into build_enhanced/
+# Enhanced-only assets live exclusively in ROM Bank 22 (`assets_enhanced.o`) and
+# AI engine lives in ROM Bank 1 (`cn_ai.o`), keeping parity builds 100% untouched.
+$(BUILD_ENH)/cn_ai.o: cn_ai.c cn_ai.h $(PORTABLE_HDRS) | $(BUILD_ENH)
+	$(LCC) $(ENH_CFLAGS) -Wf-bo1 -c -o $@ $<
+
+$(BUILD_ENH)/assets_enhanced.o: $(ENH_GEN_SRC) $(ENH_GEN_HDR) | $(BUILD_ENH)
+	$(LCC) $(ENH_CFLAGS) -Wf-bo22 -c -o $@ $<
+
+$(BUILD_ENH)/enhanced_gb.o: enhanced_gb.c enhanced_gb.h $(ENH_GEN_HDR) $(PORTABLE_HDRS) | $(BUILD_ENH)
+	$(LCC) $(ENH_CFLAGS) -c -o $@ $<
+
+$(BUILD_ENH)/enhanced_b22.o: enhanced_b22.c enhanced_gb.h $(ENH_GEN_HDR) $(PORTABLE_HDRS) | $(BUILD_ENH)
+	$(LCC) $(ENH_CFLAGS) -Wf-bo22 -c -o $@ $<
+
 $(BUILD_ENH)/dungeon_engine.o: dungeon_engine.c $(PORTABLE_HDRS) | $(BUILD_ENH)
 	$(LCC) $(ENH_CFLAGS) -Wf-bo8 -c -o $@ $<
 
@@ -235,7 +258,7 @@ $(BUILD_ENH)/cn_core.o: cn_core.c $(PORTABLE_HDRS) | $(BUILD_ENH)
 $(BUILD_ENH)/cn_data.o: cn_data.c $(PORTABLE_HDRS) | $(BUILD_ENH)
 	$(LCC) $(ENH_CFLAGS) -Wf-bo14 -c -o $@ $<
 
-$(BUILD_ENH)/gfx_screens.o: gfx_screens.c $(GEN_HDR) core.h gfx_loader.h title_overlay.h | $(BUILD_ENH)
+$(BUILD_ENH)/gfx_screens.o: gfx_screens.c $(GEN_HDR) core.h gfx_loader.h title_overlay.h enhanced_gb.h | $(BUILD_ENH)
 	$(LCC) $(ENH_CFLAGS) -Wf-bo14 -c -o $@ $<
 
 $(BUILD_ENH)/menu_view.o: menu_view.c $(GEN_HDR) core.h gfx_loader.h menu_view.h $(PORTABLE_HDRS) | $(BUILD_ENH)
@@ -262,10 +285,10 @@ $(BUILD_ENH)/anim_clear_gb.o: anim_clear_gb.c anim_gb.h $(GEN_HDR) core.h gfx_lo
 $(BUILD_ENH)/anim_ending_gb.o: anim_ending_gb.c anim_gb.h $(GEN_HDR) core.h gfx_loader.h sound_gb.h $(PORTABLE_HDRS) | $(BUILD_ENH)
 	$(LCC) $(ENH_CFLAGS) -Wf-bo20 -c -o $@ $<
 
-$(BUILD_ENH)/anim_intro_gb.o: anim_intro_gb.c anim_gb.h $(GEN_HDR) core.h gfx_loader.h sound_gb.h title_overlay.h $(PORTABLE_HDRS) | $(BUILD_ENH)
+$(BUILD_ENH)/anim_intro_gb.o: anim_intro_gb.c anim_gb.h $(GEN_HDR) core.h gfx_loader.h sound_gb.h title_overlay.h enhanced_gb.h $(PORTABLE_HDRS) | $(BUILD_ENH)
 	$(LCC) $(ENH_CFLAGS) -Wf-bo21 -c -o $@ $<
 
-$(BUILD_ENH)/%.o: %.c $(GEN_HDR) core.h gfx_loader.h menu_view.h dungeon_view.h dungeon_overlay.h anim_gb.h sound_gb.h sram_io.h wram.h $(PORTABLE_HDRS) | $(BUILD_ENH)
+$(BUILD_ENH)/%.o: %.c $(GEN_HDR) core.h gfx_loader.h menu_view.h dungeon_view.h dungeon_overlay.h anim_gb.h sound_gb.h sram_io.h wram.h cn_ai.h enhanced_gb.h $(PORTABLE_HDRS) | $(BUILD_ENH)
 	$(LCC) $(ENH_CFLAGS) -c -o $@ $<
 
 $(BUILD_ENH)/%.o: $(GEN)/%.c $(GEN_HDR) | $(BUILD_ENH)

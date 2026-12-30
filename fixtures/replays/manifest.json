@@ -3,8 +3,8 @@
   "origin_commit": "bbe7b6702af3782a259bc074481bf4b2b19d4876",
   "rom_identities": {
     "asm_det_sha256": "43ada72c4ebb6e020c9030784c5acf39144cd2561bd0a04488a31db08e44f251",
-    "c_det_sha256": "7b129de9ef294a6ba05e977ed3b1df34ba958e09cf520945fcc90b30145fda4f",
-    "c_det_noi_sha256": "eef32b3f050a2cf2f2bfdc265a1645d6d133c10f1d5a2b43b96f6997ac7f8b7b",
+    "c_det_sha256": "5d1e364bc53c3c4f72806f0c97e59e6a8403ba93305b67a89d082129312832b7",
+    "c_det_noi_sha256": "3f7f73e984cba18fc1ab09918eb3b1813e77a9c6728178569d2cfd7fd1572bbd",
     "layout_version": 9,
     "layout_struct_size": 2018
   },
