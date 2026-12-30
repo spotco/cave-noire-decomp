@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cave Noire Enhanced — WebAssembly</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <h1>CAVE NOIRE <span class="badge">ENHANCED · WASM</span></h1>
+        <p class="subtitle">Portable C99 Engine + Extracted Repo DMG Assets · <code>gh spotco@cave-noire-decomp</code></p>
+      </div>
+      <div class="toolbar">
+        <label class="select-wrap">
+          Palette
+          <select id="paletteSelect" aria-label="DMG Palette">
+            <option value="dmg">DMG Green</option>
+            <option value="pocket">GB Pocket</option>
+            <option value="amber">Amber</option>
+            <option value="bw">Crisp B&amp;W</option>
+          </select>
+        </label>
+        <button id="muteBtn" type="button" class="tool-btn">SFX: ON</button>
+        <button id="resetSaveBtn" type="button" class="tool-btn danger">Reset Save</button>
+      </div>
+    </header>
+
+    <section class="console-body">
+      <div class="bezel">
+        <div class="bezel-bar">
+          <span class="power-led" id="powerLed"></span>
+          <span class="bezel-title">DOT MATRIX WITH STEREO SOUND · C99 WASM</span>
+          <span class="auto-pill" id="autoPill">AUTO: OFF</span>
+        </div>
+        <div class="screen-wrap">
+          <canvas id="screen" width="160" height="144" tabindex="0" aria-label="Cave Noire Enhanced Game Screen"></canvas>
+        </div>
+        <div class="status-strip" id="statusStrip">Loading cave_noire.wasm &amp; extracted assets...</div>
+      </div>
+
+      <aside class="side-panel">
+        <div class="gamepad">
+          <div class="dpad" aria-label="D-Pad">
+            <button class="pad-btn up" data-btn="UP" title="Up (ArrowUp / W)">▲</button>
+            <button class="pad-btn left" data-btn="LEFT" title="Left (ArrowLeft / A)">◀</button>
+            <div class="pad-center"></div>
+            <button class="pad-btn right" data-btn="RIGHT" title="Right (ArrowRight / D)">▶</button>
+            <button class="pad-btn down" data-btn="DOWN" title="Down (ArrowDown / S)">▼</button>
+          </div>
+          <div class="ab-cluster">
+            <button class="round-btn b-btn" data-btn="B" title="B (X / K)">B</button>
+            <button class="round-btn a-btn" data-btn="A" title="A (Z / J / Space)">A</button>
+          </div>
+          <div class="meta-cluster">
+            <button class="pill-btn" data-btn="SELECT" title="Select (Shift / Tab)">SELECT</button>
+            <button class="pill-btn" data-btn="START" title="Start (Enter)">START</button>
+          </div>
+        </div>
+
+        <div class="help-card">
+          <h2>Controls</h2>
+          <dl>
+            <dt>Arrows / WASD</dt><dd>D-Pad (Move / Menu)</dd>
+            <dt>Z / J / Space</dt><dd>A (Confirm / Attack / Pickup)</dd>
+            <dt>X / K</dt><dd>B (Cancel / Items / Wait)</dd>
+            <dt>Enter</dt><dd>START (Start / Pause Menu)</dd>
+            <dt>Shift / Tab</dt><dd>SELECT</dd>
+          </dl>
+          <p class="hint">
+            <strong>Enhanced AUTO AI:</strong> Toggle <code>Auto·ON</code> in Guild or Pause Menu (below <code>BGM·ON</code>).
+            After 15s idle, AI picks a random quest at your hardest unlocked level and plays automatically.
+            Any input pauses AI for 15s.
+          </p>
+        </div>
+
+        <div class="log-card">
+          <h2>Event Log</h2>
+          <ul id="eventLog"></ul>
+        </div>
+      </aside>
+    </section>
+  </main>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

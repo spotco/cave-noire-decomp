@@ -27,6 +27,7 @@ rom/*.state
 # Python venv und PyBoy-Explorationsartefakte
 .venv/
 scratch/
+webgame/dist/
 
 temp/
 
