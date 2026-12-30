@@ -130,23 +130,27 @@ file records explicit bank/address and original-vs-translation provenance in its
 
 ---
 
-### Non-Charmap / Baked-Tile & Mixed-Binary Text Regions (Explicitly Out of Scope for Step 4.1)
+### Non-Charmap / Baked-Tile & Mixed-Binary Text Regions (Out of Scope for Step 4.1 -> Humanized in Step 9 / P9 Tier 3)
 
 The following text-bearing regions in Cave Noire do **not** use a reusable text charmap and
-therefore remain binary tile/OAM assets (to be documented or addressed in tile/graphics humanization):
+were therefore kept outside Step 4.1's charmap pipeline; all three are now cleanly dissected and
+humanized as structured JSON/PNG assets in **Step 9 (P9) Tier 3** below:
 
 1. **Bank 6 `$7C43` Quest Confirmation Scroll Text (`src/assets/{en,jp}/bank6_screen_gfx_2.bin`):**
    - Pointer table at `$7C43 + quest_type * 2` (`Q1=$7CD8`, `Q2=$7C4D`, `Q3=$7C6A`, `Q4=$7CA1`)
      stores `[vram_dst (2B), rows (1B), rows * 13B]` raw BG tilemap indices referencing
      **pre-baked proportional 8×8 tile graphics** specific to the Quest Confirm screen (`$701A`
-     RLE tileset), not a general alphabet charmap.
+     RLE tileset), not a general alphabet charmap. *(Now humanized in Tier 3 Group 2 as
+     `b6_quest_confirm_sentences_{en,jp}` + `b6_quest_confirm_bg_tiles_{en,jp}`.)*
 2. **Bank 3 Mixed OAM Templates (`src/assets/{en,jp}/bank3_oam_templates_1.bin` `$6C69–$6DD0` [360 B] and `bank3_oam_templates_2.bin` `$6FE5–$70D3` [239 B]):**
    - Interleave animated cutscene/HUD sprite geometry, positional OAM records, and localized
-     custom-tile labels (e.g., Quest Clear / HUD overlays) whose tile indices reference
-     screen-specific VRAM graphics rather than Charmaps A/B/C.
+     custom-tile labels (e.g., Attract-mode slides, Quest Clear / Certificate / Shrine overlays)
+     whose tile indices reference screen-specific VRAM graphics rather than Charmaps A/B/C.
+     *(Now humanized in Tier 3 Group 1 as `b3_oam_templates_{1,2}_{en,jp}`.)*
 3. **Screen-Specific RLE Tilemaps & Baked UI Tiles (`bank3_tilemap_row_9922.bin`, `bank3_ui_tiles.bin`, `bank4_screen_gfx.bin`, `bank5_screen_gfx.bin`, `bank6_screen_gfx_1/2.bin`):**
    - Menu labels baked directly into 2bpp screen tilesets and RLE BG tilemaps (`Guild`, `Pause`,
-     `Game Over`, `Quest Select`, `Character Sheet`, `Item Loadout`).
+     `Game Over`, `Quest Select`, `Character Sheet`, `Item Loadout`). *(Now humanized in Tier 3
+     Groups 1 & 3 with 0 uncovered EN!=JP bytes and explicit bounded-quirk guards.)*
 
 ---
 
@@ -276,26 +280,48 @@ original Konami / Aeon Genesis encoders:
 
 ---
 
-### Explicit Blockers / Non-Converted Regions (Intentionally Deferred)
+### Step 9 (P9) — Tier 3 Mixed Asset Humanization (Banks 3, 4, 5, 6)
 
-The following binary graphics regions remain raw rather than silently re-encoded or truncated:
+Step 9 (P9) extends the clean-room Step 4.2 pipeline (`tools/gfx_assets.py` + `tools/gfx_manifest.json`
+schema v2 + `tools/export_assets_c.py --gfx-dir`) to dissect and humanize ALL remaining mixed binary
+blobs across Banks 3, 4, 5, and 6 for **both EN and JP**, achieving **100% coverage of every
+localized EN-vs-JP differing byte** across all 8 localized mixed blobs (`0` uncovered diff bytes),
+with **zero committed PNGs**, **zero pixel/byte payloads in `tools/gfx_manifest.json`**, and
+**zero default ROM drift**:
 
-1. **Bank 4/5/6 Mixed Command-Stream / Tilemap / OAM Blobs (`bank4_screen_gfx.bin`, `bank5_screen_gfx.bin`, `bank6_screen_gfx_1/2.bin`):**
-   - Interleave executable graphics command streams (`op1`/`op2`/`op3`), screen-specific RLE BG
-     tilemaps (with 2-byte VRAM destination headers), and baked screen tilesets without standalone
-     sprite-table separation.
-2. **EN Bank 5 `$6534` Pause Menu Tilemap RLE Overrun Quirk:**
-   - In JP, `$6534` decompresses `576 B` (`317 B` compressed, ending cleanly at `$6672`).
-   - In the Aeon Genesis EN translation, `$6534` has a missing/shifted terminator quirk so the RLE
-     stream runs `1,126 B` (`$6536–$699B`, crossing into `bank5_tail.bin` and decompressing `1,722 B`).
-     It is kept raw to preserve 100% hardware-exact VRAM behavior.
-3. **Non-16-Byte-Aligned EN RLE Tileset Streams:**
-   - **Bank 3 `$7568`** (`647 B` compressed -> `844 B` decompressed, `844 mod 16 = 12`),
-   - **Bank 6 `$701A`** (`929 B` compressed -> `2,047 B` decompressed, `2,047 mod 16 = 15`; intentionally
-     leaves tile `$7F` byte 15 `$97FF = 0x8F` intact from Quest Select, as documented in `c_src/gfx_screens.c`),
-   - **Bank 6 `$7D1B`** (`617 B` compressed -> `879 B` decompressed, `879 mod 16 = 15`).
-   - Because these streams intentionally terminate mid-tile rather than on 16-byte tile boundaries,
-     representing them as whole 8×8 tile PNGs would either drop or overwrite the partial trailing tile.
+#### Summary of All 145 Tier 3 Manifest Entries (225 Total Across Tiers 1–3)
+
+| P9 Group / Category | Encoding | Entries | Coverage & Details | Round-Trip & DP Result |
+| --- | --- | ---: | --- | --- |
+| **Group 1a:** Bank 3 OAM Templates 1 & 2 | `oam_table` | 4 (2 EN + 2 JP) | `$6C69–$6DD0` (`360 B`, 16 records / 90 OAM: Attract-mode slides 0–3, Quest Clear sky/HUD/trophies) + `$6FE5–$70F8` (`276 B`, 9 records / 69 OAM: Result Cert, Crest Shrine, Ending — cleanly spans `$70D3/$70D4` diff boundary in assembled Bank 3) | **100% SHA-256 EXACT** (EN & JP) |
+| **Group 1b:** Bank 3 `$9922` Tilemap Row & Banners | `raw_tilemap_table` | 2 (1 EN + 1 JP) | `$6F28–$6F4B` (`36 B`: 3 records — `clear_quad_9922` 4×4B + `cert_banner_level6` 2×5B + `cert_banner_other` 2×5B) | **100% SHA-256 EXACT** (EN & JP) |
+| **Group 2:** Bank 6 `$7C43` Quest Confirm Sentences | `quest_confirm_sentences` | 2 (1 EN + 1 JP) | `$7C45–$7D0E` (`202 B`: 1-indexed `$7C43` pointer table `Q1=$7CD8, Q2=$7C4D, Q3=$7C6A, Q4=$7CA1` + 4 `[vram_dst, rows, rows*13]` BG tilemap grids; `$7C43–$7C44` cleanly belongs to preceding `$7B4C` RLE EOF) | **100% SHA-256 EXACT** (EN & JP) |
+| **Group 3a:** Bank 3/4/5/6 Command Streams | `cmd_stream_table` | 4 (common) | **62 unique `$16F9` command streams** (+ 1 documented tail alias `B6 $4AAE` -> op[5] of `$4A94`): B3 (2), B4 (25), B5 (21), B6 (14 unique + 1 alias), `563 B` total | **100% SHA-256 EXACT** (EN & JP) |
+| **Group 3b:** Bank 3/4/5/6 Screen RLE 2bpp Tilesets | `konami_rle_2bpp` | 92 (48 common + 22 EN + 22 JP) | **3,829 editable whole tiles** across Banks 3/4/5/6 (incl. companion Quest Confirm `$701A`, cross-slice `B3 $7568`, `B4 $41F4`, `B6 $592A`, all **9 non-16B-aligned streams** via `.trailing.json` sidecars, and `B6 $42BE/$4331` Konami Logo shared-tail) | **92/92 LOSSLESS** (`<= slot_capacity`) |
+| **Group 3c:** Bank 3/4/5/6 Screen RLE Tilemaps | `konami_rle_tilemap` | 40 (29 common + 5 EN + 6 JP) | Editable 2D BG/Window tilemap JSONs (`vram_dst`, `row_stride=32`, `rows`) across Banks 3/4/5/6, including JP's clean Bank 5 `$6534` (`317 B -> 576 B`) | **40/40 LOSSLESS** (`<= slot_capacity`) |
+| **Group 3d:** EN Bank 5 `$6534` Overrun Quirk Guard | `bounded_quirk_rle` | 1 (EN) | Explicit verbatim bounds guard for EN Bank 5 `$6534–$699B` (`1,126 B` RLE -> `1,722 B`, crossing `$6672` into Item Loadout `$6673–$699B`) | **VERBATIM GUARDED** (fail-closed) |
+| **Total Tier 3 (P9)** | **7 encodings** | **145 entries** | **12 exact tables (`2,311 B`) + 132 RLE streams (`53,446 B -> 50,715 B`, `+2,731 B` DP savings) + 1 bounded quirk** | **145/145 PASS** |
+
+*(Combined Tiers 1–3 totals: **225 declarative manifest entries**, **5,376 editable 2bpp tiles** across Tier 1/2/3 PNGs, and **+3,511 B** combined Tier 2 + Tier 3 optimal-DP RLE compression savings.)*
+
+#### Explicit Quirk Handling (100% Lossless, Zero Silent Truncation)
+
+1. **EN Bank 5 `$6534–$699B` Pause Menu Tilemap RLE Overrun (`b5_pause_tilemap_en_overrun_quirk`):**
+   - In **JP**, `$6534` is humanized cleanly as an editable `konami_rle_tilemap` (`$6534–$6672`, `317 B` RLE -> `576 B`, DP `312 B`).
+   - In **EN**, Aeon Genesis's missing/shifted EOF terminator causes the RLE stream at `$6536` to run `1,126 B` through `$699B` (crossing `bank5_screen_gfx.bin` end `$6671` right through `CMD $6673` and the Item Loadout tileset `$667E–$699B`, decompressing `1,722 B`).
+   - Rather than truncating or corrupting this quirk, `tools/gfx_manifest.json` tracks it explicitly as `bounded_quirk_rle`. `apply_gfx_dir_overrides()` validates the quirk guard **last** on the patched Bank 5 buffer, raising `ValueError` loudly if anyone tampers with its bounds or edits the overlapping `$667E` tileset in EN while the guard is active.
+2. **All 9 Non-16-Byte-Aligned RLE Tilesets (Editable Whole-Tile PNGs + `.trailing.json` Sidecars):**
+   - Every stream whose decompressed size has `len % 16 != 0` extracts all `len // 16` whole tiles into a standard editable DMG 4-shade indexed PNG AND writes the exact `len % 16` trailing partial-tile raw bytes into a companion `.trailing.json` sidecar inside `--out <dir>` (never in `gfx_manifest.json`). On pack, both files are strictly validated and concatenated before `compress_rle_optimal()`, raising `ValueError` if the sidecar is missing or altered in length:
+     - **Bank 3 `$7568` EN** (`b3_shrine_ui_tiles_en`): `844 B` = **52 whole tiles + 12 trailing bytes** (JP: `736 B` = 46 whole tiles).
+     - **Bank 6 `$701A` EN** (`b6_quest_confirm_bg_tiles_en`): `2,047 B` = **127 whole tiles + 15 trailing bytes**, preserving VRAM `$97FF = 0x8F` from Quest Select (JP: `2,048 B` = 128 whole tiles).
+     - **Bank 6 `$7D1B` EN** (`b6_game_over_bg_tiles_en`): `879 B` = **54 whole tiles + 15 trailing bytes**, preserving the Avatar 0 Game Over `$936F` quirk (JP: `880 B` = 55 whole tiles).
+     - **6 additional streams discovered during full bank audit:** `B4 $4D66` common (`257 B` = 16t + 1 B, even in original Konami JP), `B4 $5E72` EN (`1,647 B` = 102t + 15 B), `B4 $6346` EN (`1,912 B` = 119t + 8 B), `B4 $6E27` EN (`2,049 B` = 128t + 1 B), `B6 $4AE7` EN (`927 B` = 57t + 15 B), and `B6 $592A` EN (`801 B` = 50t + 1 B).
+3. **Bank 6 `$42BE / $4331` Konami Boot Logo Shared-Tail RLE (`b6_konami_logo_part1` + `b6_konami_logo_part2`):**
+   - Original Konami `$42BE` (`115 B`, 14 tiles) omitted its `0x00` EOF terminator and spilled directly into `$4331` (`306 B`, 37 tiles), which `CMD $42B3` then re-decompressed onto `$94E0`. Unmodified packing preserves `$42BE–$4330` verbatim; edited/DP packing encodes a clean self-terminated 14-tile stream (`110 B <= 115 B`), producing **100% bit-identical VRAM `$9400–$972F`** under `CMD $42B3`.
+
+#### Remaining Unconverted Regions (Pure Non-Graphics / Unused Common Data Only)
+
+After P9, **0 localized EN-vs-JP differing bytes remain unconverted** across all 8 localized mixed blobs (`bank3_oam_templates_1`, `bank3_tilemap_row_9922`, `bank3_oam_templates_2`, `bank3_ui_tiles`, `bank4_screen_gfx`, `bank5_screen_gfx`, `bank6_screen_gfx_1`, `bank6_screen_gfx_2`). Only a few small shared (`common`, EN == JP) gameplay/metadata/unused tables (such as Bank 5 `$5A15–$5CBF` 683 B, Bank 4 `$5533–$55B2` 128 B and `$7736–$77E2` 173 B, Bank 3 gameplay/ending-script tables, Bank 2 PCM audio, and Bank 7 music sequences) remain outside the graphics pipeline.
 
 ---
 

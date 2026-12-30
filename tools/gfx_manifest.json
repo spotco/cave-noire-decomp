@@ -1,11 +1,27 @@
 {
-  "schema_version": 1,
-  "description": "Declarative graphics asset manifest for Cave Noire (Step 4.2). Contains ZERO pixel bytes — only bank/GB addresses, tile counts, deterministic grid layouts, overlap/header invariants, and RLE slot capacities.",
+  "schema_version": 2,
+  "description": "Declarative graphics, tilemap, OAM & command-stream asset manifest for Cave Noire (Step 4.2 Tiers 1-2 + Step 9 / P9 Tier 3). Contains ZERO pixel or raw byte payloads \u2014 only bank/GB addresses, tile/record counts, deterministic grid layouts, overlap/header invariants, RLE slot capacities, and explicit bounded-quirk metadata.",
   "palette_dmg": [
-    [255, 255, 255],
-    [170, 170, 170],
-    [85, 85, 85],
-    [0, 0, 0]
+    [
+      255,
+      255,
+      255
+    ],
+    [
+      170,
+      170,
+      170
+    ],
+    [
+      85,
+      85,
+      85
+    ],
+    [
+      0,
+      0,
+      0
+    ]
   ],
   "assets": [
     {
@@ -418,7 +434,6 @@
       "class_id": 27,
       "notes": "Monster class 27: Dragon (32 tiles = 512 B)"
     },
-
     {
       "id": "b5_avatar_pentaro_normal",
       "tier": 1,
@@ -509,7 +524,6 @@
       "rel_path": "tier1/bank5_avatars/hinako_cloak.png",
       "notes": "Hinako (Avatar 1) Cloak/Invisible sprites (16 tiles = 256 B)"
     },
-
     {
       "id": "b6_item_01_heal",
       "tier": 1,
@@ -524,7 +538,9 @@
       "cols": 1,
       "rows": 1,
       "rel_path": "tier1/bank6_item_icons/item_01_heal.png",
-      "item_ids": [1],
+      "item_ids": [
+        1
+      ],
       "notes": "Item 0x01: Heal (2x2 col-major icon)"
     },
     {
@@ -541,7 +557,9 @@
       "cols": 1,
       "rows": 1,
       "rel_path": "tier1/bank6_item_icons/item_02_antidote.png",
-      "item_ids": [2],
+      "item_ids": [
+        2
+      ],
       "notes": "Item 0x02: Antidote"
     },
     {
@@ -558,7 +576,9 @@
       "cols": 1,
       "rows": 1,
       "rel_path": "tier1/bank6_item_icons/item_03_fire.png",
-      "item_ids": [3],
+      "item_ids": [
+        3
+      ],
       "notes": "Item 0x03: Fire"
     },
     {
@@ -575,7 +595,9 @@
       "cols": 1,
       "rows": 1,
       "rel_path": "tier1/bank6_item_icons/item_04_stairs.png",
-      "item_ids": [4],
+      "item_ids": [
+        4
+      ],
       "notes": "Item 0x04: Stairs"
     },
     {
@@ -592,7 +614,9 @@
       "cols": 1,
       "rows": 1,
       "rel_path": "tier1/bank6_item_icons/item_05_boulder.png",
-      "item_ids": [5],
+      "item_ids": [
+        5
+      ],
       "notes": "Item 0x05: Boulder"
     },
     {
@@ -609,7 +633,9 @@
       "cols": 1,
       "rows": 1,
       "rel_path": "tier1/bank6_item_icons/item_06_luck.png",
-      "item_ids": [6],
+      "item_ids": [
+        6
+      ],
       "notes": "Item 0x06: Luck"
     },
     {
@@ -626,7 +652,9 @@
       "cols": 1,
       "rows": 1,
       "rel_path": "tier1/bank6_item_icons/item_07_orb.png",
-      "item_ids": [7],
+      "item_ids": [
+        7
+      ],
       "notes": "Item 0x07: Orb"
     },
     {
@@ -643,7 +671,9 @@
       "cols": 1,
       "rows": 1,
       "rel_path": "tier1/bank6_item_icons/item_08_attack.png",
-      "item_ids": [8],
+      "item_ids": [
+        8
+      ],
       "notes": "Item 0x08: Attack"
     },
     {
@@ -660,7 +690,9 @@
       "cols": 1,
       "rows": 1,
       "rel_path": "tier1/bank6_item_icons/item_09_defense.png",
-      "item_ids": [9],
+      "item_ids": [
+        9
+      ],
       "notes": "Item 0x09: Defense"
     },
     {
@@ -677,7 +709,9 @@
       "cols": 1,
       "rows": 1,
       "rel_path": "tier1/bank6_item_icons/item_10_cloak.png",
-      "item_ids": [10],
+      "item_ids": [
+        10
+      ],
       "notes": "Item 0x0A: Cloak"
     },
     {
@@ -694,7 +728,9 @@
       "cols": 1,
       "rows": 1,
       "rel_path": "tier1/bank6_item_icons/item_11_heal_alt.png",
-      "item_ids": [11],
+      "item_ids": [
+        11
+      ],
       "notes": "Item 0x0B: Heal (alternate slot)"
     },
     {
@@ -711,7 +747,9 @@
       "cols": 1,
       "rows": 1,
       "rel_path": "tier1/bank6_item_icons/item_12_flight.png",
-      "item_ids": [12],
+      "item_ids": [
+        12
+      ],
       "notes": "Item 0x0C: Flight"
     },
     {
@@ -728,7 +766,9 @@
       "cols": 1,
       "rows": 1,
       "rel_path": "tier1/bank6_item_icons/item_13_lamplit.png",
-      "item_ids": [13],
+      "item_ids": [
+        13
+      ],
       "notes": "Item 0x0D: Lamplit"
     },
     {
@@ -745,7 +785,9 @@
       "cols": 1,
       "rows": 1,
       "rel_path": "tier1/bank6_item_icons/item_14_blaze.png",
-      "item_ids": [14],
+      "item_ids": [
+        14
+      ],
       "byte_constraints": [
         {
           "rel_offset": 63,
@@ -754,7 +796,7 @@
           "reason": "Final byte of Item 14 (Blaze) overlaps Item 15/16/17 record tile_count header ($53DE == 0x04)."
         }
       ],
-      "notes": "Item 0x0E: Blaze — final byte $53DE MUST remain 0x04 (overlaps item 15/16/17 tile_count header)."
+      "notes": "Item 0x0E: Blaze \u2014 final byte $53DE MUST remain 0x04 (overlaps item 15/16/17 tile_count header)."
     },
     {
       "id": "b6_item_15_16_17_gold",
@@ -770,10 +812,18 @@
       "cols": 1,
       "rows": 1,
       "rel_path": "tier1/bank6_item_icons/item_15_16_17_gold.png",
-      "item_ids": [15, 16, 17],
+      "item_ids": [
+        15,
+        16,
+        17
+      ],
       "aliases": [
         {
-          "item_ids": [15, 16, 17],
+          "item_ids": [
+            15,
+            16,
+            17
+          ],
           "record_addr": "0x53DE",
           "reason": "Items 0x0F, 0x10 (Gold), and 0x11 (Gold) share record pointer $53DE."
         }
@@ -794,7 +844,9 @@
       "cols": 1,
       "rows": 1,
       "rel_path": "tier1/bank6_item_icons/item_18_hp_boost.png",
-      "item_ids": [18],
+      "item_ids": [
+        18
+      ],
       "notes": "Item 0x12: HP Boost"
     },
     {
@@ -811,7 +863,9 @@
       "cols": 1,
       "rows": 1,
       "rel_path": "tier1/bank6_item_icons/item_19_change.png",
-      "item_ids": [19],
+      "item_ids": [
+        19
+      ],
       "notes": "Item 0x13: Change"
     },
     {
@@ -828,7 +882,9 @@
       "cols": 1,
       "rows": 1,
       "rel_path": "tier1/bank6_item_icons/item_20_key.png",
-      "item_ids": [20],
+      "item_ids": [
+        20
+      ],
       "notes": "Item 0x14: Key"
     },
     {
@@ -845,10 +901,20 @@
       "cols": 1,
       "rows": 1,
       "rel_path": "tier1/bank6_item_icons/item_21_22_23_24_sword_magic.png",
-      "item_ids": [21, 22, 23, 24],
+      "item_ids": [
+        21,
+        22,
+        23,
+        24
+      ],
       "aliases": [
         {
-          "item_ids": [21, 22, 23, 24],
+          "item_ids": [
+            21,
+            22,
+            23,
+            24
+          ],
           "record_addr": "0x54E2",
           "reason": "Items 0x15, 0x16, 0x17 (unused) and 0x18 (Magic Sword) share record pointer $54E2."
         }
@@ -869,7 +935,9 @@
       "cols": 1,
       "rows": 1,
       "rel_path": "tier1/bank6_item_icons/item_25_sword_flame.png",
-      "item_ids": [25],
+      "item_ids": [
+        25
+      ],
       "notes": "Item 0x19: Flame Sword"
     },
     {
@@ -886,7 +954,9 @@
       "cols": 1,
       "rows": 1,
       "rel_path": "tier1/bank6_item_icons/item_26_sword_thunder.png",
-      "item_ids": [26],
+      "item_ids": [
+        26
+      ],
       "notes": "Item 0x1A: Thunder Sword"
     },
     {
@@ -903,7 +973,9 @@
       "cols": 1,
       "rows": 1,
       "rel_path": "tier1/bank6_item_icons/item_27_sword_legend.png",
-      "item_ids": [27],
+      "item_ids": [
+        27
+      ],
       "notes": "Item 0x1B: Legend Sword"
     },
     {
@@ -920,7 +992,9 @@
       "cols": 1,
       "rows": 1,
       "rel_path": "tier1/bank6_item_icons/item_28_shield_wooden.png",
-      "item_ids": [28],
+      "item_ids": [
+        28
+      ],
       "notes": "Item 0x1C: Wooden Shield"
     },
     {
@@ -937,7 +1011,9 @@
       "cols": 1,
       "rows": 1,
       "rel_path": "tier1/bank6_item_icons/item_29_shield_iron.png",
-      "item_ids": [29],
+      "item_ids": [
+        29
+      ],
       "notes": "Item 0x1D: Iron Shield"
     },
     {
@@ -954,7 +1030,9 @@
       "cols": 1,
       "rows": 1,
       "rel_path": "tier1/bank6_item_icons/item_30_shield_steel.png",
-      "item_ids": [30],
+      "item_ids": [
+        30
+      ],
       "notes": "Item 0x1E: Steel Shield"
     },
     {
@@ -971,10 +1049,11 @@
       "cols": 1,
       "rows": 1,
       "rel_path": "tier1/bank6_item_icons/item_31_shield_legend.png",
-      "item_ids": [31],
+      "item_ids": [
+        31
+      ],
       "notes": "Item 0x1F: Legend Shield"
     },
-
     {
       "id": "b6_dungeon_ui_raw",
       "tier": 1,
@@ -1005,7 +1084,6 @@
       "rel_path": "tier1/bank5_hud_raw/hud_raw_tile.png",
       "notes": "Bank 5 single RAW HUD tile ($5841-$5850, 1 tile = 16 B; loaded by Bank 5 cmd $4018 to VRAM tile $01DF)."
     },
-
     {
       "id": "b2_font_8x16_en",
       "tier": 2,
@@ -1132,7 +1210,7 @@
       "cols": 10,
       "rows": 1,
       "rel_path": "tier2/bank6_title_hud_font_8x8/font_8x8_digits.png",
-      "notes": "Bank 6 Title/HUD 8x8 Font part 1 — digits 0-9 ($401C-$406F, 84 B slot -> 10 tiles, VRAM $9100)."
+      "notes": "Bank 6 Title/HUD 8x8 Font part 1 \u2014 digits 0-9 ($401C-$406F, 84 B slot -> 10 tiles, VRAM $9100)."
     },
     {
       "id": "b6_title_hud_font_alpha",
@@ -1148,7 +1226,7 @@
       "cols": 17,
       "rows": 2,
       "rel_path": "tier2/bank6_title_hud_font_8x8/font_8x8_alpha.png",
-      "notes": "Bank 6 Title/HUD 8x8 Font part 2 — A-Z and symbols ($4070-$41A4, 309 B slot -> 34 tiles, VRAM $91A0)."
+      "notes": "Bank 6 Title/HUD 8x8 Font part 2 \u2014 A-Z and symbols ($4070-$41A4, 309 B slot -> 34 tiles, VRAM $91A0)."
     },
     {
       "id": "b6_item_font_8x16_en",
@@ -1196,15 +1274,21 @@
       "cols": 4,
       "rows": 1,
       "rel_path": "tier2/bank7_anim_bg_tiles/anim_mode01_02.png",
-      "anim_modes": [1, 2],
+      "anim_modes": [
+        1,
+        2
+      ],
       "aliases": [
         {
-          "anim_modes": [1, 2],
+          "anim_modes": [
+            1,
+            2
+          ],
           "addr": "0x7D05",
           "reason": "Bank 7 pointer table $7CEF[1] and $7CEF[2] both point to $7D05."
         }
       ],
-      "notes": "Bank 7 Animated BG Tiles — modes 1 & 2 ($7D05-$7D46, 66 B slot -> 4 tiles)."
+      "notes": "Bank 7 Animated BG Tiles \u2014 modes 1 & 2 ($7D05-$7D46, 66 B slot -> 4 tiles)."
     },
     {
       "id": "b7_anim_mode03",
@@ -1220,8 +1304,10 @@
       "cols": 4,
       "rows": 1,
       "rel_path": "tier2/bank7_anim_bg_tiles/anim_mode03.png",
-      "anim_modes": [3],
-      "notes": "Bank 7 Animated BG Tiles — mode 3 ($7D47-$7D88, 66 B slot -> 4 tiles)."
+      "anim_modes": [
+        3
+      ],
+      "notes": "Bank 7 Animated BG Tiles \u2014 mode 3 ($7D47-$7D88, 66 B slot -> 4 tiles)."
     },
     {
       "id": "b7_anim_mode04",
@@ -1237,8 +1323,10 @@
       "cols": 4,
       "rows": 1,
       "rel_path": "tier2/bank7_anim_bg_tiles/anim_mode04.png",
-      "anim_modes": [4],
-      "notes": "Bank 7 Animated BG Tiles — mode 4 ($7D89-$7DC6, 62 B slot -> 4 tiles)."
+      "anim_modes": [
+        4
+      ],
+      "notes": "Bank 7 Animated BG Tiles \u2014 mode 4 ($7D89-$7DC6, 62 B slot -> 4 tiles)."
     },
     {
       "id": "b7_anim_mode05",
@@ -1254,8 +1342,10 @@
       "cols": 4,
       "rows": 4,
       "rel_path": "tier2/bank7_anim_bg_tiles/anim_mode05.png",
-      "anim_modes": [5],
-      "notes": "Bank 7 Animated BG Tiles — mode 5 ($7DC7-$7E84, 190 B slot -> 16 tiles)."
+      "anim_modes": [
+        5
+      ],
+      "notes": "Bank 7 Animated BG Tiles \u2014 mode 5 ($7DC7-$7E84, 190 B slot -> 16 tiles)."
     },
     {
       "id": "b7_anim_mode06",
@@ -1271,8 +1361,10 @@
       "cols": 3,
       "rows": 1,
       "rel_path": "tier2/bank7_anim_bg_tiles/anim_mode06.png",
-      "anim_modes": [6],
-      "notes": "Bank 7 Animated BG Tiles — mode 6 ($7E85-$7EB5, 49 B slot -> 3 tiles)."
+      "anim_modes": [
+        6
+      ],
+      "notes": "Bank 7 Animated BG Tiles \u2014 mode 6 ($7E85-$7EB5, 49 B slot -> 3 tiles)."
     },
     {
       "id": "b7_anim_mode07",
@@ -1288,8 +1380,10 @@
       "cols": 3,
       "rows": 1,
       "rel_path": "tier2/bank7_anim_bg_tiles/anim_mode07.png",
-      "anim_modes": [7],
-      "notes": "Bank 7 Animated BG Tiles — mode 7 ($7EB6-$7EE7, 50 B slot -> 3 tiles)."
+      "anim_modes": [
+        7
+      ],
+      "notes": "Bank 7 Animated BG Tiles \u2014 mode 7 ($7EB6-$7EE7, 50 B slot -> 3 tiles)."
     },
     {
       "id": "b7_anim_mode08",
@@ -1305,8 +1399,10 @@
       "cols": 3,
       "rows": 1,
       "rel_path": "tier2/bank7_anim_bg_tiles/anim_mode08.png",
-      "anim_modes": [8],
-      "notes": "Bank 7 Animated BG Tiles — mode 8 ($7EE8-$7F19, 50 B slot -> 3 tiles)."
+      "anim_modes": [
+        8
+      ],
+      "notes": "Bank 7 Animated BG Tiles \u2014 mode 8 ($7EE8-$7F19, 50 B slot -> 3 tiles)."
     },
     {
       "id": "b7_anim_mode09",
@@ -1322,8 +1418,10 @@
       "cols": 3,
       "rows": 1,
       "rel_path": "tier2/bank7_anim_bg_tiles/anim_mode09.png",
-      "anim_modes": [9],
-      "notes": "Bank 7 Animated BG Tiles — mode 9 ($7F1A-$7F4B, 50 B slot -> 3 tiles)."
+      "anim_modes": [
+        9
+      ],
+      "notes": "Bank 7 Animated BG Tiles \u2014 mode 9 ($7F1A-$7F4B, 50 B slot -> 3 tiles)."
     },
     {
       "id": "b7_anim_mode10",
@@ -1339,8 +1437,10 @@
       "cols": 4,
       "rows": 1,
       "rel_path": "tier2/bank7_anim_bg_tiles/anim_mode10.png",
-      "anim_modes": [10],
-      "notes": "Bank 7 Animated BG Tiles — mode 10 ($7F4C-$7F8E, 67 B slot -> 4 tiles)."
+      "anim_modes": [
+        10
+      ],
+      "notes": "Bank 7 Animated BG Tiles \u2014 mode 10 ($7F4C-$7F8E, 67 B slot -> 4 tiles)."
     },
     {
       "id": "b7_anim_dark_fog",
@@ -1359,6 +1459,3081 @@
       "rows": 1,
       "rel_path": "tier2/bank7_anim_bg_tiles/dark_fog.png",
       "notes": "Bank 7 Dark Fog animated tiles ($7F8F dest header $D800 + $7F91-$7FD2 RLE stream, 66 B slot -> 4 tiles)."
+    },
+    {
+      "id": "b3_oam_templates_1_en",
+      "tier": 3,
+      "group": "bank3_oam_templates",
+      "lang": "en",
+      "bank": 3,
+      "addr": "0x6C69",
+      "byte_size": 360,
+      "encoding": "oam_table",
+      "rel_path": "tier3/bank3_oam_templates/bank3_oam_templates_1_en.json",
+      "records": [
+        {
+          "name": "attract_slide0_poem_oam",
+          "addr": "0x6C69",
+          "oam_count": 16,
+          "dest_oam_slot": "$DA00..$DA3F",
+          "notes": "Attract-mode story poem slide 0 OAM sprites (CopyScreenOamToDa00)"
+        },
+        {
+          "name": "attract_slide1_poem_oam",
+          "addr": "0x6CA9",
+          "oam_count": 15,
+          "dest_oam_slot": "$DA00..$DA3B",
+          "notes": "Attract-mode story poem slide 1 OAM sprites (CopyScreenOamToDa00_Variant1)"
+        },
+        {
+          "name": "attract_slide2_poem_oam",
+          "addr": "0x6CE5",
+          "oam_count": 13,
+          "dest_oam_slot": "$DA00..$DA33",
+          "notes": "Attract-mode story poem slide 2 OAM sprites (CopyScreenOamToDa00_Variant2)"
+        },
+        {
+          "name": "attract_slide3_poem_oam",
+          "addr": "0x6D19",
+          "oam_count": 13,
+          "dest_oam_slot": "$DA00..$DA33",
+          "notes": "Attract-mode story poem slide 3 OAM sprites (CopyScreenOamToDa00_Variant3)"
+        },
+        {
+          "name": "quest_clear_sky_flyin_oam",
+          "addr": "0x6D4D",
+          "oam_count": 8,
+          "dest_oam_slot": "$DA00..$DA1F",
+          "notes": "Quest Clear sky fly-in sprite overlay (Call_000_1415_Copy32BytesToDa00)"
+        },
+        {
+          "name": "quest_clear_q1_obj_oam",
+          "addr": "0x6D6D",
+          "oam_count": 2,
+          "dest_oam_slot": "$DA00..$DA07",
+          "notes": "Quest Clear Q1 Monster objective HUD OAM (Bank3_6E82)"
+        },
+        {
+          "name": "quest_clear_q2_obj_oam",
+          "addr": "0x6D75",
+          "oam_count": 2,
+          "dest_oam_slot": "$DA00..$DA07",
+          "notes": "Quest Clear Q2 Gold objective HUD OAM (Bank3_6E82)"
+        },
+        {
+          "name": "quest_clear_q3_obj_oam",
+          "addr": "0x6D7D",
+          "oam_count": 2,
+          "dest_oam_slot": "$DA00..$DA07",
+          "notes": "Quest Clear Q3 Orb objective HUD OAM (Bank3_6E82)"
+        },
+        {
+          "name": "quest_clear_q4_obj_oam",
+          "addr": "0x6D85",
+          "oam_count": 2,
+          "dest_oam_slot": "$DA00..$DA07",
+          "notes": "Quest Clear Q4 Fairy objective HUD OAM (Bank3_6E82)"
+        },
+        {
+          "name": "quest_clear_hero_oam",
+          "addr": "0x6D8D",
+          "oam_count": 2,
+          "dest_oam_slot": "$DA08..$DA0F",
+          "notes": "Quest Clear hero portrait OAM (Call_000_1442_Copy8BytesToDA08)"
+        },
+        {
+          "name": "quest_clear_q1_box_cursor_oam",
+          "addr": "0x6D95",
+          "oam_count": 2,
+          "dest_oam_slot": "$DA60..$DA67",
+          "notes": "Quest Clear Q1 trophy box cursor OAM (Call_000_1454_Copy8BytesToDA60)"
+        },
+        {
+          "name": "quest_clear_q1_trophy_oam",
+          "addr": "0x6D9D",
+          "oam_count": 5,
+          "dest_oam_slot": "$DA88..$DA9B",
+          "notes": "Quest Clear Q1 monster trophy row OAM (Call_000_1466_CopyDataToDA88)"
+        },
+        {
+          "name": "quest_clear_q2_bag_oam",
+          "addr": "0x6DB1",
+          "oam_count": 2,
+          "dest_oam_slot": "$DA10..$DA17",
+          "notes": "Quest Clear Q2 gold bag OAM (Jump_000_1478)"
+        },
+        {
+          "name": "quest_clear_q2_coin_oam",
+          "addr": "0x6DB9",
+          "oam_count": 2,
+          "dest_oam_slot": "$DA10..$DA17",
+          "notes": "Quest Clear Q2 gold coin OAM (Jump_000_147d)"
+        },
+        {
+          "name": "quest_clear_q3_orb_oam",
+          "addr": "0x6DC1",
+          "oam_count": 2,
+          "dest_oam_slot": "$DA10..$DA17",
+          "notes": "Quest Clear Q3 orb tally OAM (Call_000_1482)"
+        },
+        {
+          "name": "quest_clear_q4_fairy_oam",
+          "addr": "0x6DC9",
+          "oam_count": 2,
+          "dest_oam_slot": "[DE]..[DE+7]",
+          "notes": "Quest Clear Q4 fairy sprite OAM (Call_000_1494)"
+        }
+      ],
+      "notes": "Bank 3 localized OAM templates block 1 ($6C69-$6DD0, 360 B = 16 records / 90 OAM sprites, EN)."
+    },
+    {
+      "id": "b3_oam_templates_2_en",
+      "tier": 3,
+      "group": "bank3_oam_templates",
+      "lang": "en",
+      "bank": 3,
+      "addr": "0x6FE5",
+      "byte_size": 276,
+      "encoding": "oam_table",
+      "rel_path": "tier3/bank3_oam_templates/bank3_oam_templates_2_en.json",
+      "records": [
+        {
+          "name": "cert_main_hud_oam",
+          "addr": "0x6FE5",
+          "oam_count": 27,
+          "dest_oam_slot": "$DA00..$DA6B",
+          "notes": "Result Certificate main HUD & prompt OAM (Call_000_156f_InitDa00Data)"
+        },
+        {
+          "name": "cert_unused_pad_oam",
+          "addr": "0x7051",
+          "oam_count": 1,
+          "dest_oam_slot": "unused",
+          "notes": "Unreferenced 1-OAM alignment slot between $7050 and $7055"
+        },
+        {
+          "name": "cert_crest_sparkle_oam",
+          "addr": "0x7055",
+          "oam_count": 4,
+          "dest_oam_slot": "$DA08..$DA17",
+          "notes": "Result Certificate crest sparkle OAM (Call_000_1597_Copy16BytesToDA08)"
+        },
+        {
+          "name": "cert_crest_icon_oam",
+          "addr": "0x7065",
+          "oam_count": 2,
+          "dest_oam_slot": "$DA08..$DA0F",
+          "notes": "Result Certificate crest icon OAM (Call_000_15a9_Copy8BytesToDA08)"
+        },
+        {
+          "name": "shrine_hero_av0_oam",
+          "addr": "0x706D",
+          "oam_count": 2,
+          "dest_oam_slot": "$DA00..$DA07",
+          "notes": "Crest Shrine Pentaro (Av0) OAM (Call_000_15bb)"
+        },
+        {
+          "name": "shrine_hero_av1_oam",
+          "addr": "0x7075",
+          "oam_count": 2,
+          "dest_oam_slot": "$DA00..$DA07",
+          "notes": "Crest Shrine Hinako (Av1) OAM (Call_000_15bb)"
+        },
+        {
+          "name": "ending_hero_av0_oam",
+          "addr": "0x707D",
+          "oam_count": 2,
+          "dest_oam_slot": "$DA00..$DA07",
+          "notes": "Ending Pentaro (Av0) OAM (Call_000_15d6)"
+        },
+        {
+          "name": "ending_hero_av1_oam",
+          "addr": "0x7085",
+          "oam_count": 2,
+          "dest_oam_slot": "$DA00..$DA07",
+          "notes": "Ending Hinako (Av1) OAM (Call_000_15d6)"
+        },
+        {
+          "name": "shrine_crest_parade_oam",
+          "addr": "0x708D",
+          "oam_count": 27,
+          "dest_oam_slot": "$DA08..$DA73",
+          "notes": "Crest Shrine / Ending OAM block (Jump_000_15f1; spans $70D3/$70D4 diff slice boundary cleanly in assembled Bank 3)"
+        }
+      ],
+      "notes": "Bank 3 localized OAM templates block 2 ($6FE5-$70F8, 276 B = 9 records / 69 OAM sprites covering 100% of bank3_oam_templates_2.bin + 37B common tail of $708D, EN)."
+    },
+    {
+      "id": "b3_tilemap_row_9922_en",
+      "tier": 3,
+      "group": "bank3_tilemap_row_9922",
+      "lang": "en",
+      "bank": 3,
+      "addr": "0x6F28",
+      "byte_size": 36,
+      "encoding": "raw_tilemap_table",
+      "rel_path": "tier3/bank3_tilemap_row_9922/tilemap_row_9922_en.json",
+      "records": [
+        {
+          "name": "clear_quad_9922",
+          "addr": "0x6F28",
+          "rows": 4,
+          "cols": 4,
+          "vram_dst": "$9922/$9924/$9962/$9964",
+          "notes": "4 x 2x2 clear-tile quads written by Call_000_14ec_LoadTable6f28ToVram9922"
+        },
+        {
+          "name": "cert_banner_level6",
+          "addr": "0x6F38",
+          "rows": 2,
+          "cols": 5,
+          "vram_dst": "$9C42/$9C62",
+          "notes": "Level 6 Result Certificate banner tiles (Bank3_6E26_DrawFloorBannerByLevel)"
+        },
+        {
+          "name": "cert_banner_other",
+          "addr": "0x6F42",
+          "rows": 2,
+          "cols": 5,
+          "vram_dst": "$9C42/$9C62",
+          "notes": "Non-Level-6 Result Certificate banner tiles (Bank3_6E26_DrawFloorBannerByLevel)"
+        }
+      ],
+      "notes": "Bank 3 localized $6F28-$6F4B tilemap row & level banners (36 B = 3 records, EN)."
+    },
+    {
+      "id": "b3_oam_templates_1_jp",
+      "tier": 3,
+      "group": "bank3_oam_templates",
+      "lang": "jp",
+      "bank": 3,
+      "addr": "0x6C69",
+      "byte_size": 360,
+      "encoding": "oam_table",
+      "rel_path": "tier3/bank3_oam_templates/bank3_oam_templates_1_jp.json",
+      "records": [
+        {
+          "name": "attract_slide0_poem_oam",
+          "addr": "0x6C69",
+          "oam_count": 16,
+          "dest_oam_slot": "$DA00..$DA3F",
+          "notes": "Attract-mode story poem slide 0 OAM sprites (CopyScreenOamToDa00)"
+        },
+        {
+          "name": "attract_slide1_poem_oam",
+          "addr": "0x6CA9",
+          "oam_count": 15,
+          "dest_oam_slot": "$DA00..$DA3B",
+          "notes": "Attract-mode story poem slide 1 OAM sprites (CopyScreenOamToDa00_Variant1)"
+        },
+        {
+          "name": "attract_slide2_poem_oam",
+          "addr": "0x6CE5",
+          "oam_count": 13,
+          "dest_oam_slot": "$DA00..$DA33",
+          "notes": "Attract-mode story poem slide 2 OAM sprites (CopyScreenOamToDa00_Variant2)"
+        },
+        {
+          "name": "attract_slide3_poem_oam",
+          "addr": "0x6D19",
+          "oam_count": 13,
+          "dest_oam_slot": "$DA00..$DA33",
+          "notes": "Attract-mode story poem slide 3 OAM sprites (CopyScreenOamToDa00_Variant3)"
+        },
+        {
+          "name": "quest_clear_sky_flyin_oam",
+          "addr": "0x6D4D",
+          "oam_count": 8,
+          "dest_oam_slot": "$DA00..$DA1F",
+          "notes": "Quest Clear sky fly-in sprite overlay (Call_000_1415_Copy32BytesToDa00)"
+        },
+        {
+          "name": "quest_clear_q1_obj_oam",
+          "addr": "0x6D6D",
+          "oam_count": 2,
+          "dest_oam_slot": "$DA00..$DA07",
+          "notes": "Quest Clear Q1 Monster objective HUD OAM (Bank3_6E82)"
+        },
+        {
+          "name": "quest_clear_q2_obj_oam",
+          "addr": "0x6D75",
+          "oam_count": 2,
+          "dest_oam_slot": "$DA00..$DA07",
+          "notes": "Quest Clear Q2 Gold objective HUD OAM (Bank3_6E82)"
+        },
+        {
+          "name": "quest_clear_q3_obj_oam",
+          "addr": "0x6D7D",
+          "oam_count": 2,
+          "dest_oam_slot": "$DA00..$DA07",
+          "notes": "Quest Clear Q3 Orb objective HUD OAM (Bank3_6E82)"
+        },
+        {
+          "name": "quest_clear_q4_obj_oam",
+          "addr": "0x6D85",
+          "oam_count": 2,
+          "dest_oam_slot": "$DA00..$DA07",
+          "notes": "Quest Clear Q4 Fairy objective HUD OAM (Bank3_6E82)"
+        },
+        {
+          "name": "quest_clear_hero_oam",
+          "addr": "0x6D8D",
+          "oam_count": 2,
+          "dest_oam_slot": "$DA08..$DA0F",
+          "notes": "Quest Clear hero portrait OAM (Call_000_1442_Copy8BytesToDA08)"
+        },
+        {
+          "name": "quest_clear_q1_box_cursor_oam",
+          "addr": "0x6D95",
+          "oam_count": 2,
+          "dest_oam_slot": "$DA60..$DA67",
+          "notes": "Quest Clear Q1 trophy box cursor OAM (Call_000_1454_Copy8BytesToDA60)"
+        },
+        {
+          "name": "quest_clear_q1_trophy_oam",
+          "addr": "0x6D9D",
+          "oam_count": 5,
+          "dest_oam_slot": "$DA88..$DA9B",
+          "notes": "Quest Clear Q1 monster trophy row OAM (Call_000_1466_CopyDataToDA88)"
+        },
+        {
+          "name": "quest_clear_q2_bag_oam",
+          "addr": "0x6DB1",
+          "oam_count": 2,
+          "dest_oam_slot": "$DA10..$DA17",
+          "notes": "Quest Clear Q2 gold bag OAM (Jump_000_1478)"
+        },
+        {
+          "name": "quest_clear_q2_coin_oam",
+          "addr": "0x6DB9",
+          "oam_count": 2,
+          "dest_oam_slot": "$DA10..$DA17",
+          "notes": "Quest Clear Q2 gold coin OAM (Jump_000_147d)"
+        },
+        {
+          "name": "quest_clear_q3_orb_oam",
+          "addr": "0x6DC1",
+          "oam_count": 2,
+          "dest_oam_slot": "$DA10..$DA17",
+          "notes": "Quest Clear Q3 orb tally OAM (Call_000_1482)"
+        },
+        {
+          "name": "quest_clear_q4_fairy_oam",
+          "addr": "0x6DC9",
+          "oam_count": 2,
+          "dest_oam_slot": "[DE]..[DE+7]",
+          "notes": "Quest Clear Q4 fairy sprite OAM (Call_000_1494)"
+        }
+      ],
+      "notes": "Bank 3 localized OAM templates block 1 ($6C69-$6DD0, 360 B = 16 records / 90 OAM sprites, JP)."
+    },
+    {
+      "id": "b3_oam_templates_2_jp",
+      "tier": 3,
+      "group": "bank3_oam_templates",
+      "lang": "jp",
+      "bank": 3,
+      "addr": "0x6FE5",
+      "byte_size": 276,
+      "encoding": "oam_table",
+      "rel_path": "tier3/bank3_oam_templates/bank3_oam_templates_2_jp.json",
+      "records": [
+        {
+          "name": "cert_main_hud_oam",
+          "addr": "0x6FE5",
+          "oam_count": 27,
+          "dest_oam_slot": "$DA00..$DA6B",
+          "notes": "Result Certificate main HUD & prompt OAM (Call_000_156f_InitDa00Data)"
+        },
+        {
+          "name": "cert_unused_pad_oam",
+          "addr": "0x7051",
+          "oam_count": 1,
+          "dest_oam_slot": "unused",
+          "notes": "Unreferenced 1-OAM alignment slot between $7050 and $7055"
+        },
+        {
+          "name": "cert_crest_sparkle_oam",
+          "addr": "0x7055",
+          "oam_count": 4,
+          "dest_oam_slot": "$DA08..$DA17",
+          "notes": "Result Certificate crest sparkle OAM (Call_000_1597_Copy16BytesToDA08)"
+        },
+        {
+          "name": "cert_crest_icon_oam",
+          "addr": "0x7065",
+          "oam_count": 2,
+          "dest_oam_slot": "$DA08..$DA0F",
+          "notes": "Result Certificate crest icon OAM (Call_000_15a9_Copy8BytesToDA08)"
+        },
+        {
+          "name": "shrine_hero_av0_oam",
+          "addr": "0x706D",
+          "oam_count": 2,
+          "dest_oam_slot": "$DA00..$DA07",
+          "notes": "Crest Shrine Pentaro (Av0) OAM (Call_000_15bb)"
+        },
+        {
+          "name": "shrine_hero_av1_oam",
+          "addr": "0x7075",
+          "oam_count": 2,
+          "dest_oam_slot": "$DA00..$DA07",
+          "notes": "Crest Shrine Hinako (Av1) OAM (Call_000_15bb)"
+        },
+        {
+          "name": "ending_hero_av0_oam",
+          "addr": "0x707D",
+          "oam_count": 2,
+          "dest_oam_slot": "$DA00..$DA07",
+          "notes": "Ending Pentaro (Av0) OAM (Call_000_15d6)"
+        },
+        {
+          "name": "ending_hero_av1_oam",
+          "addr": "0x7085",
+          "oam_count": 2,
+          "dest_oam_slot": "$DA00..$DA07",
+          "notes": "Ending Hinako (Av1) OAM (Call_000_15d6)"
+        },
+        {
+          "name": "shrine_crest_parade_oam",
+          "addr": "0x708D",
+          "oam_count": 27,
+          "dest_oam_slot": "$DA08..$DA73",
+          "notes": "Crest Shrine / Ending OAM block (Jump_000_15f1; spans $70D3/$70D4 diff slice boundary cleanly in assembled Bank 3)"
+        }
+      ],
+      "notes": "Bank 3 localized OAM templates block 2 ($6FE5-$70F8, 276 B = 9 records / 69 OAM sprites covering 100% of bank3_oam_templates_2.bin + 37B common tail of $708D, JP)."
+    },
+    {
+      "id": "b3_tilemap_row_9922_jp",
+      "tier": 3,
+      "group": "bank3_tilemap_row_9922",
+      "lang": "jp",
+      "bank": 3,
+      "addr": "0x6F28",
+      "byte_size": 36,
+      "encoding": "raw_tilemap_table",
+      "rel_path": "tier3/bank3_tilemap_row_9922/tilemap_row_9922_jp.json",
+      "records": [
+        {
+          "name": "clear_quad_9922",
+          "addr": "0x6F28",
+          "rows": 4,
+          "cols": 4,
+          "vram_dst": "$9922/$9924/$9962/$9964",
+          "notes": "4 x 2x2 clear-tile quads written by Call_000_14ec_LoadTable6f28ToVram9922"
+        },
+        {
+          "name": "cert_banner_level6",
+          "addr": "0x6F38",
+          "rows": 2,
+          "cols": 5,
+          "vram_dst": "$9C42/$9C62",
+          "notes": "Level 6 Result Certificate banner tiles (Bank3_6E26_DrawFloorBannerByLevel)"
+        },
+        {
+          "name": "cert_banner_other",
+          "addr": "0x6F42",
+          "rows": 2,
+          "cols": 5,
+          "vram_dst": "$9C42/$9C62",
+          "notes": "Non-Level-6 Result Certificate banner tiles (Bank3_6E26_DrawFloorBannerByLevel)"
+        }
+      ],
+      "notes": "Bank 3 localized $6F28-$6F4B tilemap row & level banners (36 B = 3 records, JP)."
+    },
+    {
+      "id": "b6_quest_confirm_sentences_en",
+      "tier": 3,
+      "group": "bank6_quest_confirm",
+      "lang": "en",
+      "bank": 6,
+      "ptr_table_base_addr": "0x7C43",
+      "addr": "0x7C45",
+      "byte_size": 202,
+      "cols": 13,
+      "quest_order": [
+        2,
+        3,
+        4,
+        1
+      ],
+      "quest_rows": {
+        "1": 4,
+        "2": 2,
+        "3": 4,
+        "4": 4
+      },
+      "encoding": "quest_confirm_sentences",
+      "rel_path": "tier3/bank6_quest_confirm/quest_confirm_sentences_en.json",
+      "notes": "Bank 6 $7C43 1-indexed Quest Confirm sentence pointer table ($7C45-$7C4C: Q1=$7CD8, Q2=$7C4D, Q3=$7C6A, Q4=$7CA1) + 4 [vram_dst, rows, rows*13] BG tilemap blocks ($7C4D-$7D0E, 202 B, EN). Note $7C43-$7C44 belongs to the preceding $7B4C RLE tilemap terminator."
+    },
+    {
+      "id": "b6_quest_confirm_sentences_jp",
+      "tier": 3,
+      "group": "bank6_quest_confirm",
+      "lang": "jp",
+      "bank": 6,
+      "ptr_table_base_addr": "0x7C43",
+      "addr": "0x7C45",
+      "byte_size": 202,
+      "cols": 13,
+      "quest_order": [
+        2,
+        3,
+        4,
+        1
+      ],
+      "quest_rows": {
+        "1": 4,
+        "2": 2,
+        "3": 4,
+        "4": 4
+      },
+      "encoding": "quest_confirm_sentences",
+      "rel_path": "tier3/bank6_quest_confirm/quest_confirm_sentences_jp.json",
+      "notes": "Bank 6 $7C43 1-indexed Quest Confirm sentence pointer table ($7C45-$7C4C: Q1=$7CD8, Q2=$7C4D, Q3=$7C6A, Q4=$7CA1) + 4 [vram_dst, rows, rows*13] BG tilemap blocks ($7C4D-$7D0E, 202 B, JP). Note $7C43-$7C44 belongs to the preceding $7B4C RLE tilemap terminator."
+    },
+    {
+      "id": "b3_cmd_streams",
+      "tier": 3,
+      "group": "bank3_cmd_streams",
+      "lang": "common",
+      "bank": 3,
+      "addr": "0x7B21",
+      "encoding": "cmd_stream_table",
+      "rel_path": "tier3/bank3_cmd_streams/bank3_cmd_streams.json",
+      "streams": [
+        {
+          "name": "cmd_7b21_shrine_tiles",
+          "addr": "0x7B21",
+          "byte_size": 11,
+          "notes": "Crest Shrine tileset stream (Call_000_1e25)"
+        },
+        {
+          "name": "cmd_7b2c_ending_crest_tiles",
+          "addr": "0x7B2C",
+          "byte_size": 6,
+          "notes": "Ending crest tileset stream (Call_000_1e41)"
+        }
+      ],
+      "notes": "Bank 3 ExecuteCommandStream ($16F9) descriptor table (2 unique streams, shared EN/JP)."
+    },
+    {
+      "id": "b4_cmd_streams",
+      "tier": 3,
+      "group": "bank4_cmd_streams",
+      "lang": "common",
+      "bank": 4,
+      "addr": "0x4000",
+      "encoding": "cmd_stream_table",
+      "rel_path": "tier3/bank4_cmd_streams/bank4_cmd_streams.json",
+      "streams": [
+        {
+          "name": "cmd_4000_qc_sky_bg",
+          "addr": "0x4000",
+          "byte_size": 6,
+          "notes": "Quest Clear sky backdrop tiles (Call_000_1c9d)"
+        },
+        {
+          "name": "cmd_4006_qc_sky_bg_alt",
+          "addr": "0x4006",
+          "byte_size": 6,
+          "notes": "Alternate sky backdrop tileset stream"
+        },
+        {
+          "name": "cmd_400c_qc_common_sprites",
+          "addr": "0x400C",
+          "byte_size": 6,
+          "notes": "Quest Clear common OBJ sprites (Call_000_1cbe)"
+        },
+        {
+          "name": "cmd_4012_qc_q1_bg",
+          "addr": "0x4012",
+          "byte_size": 6,
+          "notes": "Quest Clear Q1 Monster BG tiles (Call_000_1cbe)"
+        },
+        {
+          "name": "cmd_4018_qc_q2_bg",
+          "addr": "0x4018",
+          "byte_size": 6,
+          "notes": "Quest Clear Q2 Gold BG tiles (Call_000_1cbe)"
+        },
+        {
+          "name": "cmd_401e_qc_q3_bg",
+          "addr": "0x401E",
+          "byte_size": 6,
+          "notes": "Quest Clear Q3 Orb BG tiles (Call_000_1cbe)"
+        },
+        {
+          "name": "cmd_4024_qc_q4_bg",
+          "addr": "0x4024",
+          "byte_size": 6,
+          "notes": "Quest Clear Q4 Fairy BG tiles (Call_000_1cbe)"
+        },
+        {
+          "name": "cmd_402a_qc_flyin_av0",
+          "addr": "0x402A",
+          "byte_size": 6,
+          "notes": "Quest Clear sky fly-in Pentaro (Av0) sprites (Call_000_1c9d)"
+        },
+        {
+          "name": "cmd_4030_qc_flyin_av1",
+          "addr": "0x4030",
+          "byte_size": 6,
+          "notes": "Quest Clear sky fly-in Hinako (Av1) sprites (Call_000_1c9d)"
+        },
+        {
+          "name": "cmd_4036_qc_q1_av0",
+          "addr": "0x4036",
+          "byte_size": 6,
+          "notes": "Quest Clear Q1 Pentaro celebration sprites (Call_000_1ceb)"
+        },
+        {
+          "name": "cmd_403c_qc_q1_av1",
+          "addr": "0x403C",
+          "byte_size": 6,
+          "notes": "Quest Clear Q1 Hinako celebration sprites (Call_000_1ceb)"
+        },
+        {
+          "name": "cmd_4042_qc_q2_gold_tiles",
+          "addr": "0x4042",
+          "byte_size": 11,
+          "notes": "Quest Clear Q2 gold bag/coin OBJ+BG tiles (Call_000_1ceb)"
+        },
+        {
+          "name": "cmd_404d_qc_q2_av0",
+          "addr": "0x404D",
+          "byte_size": 6,
+          "notes": "Quest Clear Q2 Pentaro celebration sprites (Call_000_1ceb)"
+        },
+        {
+          "name": "cmd_4053_qc_q2_av1",
+          "addr": "0x4053",
+          "byte_size": 6,
+          "notes": "Quest Clear Q2 Hinako celebration sprites (Call_000_1ceb)"
+        },
+        {
+          "name": "cmd_4059_qc_q3_orb_fx",
+          "addr": "0x4059",
+          "byte_size": 6,
+          "notes": "Quest Clear Q3 orb fx OBJ tiles (Call_000_1ceb)"
+        },
+        {
+          "name": "cmd_405f_qc_q3_av0",
+          "addr": "0x405F",
+          "byte_size": 6,
+          "notes": "Quest Clear Q3 Pentaro celebration sprites (Call_000_1ceb)"
+        },
+        {
+          "name": "cmd_4065_qc_q3_av1",
+          "addr": "0x4065",
+          "byte_size": 6,
+          "notes": "Quest Clear Q3 Hinako celebration sprites (Call_000_1ceb)"
+        },
+        {
+          "name": "cmd_406b_qc_q4_av0",
+          "addr": "0x406B",
+          "byte_size": 6,
+          "notes": "Quest Clear Q4 Pentaro celebration sprites (Call_000_1ceb)"
+        },
+        {
+          "name": "cmd_4071_qc_q4_av1",
+          "addr": "0x4071",
+          "byte_size": 6,
+          "notes": "Quest Clear Q4 Hinako celebration sprites (Call_000_1ceb)"
+        },
+        {
+          "name": "cmd_4077_cert_bg_and_sprites",
+          "addr": "0x4077",
+          "byte_size": 11,
+          "notes": "Result Certificate BG & OBJ tiles (Call_000_1da9)"
+        },
+        {
+          "name": "cmd_4082_crest_present_bg",
+          "addr": "0x4082",
+          "byte_size": 6,
+          "notes": "Crest Presentation BG tiles (Call_000_1e00)"
+        },
+        {
+          "name": "cmd_4088_crest_present_l10_bg",
+          "addr": "0x4088",
+          "byte_size": 6,
+          "notes": "Crest Presentation Level 10 extra BG tiles (Call_000_1e00)"
+        },
+        {
+          "name": "cmd_408e_master_ending_bg",
+          "addr": "0x408E",
+          "byte_size": 11,
+          "notes": "Level 10 Master Ending BG & OBJ tiles (Call_000_1e5c)"
+        },
+        {
+          "name": "cmd_6e1c_guild_bg",
+          "addr": "0x6E1C",
+          "byte_size": 11,
+          "notes": "Guild Menu BG & window tiles (Call_000_1c7f)"
+        },
+        {
+          "name": "cmd_77e3_config_bg",
+          "addr": "0x77E3",
+          "byte_size": 6,
+          "notes": "Config Submenu BG tiles (Call_000_1c49)"
+        }
+      ],
+      "notes": "Bank 4 ExecuteCommandStream ($16F9) descriptor table (25 unique streams, shared EN/JP)."
+    },
+    {
+      "id": "b5_cmd_streams",
+      "tier": 3,
+      "group": "bank5_cmd_streams",
+      "lang": "common",
+      "bank": 5,
+      "addr": "0x4000",
+      "encoding": "cmd_stream_table",
+      "rel_path": "tier3/bank5_cmd_streams/bank5_cmd_streams.json",
+      "streams": [
+        {
+          "name": "cmd_4000_theme0_monster",
+          "addr": "0x4000",
+          "byte_size": 6,
+          "notes": "Dungeon Theme 0 (Monster) tileset (Call_000_1982)"
+        },
+        {
+          "name": "cmd_4006_theme1_gold",
+          "addr": "0x4006",
+          "byte_size": 6,
+          "notes": "Dungeon Theme 1 (Gold) tileset (Call_000_198e)"
+        },
+        {
+          "name": "cmd_400c_theme2_orb",
+          "addr": "0x400C",
+          "byte_size": 6,
+          "notes": "Dungeon Theme 2 (Orb) tileset (Call_000_199a)"
+        },
+        {
+          "name": "cmd_4012_theme3_fairy",
+          "addr": "0x4012",
+          "byte_size": 6,
+          "notes": "Dungeon Theme 3 (Fairy) tileset (Call_000_19a6)"
+        },
+        {
+          "name": "cmd_4018_dungeon_common_sprites",
+          "addr": "0x4018",
+          "byte_size": 32,
+          "notes": "Dungeon common OBJ/HUD sprites + raw tile $5841 (Call_000_19c1/1a9a)"
+        },
+        {
+          "name": "cmd_4038_avatar_av0_extra",
+          "addr": "0x4038",
+          "byte_size": 6,
+          "notes": "Pentaro (Av0) dungeon overlay tiles (Call_000_19c1)"
+        },
+        {
+          "name": "cmd_403e_avatar_av1_extra",
+          "addr": "0x403E",
+          "byte_size": 6,
+          "notes": "Hinako (Av1) dungeon overlay tiles (Call_000_19c1)"
+        },
+        {
+          "name": "cmd_4044_qc_q4_fairy_sprites",
+          "addr": "0x4044",
+          "byte_size": 6,
+          "notes": "Quest Clear Q4 fairy sprite tiles (Call_000_1ceb)"
+        },
+        {
+          "name": "cmd_404a_title_sprites",
+          "addr": "0x404A",
+          "byte_size": 12,
+          "notes": "Title screen OBJ sprites + raw tile $5841 (Call_000_1a03)"
+        },
+        {
+          "name": "cmd_5cc8_avatar_av0_normal",
+          "addr": "0x5CC8",
+          "byte_size": 13,
+          "notes": "Pentaro (Av0) normal raw sprite copy (Call_000_19b2[0])"
+        },
+        {
+          "name": "cmd_5cd5_avatar_av1_normal",
+          "addr": "0x5CD5",
+          "byte_size": 13,
+          "notes": "Hinako (Av1) normal raw sprite copy (Call_000_19b2[1])"
+        },
+        {
+          "name": "cmd_5ce2_avatar_av0_cloak",
+          "addr": "0x5CE2",
+          "byte_size": 7,
+          "notes": "Pentaro (Av0) cloak raw sprite copy (Call_000_19b2[2])"
+        },
+        {
+          "name": "cmd_5ce9_avatar_av1_cloak",
+          "addr": "0x5CE9",
+          "byte_size": 7,
+          "notes": "Hinako (Av1) cloak raw sprite copy (Call_000_19b2[3])"
+        },
+        {
+          "name": "cmd_6170_pause_menu_bg",
+          "addr": "0x6170",
+          "byte_size": 11,
+          "notes": "Dungeon Pause Menu BG & OBJ tiles (Call_000_1c37)"
+        },
+        {
+          "name": "cmd_6673_item_loadout_bg",
+          "addr": "0x6673",
+          "byte_size": 11,
+          "notes": "Item Loadout screen BG tiles (Call_000_1b9f)"
+        },
+        {
+          "name": "cmd_6b86_floor_map_bg",
+          "addr": "0x6B86",
+          "byte_size": 11,
+          "notes": "Floor Map / Orb Scan popup tiles (Call_000_1c6d)"
+        },
+        {
+          "name": "cmd_6dd7_guild_stats_bg",
+          "addr": "0x6DD7",
+          "byte_size": 6,
+          "notes": "Guild Stats Overlay BG tiles (Call_000_1a9a)"
+        },
+        {
+          "name": "cmd_6f98_attract_slide0_bg",
+          "addr": "0x6F98",
+          "byte_size": 6,
+          "notes": "Attract-mode slide 0 BG tiles (Call_000_1a31)"
+        },
+        {
+          "name": "cmd_6f9e_attract_slide1_bg",
+          "addr": "0x6F9E",
+          "byte_size": 6,
+          "notes": "Attract-mode slide 1 BG tiles (Call_000_1a52)"
+        },
+        {
+          "name": "cmd_6fa4_attract_slide2_bg",
+          "addr": "0x6FA4",
+          "byte_size": 6,
+          "notes": "Attract-mode slide 2 BG tiles (Call_000_1a6a)"
+        },
+        {
+          "name": "cmd_6faa_attract_slide3_bg",
+          "addr": "0x6FAA",
+          "byte_size": 6,
+          "notes": "Attract-mode slide 3 BG tiles (Call_000_1a82)"
+        }
+      ],
+      "notes": "Bank 5 ExecuteCommandStream ($16F9) descriptor table (21 unique streams, shared EN/JP)."
+    },
+    {
+      "id": "b6_cmd_streams",
+      "tier": 3,
+      "group": "bank6_cmd_streams",
+      "lang": "common",
+      "bank": 6,
+      "addr": "0x4000",
+      "encoding": "cmd_stream_table",
+      "rel_path": "tier3/bank6_cmd_streams/bank6_cmd_streams.json",
+      "streams": [
+        {
+          "name": "cmd_4000_title_hud_font",
+          "addr": "0x4000",
+          "byte_size": 11,
+          "notes": "Title/HUD 8x8 font digits+alpha (Call_000_196a)"
+        },
+        {
+          "name": "cmd_400b_hud_digits_only",
+          "addr": "0x400B",
+          "byte_size": 6,
+          "notes": "HUD 8x8 digits to $89E0 (Call_000_1976/19c1/1a9a)"
+        },
+        {
+          "name": "cmd_4011_ending_staff_font",
+          "addr": "0x4011",
+          "byte_size": 11,
+          "notes": "Ending staff-roll 8x8 font (Call_000_1e41)"
+        },
+        {
+          "name": "cmd_42b3_konami_boot_logo",
+          "addr": "0x42B3",
+          "byte_size": 11,
+          "notes": "Konami boot logo tiles (Call_000_1e8a)"
+        },
+        {
+          "name": "cmd_4a94_dungeon_item_menu",
+          "addr": "0x4A94",
+          "byte_size": 32,
+          "notes": "Dungeon Item Menu BG/OBJ/font tiles (Call_000_1abb); tail op[5] aliased as $4AAE",
+          "tail_aliases": [
+            {
+              "name": "cmd_4aae_item_font_only",
+              "addr": "0x4AAE",
+              "op_index": 5,
+              "reason": "Call_000_1a31/1b16/1c49 jump directly to final op1($45F1->$8800) at $4AAE."
+            }
+          ]
+        },
+        {
+          "name": "cmd_4ab5_dungeon_hud_ui",
+          "addr": "0x4AB5",
+          "byte_size": 18,
+          "notes": "Dungeon HUD & raw UI tiles (Call_000_19c1)"
+        },
+        {
+          "name": "cmd_4ad7_pickup_popup_bg",
+          "addr": "0x4AD7",
+          "byte_size": 16,
+          "notes": "Gold/Item Pickup popup BG & OBJ tiles (Call_000_1af2/1b16)"
+        },
+        {
+          "name": "cmd_5d91_char_sheet_bg",
+          "addr": "0x5D91",
+          "byte_size": 21,
+          "notes": "Character Sheet common BG & OBJ tiles (Call_000_1b5d)"
+        },
+        {
+          "name": "cmd_5da6_char_sheet_av0",
+          "addr": "0x5DA6",
+          "byte_size": 6,
+          "notes": "Character Sheet Pentaro (Av0) portrait tiles (Call_000_1b5d)"
+        },
+        {
+          "name": "cmd_5dac_char_sheet_av1",
+          "addr": "0x5DAC",
+          "byte_size": 6,
+          "notes": "Character Sheet Hinako (Av1) portrait tiles (Call_000_1b5d)"
+        },
+        {
+          "name": "cmd_67dd_quest_select_bg",
+          "addr": "0x67DD",
+          "byte_size": 16,
+          "notes": "Quest / Level Select BG & OBJ tiles (Call_000_1bc5)"
+        },
+        {
+          "name": "cmd_7005_quest_confirm_bg",
+          "addr": "0x7005",
+          "byte_size": 21,
+          "notes": "Quest Confirmation scroll BG & OBJ tiles (Call_000_1bd7)"
+        },
+        {
+          "name": "cmd_7d0f_game_over_bg",
+          "addr": "0x7D0F",
+          "byte_size": 6,
+          "notes": "Game Over BG tiles (Call_000_1dde)"
+        },
+        {
+          "name": "cmd_7d15_game_over_av1_patch",
+          "addr": "0x7D15",
+          "byte_size": 6,
+          "notes": "Game Over Hinako (Av1) portrait patch tiles (Call_000_1dde)"
+        }
+      ],
+      "notes": "Bank 6 ExecuteCommandStream ($16F9) descriptor table (14 unique streams, shared EN/JP)."
+    },
+    {
+      "id": "b3_shrine_bg_tiles",
+      "tier": 3,
+      "group": "bank3_screen_tiles",
+      "lang": "common",
+      "bank": 3,
+      "addr": "0x70F9",
+      "slot_capacity": 1135,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 75,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 5,
+      "rel_path": "tier3/bank3_screen_tiles/b3_shrine_bg_tiles.png",
+      "notes": "Crest Shrine BG tileset ($70F9 -> $9000)"
+    },
+    {
+      "id": "b3_shrine_ui_tiles_en",
+      "tier": 3,
+      "group": "bank3_screen_tiles",
+      "lang": "en",
+      "bank": 3,
+      "addr": "0x7568",
+      "slot_capacity": 647,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 52,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 4,
+      "rel_path": "tier3/bank3_screen_tiles/b3_shrine_ui_tiles_en.png",
+      "notes": "Crest Shrine / UI OBJ tileset ($7568 -> $8000; EN has 12 trailing partial-tile quirk bytes, spans bank3_ui_tiles.bin)",
+      "trailing_bytes_count": 12,
+      "trailing_sidecar_rel_path": "tier3/bank3_screen_tiles/b3_shrine_ui_tiles_en.trailing.json"
+    },
+    {
+      "id": "b3_shrine_ui_tiles_jp",
+      "tier": 3,
+      "group": "bank3_screen_tiles",
+      "lang": "jp",
+      "bank": 3,
+      "addr": "0x7568",
+      "slot_capacity": 650,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 46,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 3,
+      "rel_path": "tier3/bank3_screen_tiles/b3_shrine_ui_tiles_jp.png",
+      "notes": "Crest Shrine / UI OBJ tileset ($7568 -> $8000; EN has 12 trailing partial-tile quirk bytes, spans bank3_ui_tiles.bin)"
+    },
+    {
+      "id": "b3_ending_crest_tiles",
+      "tier": 3,
+      "group": "bank3_screen_tiles",
+      "lang": "common",
+      "bank": 3,
+      "addr": "0x77F2",
+      "slot_capacity": 61,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 5,
+      "layout": "row_major",
+      "cols": 5,
+      "rows": 1,
+      "rel_path": "tier3/bank3_screen_tiles/b3_ending_crest_tiles.png",
+      "notes": "Ending Crest BG tileset ($77F2 -> $9000)"
+    },
+    {
+      "id": "b4_qc_sky_bg_tiles",
+      "tier": 3,
+      "group": "bank4_screen_tiles",
+      "lang": "common",
+      "bank": 4,
+      "addr": "0x4099",
+      "slot_capacity": 170,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 13,
+      "layout": "row_major",
+      "cols": 13,
+      "rows": 1,
+      "rel_path": "tier3/bank4_screen_tiles/b4_qc_sky_bg_tiles.png",
+      "notes": "Quest Clear sky backdrop tiles ($4099 -> $9000)"
+    },
+    {
+      "id": "b4_qc_sky_bg_alt_tiles",
+      "tier": 3,
+      "group": "bank4_screen_tiles",
+      "lang": "common",
+      "bank": 4,
+      "addr": "0x4143",
+      "slot_capacity": 177,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 13,
+      "layout": "row_major",
+      "cols": 13,
+      "rows": 1,
+      "rel_path": "tier3/bank4_screen_tiles/b4_qc_sky_bg_alt_tiles.png",
+      "notes": "Quest Clear alternate sky backdrop tiles ($4143 -> $9000)"
+    },
+    {
+      "id": "b4_qc_common_obj_tiles_en",
+      "tier": 3,
+      "group": "bank4_screen_tiles",
+      "lang": "en",
+      "bank": 4,
+      "addr": "0x41F4",
+      "slot_capacity": 338,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 36,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 3,
+      "rel_path": "tier3/bank4_screen_tiles/b4_qc_common_obj_tiles_en.png",
+      "notes": "Quest Clear common OBJ sprites ($41F4 -> $8160; spans $41FC/$41FD slice boundary)"
+    },
+    {
+      "id": "b4_qc_common_obj_tiles_jp",
+      "tier": 3,
+      "group": "bank4_screen_tiles",
+      "lang": "jp",
+      "bank": 4,
+      "addr": "0x41F4",
+      "slot_capacity": 351,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 36,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 3,
+      "rel_path": "tier3/bank4_screen_tiles/b4_qc_common_obj_tiles_jp.png",
+      "notes": "Quest Clear common OBJ sprites ($41F4 -> $8160; spans $41FC/$41FD slice boundary)"
+    },
+    {
+      "id": "b4_qc_q1_q2_bg_tiles_en",
+      "tier": 3,
+      "group": "bank4_screen_tiles",
+      "lang": "en",
+      "bank": 4,
+      "addr": "0x4353",
+      "slot_capacity": 964,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 108,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 7,
+      "rel_path": "tier3/bank4_screen_tiles/b4_qc_q1_q2_bg_tiles_en.png",
+      "notes": "Quest Clear Q1/Q2 BG tileset ($4353 -> $9000)"
+    },
+    {
+      "id": "b4_qc_q1_q2_bg_tiles_jp",
+      "tier": 3,
+      "group": "bank4_screen_tiles",
+      "lang": "jp",
+      "bank": 4,
+      "addr": "0x4353",
+      "slot_capacity": 1237,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 108,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 7,
+      "rel_path": "tier3/bank4_screen_tiles/b4_qc_q1_q2_bg_tiles_jp.png",
+      "notes": "Quest Clear Q1/Q2 BG tileset ($4353 -> $9000)"
+    },
+    {
+      "id": "b4_qc_q3_q4_bg_tiles_en",
+      "tier": 3,
+      "group": "bank4_screen_tiles",
+      "lang": "en",
+      "bank": 4,
+      "addr": "0x4828",
+      "slot_capacity": 863,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 102,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 7,
+      "rel_path": "tier3/bank4_screen_tiles/b4_qc_q3_q4_bg_tiles_en.png",
+      "notes": "Quest Clear Q3/Q4 BG tileset ($4828 -> $9000)"
+    },
+    {
+      "id": "b4_qc_q3_q4_bg_tiles_jp",
+      "tier": 3,
+      "group": "bank4_screen_tiles",
+      "lang": "jp",
+      "bank": 4,
+      "addr": "0x4828",
+      "slot_capacity": 1213,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 102,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 7,
+      "rel_path": "tier3/bank4_screen_tiles/b4_qc_q3_q4_bg_tiles_jp.png",
+      "notes": "Quest Clear Q3/Q4 BG tileset ($4828 -> $9000)"
+    },
+    {
+      "id": "b4_qc_flyin_av0_tiles",
+      "tier": 3,
+      "group": "bank4_screen_tiles",
+      "lang": "common",
+      "bank": 4,
+      "addr": "0x4CE5",
+      "slot_capacity": 129,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 16,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 1,
+      "rel_path": "tier3/bank4_screen_tiles/b4_qc_flyin_av0_tiles.png",
+      "notes": "Quest Clear sky fly-in Pentaro (Av0) OBJ tiles ($4CE5 -> $8000)"
+    },
+    {
+      "id": "b4_qc_flyin_av1_tiles",
+      "tier": 3,
+      "group": "bank4_screen_tiles",
+      "lang": "common",
+      "bank": 4,
+      "addr": "0x4D66",
+      "slot_capacity": 131,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 16,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 1,
+      "rel_path": "tier3/bank4_screen_tiles/b4_qc_flyin_av1_tiles.png",
+      "notes": "Quest Clear sky fly-in Hinako (Av1) OBJ tiles ($4D66 -> $8000; 1 trailing partial-tile byte in both EN & JP)",
+      "trailing_bytes_count": 1,
+      "trailing_sidecar_rel_path": "tier3/bank4_screen_tiles/b4_qc_flyin_av1_tiles.trailing.json"
+    },
+    {
+      "id": "b4_qc_q1_av0_tiles",
+      "tier": 3,
+      "group": "bank4_screen_tiles",
+      "lang": "common",
+      "bank": 4,
+      "addr": "0x4DE9",
+      "slot_capacity": 256,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 16,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 1,
+      "rel_path": "tier3/bank4_screen_tiles/b4_qc_q1_av0_tiles.png",
+      "notes": "Quest Clear Q1 Pentaro OBJ tiles ($4DE9 -> $8400)"
+    },
+    {
+      "id": "b4_qc_q1_av1_tiles",
+      "tier": 3,
+      "group": "bank4_screen_tiles",
+      "lang": "common",
+      "bank": 4,
+      "addr": "0x4EE9",
+      "slot_capacity": 259,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 16,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 1,
+      "rel_path": "tier3/bank4_screen_tiles/b4_qc_q1_av1_tiles.png",
+      "notes": "Quest Clear Q1 Hinako OBJ tiles ($4EE9 -> $8400)"
+    },
+    {
+      "id": "b4_qc_q2_gold_tiles",
+      "tier": 3,
+      "group": "bank4_screen_tiles",
+      "lang": "common",
+      "bank": 4,
+      "addr": "0x4FEC",
+      "slot_capacity": 171,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 12,
+      "layout": "row_major",
+      "cols": 12,
+      "rows": 1,
+      "rel_path": "tier3/bank4_screen_tiles/b4_qc_q2_gold_tiles.png",
+      "notes": "Quest Clear Q2 gold bag/coin tiles ($4FEC -> $8500/$9700)"
+    },
+    {
+      "id": "b4_qc_q2_av0_tiles",
+      "tier": 3,
+      "group": "bank4_screen_tiles",
+      "lang": "common",
+      "bank": 4,
+      "addr": "0x5097",
+      "slot_capacity": 254,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 16,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 1,
+      "rel_path": "tier3/bank4_screen_tiles/b4_qc_q2_av0_tiles.png",
+      "notes": "Quest Clear Q2 Pentaro OBJ tiles ($5097 -> $8400)"
+    },
+    {
+      "id": "b4_qc_q2_av1_tiles",
+      "tier": 3,
+      "group": "bank4_screen_tiles",
+      "lang": "common",
+      "bank": 4,
+      "addr": "0x5195",
+      "slot_capacity": 253,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 16,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 1,
+      "rel_path": "tier3/bank4_screen_tiles/b4_qc_q2_av1_tiles.png",
+      "notes": "Quest Clear Q2 Hinako OBJ tiles ($5195 -> $8400)"
+    },
+    {
+      "id": "b4_qc_q3_orb_fx_tiles",
+      "tier": 3,
+      "group": "bank4_screen_tiles",
+      "lang": "common",
+      "bank": 4,
+      "addr": "0x5292",
+      "slot_capacity": 154,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 12,
+      "layout": "row_major",
+      "cols": 12,
+      "rows": 1,
+      "rel_path": "tier3/bank4_screen_tiles/b4_qc_q3_orb_fx_tiles.png",
+      "notes": "Quest Clear Q3 orb fx OBJ tiles ($5292 -> $8500)"
+    },
+    {
+      "id": "b4_qc_q3_av0_tiles",
+      "tier": 3,
+      "group": "bank4_screen_tiles",
+      "lang": "common",
+      "bank": 4,
+      "addr": "0x532C",
+      "slot_capacity": 259,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 16,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 1,
+      "rel_path": "tier3/bank4_screen_tiles/b4_qc_q3_av0_tiles.png",
+      "notes": "Quest Clear Q3 Pentaro OBJ tiles ($532C -> $8400)"
+    },
+    {
+      "id": "b4_qc_q3_av1_tiles",
+      "tier": 3,
+      "group": "bank4_screen_tiles",
+      "lang": "common",
+      "bank": 4,
+      "addr": "0x542F",
+      "slot_capacity": 260,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 16,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 1,
+      "rel_path": "tier3/bank4_screen_tiles/b4_qc_q3_av1_tiles.png",
+      "notes": "Quest Clear Q3 Hinako OBJ tiles ($542F -> $8400)"
+    },
+    {
+      "id": "b4_qc_q4_av0_tiles",
+      "tier": 3,
+      "group": "bank4_screen_tiles",
+      "lang": "common",
+      "bank": 4,
+      "addr": "0x55B3",
+      "slot_capacity": 449,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 28,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 2,
+      "rel_path": "tier3/bank4_screen_tiles/b4_qc_q4_av0_tiles.png",
+      "notes": "Quest Clear Q4 Pentaro OBJ tiles ($55B3 -> $8400)"
+    },
+    {
+      "id": "b4_qc_q4_av1_tiles",
+      "tier": 3,
+      "group": "bank4_screen_tiles",
+      "lang": "common",
+      "bank": 4,
+      "addr": "0x5774",
+      "slot_capacity": 441,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 28,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 2,
+      "rel_path": "tier3/bank4_screen_tiles/b4_qc_q4_av1_tiles.png",
+      "notes": "Quest Clear Q4 Hinako OBJ tiles ($5774 -> $8400)"
+    },
+    {
+      "id": "b4_cert_obj_tiles",
+      "tier": 3,
+      "group": "bank4_screen_tiles",
+      "lang": "common",
+      "bank": 4,
+      "addr": "0x5C3B",
+      "slot_capacity": 567,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 52,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 4,
+      "rel_path": "tier3/bank4_screen_tiles/b4_cert_obj_tiles.png",
+      "notes": "Result Certificate OBJ sprites ($5C3B -> $8200)"
+    },
+    {
+      "id": "b4_cert_bg_tiles_en",
+      "tier": 3,
+      "group": "bank4_screen_tiles",
+      "lang": "en",
+      "bank": 4,
+      "addr": "0x5E72",
+      "slot_capacity": 1135,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 102,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 7,
+      "rel_path": "tier3/bank4_screen_tiles/b4_cert_bg_tiles_en.png",
+      "notes": "Result Certificate BG tileset ($5E72 -> $9000; EN has 15 trailing partial-tile quirk bytes)",
+      "trailing_bytes_count": 15,
+      "trailing_sidecar_rel_path": "tier3/bank4_screen_tiles/b4_cert_bg_tiles_en.trailing.json"
+    },
+    {
+      "id": "b4_cert_bg_tiles_jp",
+      "tier": 3,
+      "group": "bank4_screen_tiles",
+      "lang": "jp",
+      "bank": 4,
+      "addr": "0x5E72",
+      "slot_capacity": 1236,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 94,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 6,
+      "rel_path": "tier3/bank4_screen_tiles/b4_cert_bg_tiles_jp.png",
+      "notes": "Result Certificate BG tileset ($5E72 -> $9000; EN has 15 trailing partial-tile quirk bytes)"
+    },
+    {
+      "id": "b4_crest_present_bg_tiles_en",
+      "tier": 3,
+      "group": "bank4_screen_tiles",
+      "lang": "en",
+      "bank": 4,
+      "addr": "0x6346",
+      "slot_capacity": 1415,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 119,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 8,
+      "rel_path": "tier3/bank4_screen_tiles/b4_crest_present_bg_tiles_en.png",
+      "notes": "Crest Presentation BG tileset ($6346 -> $9000; EN has 8 trailing partial-tile quirk bytes)",
+      "trailing_bytes_count": 8,
+      "trailing_sidecar_rel_path": "tier3/bank4_screen_tiles/b4_crest_present_bg_tiles_en.trailing.json"
+    },
+    {
+      "id": "b4_crest_present_bg_tiles_jp",
+      "tier": 3,
+      "group": "bank4_screen_tiles",
+      "lang": "jp",
+      "bank": 4,
+      "addr": "0x6346",
+      "slot_capacity": 1613,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 119,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 8,
+      "rel_path": "tier3/bank4_screen_tiles/b4_crest_present_bg_tiles_jp.png",
+      "notes": "Crest Presentation BG tileset ($6346 -> $9000; EN has 8 trailing partial-tile quirk bytes)"
+    },
+    {
+      "id": "b4_crest_present_l10_tiles",
+      "tier": 3,
+      "group": "bank4_screen_tiles",
+      "lang": "common",
+      "bank": 4,
+      "addr": "0x6993",
+      "slot_capacity": 528,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 35,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 3,
+      "rel_path": "tier3/bank4_screen_tiles/b4_crest_present_l10_tiles.png",
+      "notes": "Crest Presentation Level 10 extra BG tiles ($6993 -> $9000)"
+    },
+    {
+      "id": "b4_guild_bg_tiles_en",
+      "tier": 3,
+      "group": "bank4_screen_tiles",
+      "lang": "en",
+      "bank": 4,
+      "addr": "0x6E27",
+      "slot_capacity": 1708,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 128,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 8,
+      "rel_path": "tier3/bank4_screen_tiles/b4_guild_bg_tiles_en.png",
+      "notes": "Guild Menu BG tileset ($6E27 -> $9000; EN has 1 trailing partial-tile quirk byte)",
+      "trailing_bytes_count": 1,
+      "trailing_sidecar_rel_path": "tier3/bank4_screen_tiles/b4_guild_bg_tiles_en.trailing.json"
+    },
+    {
+      "id": "b4_guild_bg_tiles_jp",
+      "tier": 3,
+      "group": "bank4_screen_tiles",
+      "lang": "jp",
+      "bank": 4,
+      "addr": "0x6E27",
+      "slot_capacity": 1748,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 128,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 8,
+      "rel_path": "tier3/bank4_screen_tiles/b4_guild_bg_tiles_jp.png",
+      "notes": "Guild Menu BG tileset ($6E27 -> $9000; EN has 1 trailing partial-tile quirk byte)"
+    },
+    {
+      "id": "b4_guild_window_tiles",
+      "tier": 3,
+      "group": "bank4_screen_tiles",
+      "lang": "common",
+      "bank": 4,
+      "addr": "0x74FB",
+      "slot_capacity": 276,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 27,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 2,
+      "rel_path": "tier3/bank4_screen_tiles/b4_guild_window_tiles.png",
+      "notes": "Guild Menu window/frame tiles ($74FB -> $8800)"
+    },
+    {
+      "id": "b4_config_bg_tiles_en",
+      "tier": 3,
+      "group": "bank4_screen_tiles",
+      "lang": "en",
+      "bank": 4,
+      "addr": "0x77E9",
+      "slot_capacity": 177,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 22,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 2,
+      "rel_path": "tier3/bank4_screen_tiles/b4_config_bg_tiles_en.png",
+      "notes": "Config Submenu BG tileset ($77E9 -> $9000)"
+    },
+    {
+      "id": "b4_config_bg_tiles_jp",
+      "tier": 3,
+      "group": "bank4_screen_tiles",
+      "lang": "jp",
+      "bank": 4,
+      "addr": "0x77E9",
+      "slot_capacity": 205,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 22,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 2,
+      "rel_path": "tier3/bank4_screen_tiles/b4_config_bg_tiles_jp.png",
+      "notes": "Config Submenu BG tileset ($77E9 -> $9000)"
+    },
+    {
+      "id": "b4_master_ending_bg_tiles",
+      "tier": 3,
+      "group": "bank4_screen_tiles",
+      "lang": "common",
+      "bank": 4,
+      "addr": "0x7987",
+      "slot_capacity": 1196,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 90,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 6,
+      "rel_path": "tier3/bank4_screen_tiles/b4_master_ending_bg_tiles.png",
+      "notes": "Level 10 Master Ending BG tileset ($7987 -> $9000)"
+    },
+    {
+      "id": "b4_master_ending_obj_tiles",
+      "tier": 3,
+      "group": "bank4_screen_tiles",
+      "lang": "common",
+      "bank": 4,
+      "addr": "0x7E33",
+      "slot_capacity": 269,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 20,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 2,
+      "rel_path": "tier3/bank4_screen_tiles/b4_master_ending_obj_tiles.png",
+      "notes": "Level 10 Master Ending OBJ tiles ($7E33 -> $8100)"
+    },
+    {
+      "id": "b5_dungeon_hud_tiles_en",
+      "tier": 3,
+      "group": "bank5_screen_tiles",
+      "lang": "en",
+      "bank": 5,
+      "addr": "0x5507",
+      "slot_capacity": 307,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 25,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 2,
+      "rel_path": "tier3/bank5_screen_tiles/b5_dungeon_hud_tiles_en.png",
+      "notes": "Dungeon HUD/UI tileset ($5507 -> $8850)"
+    },
+    {
+      "id": "b5_dungeon_hud_tiles_jp",
+      "tier": 3,
+      "group": "bank5_screen_tiles",
+      "lang": "jp",
+      "bank": 5,
+      "addr": "0x5507",
+      "slot_capacity": 315,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 25,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 2,
+      "rel_path": "tier3/bank5_screen_tiles/b5_dungeon_hud_tiles_jp.png",
+      "notes": "Dungeon HUD/UI tileset ($5507 -> $8850)"
+    },
+    {
+      "id": "b5_dungeon_obj_82c0",
+      "tier": 3,
+      "group": "bank5_screen_tiles",
+      "lang": "common",
+      "bank": 5,
+      "addr": "0x5642",
+      "slot_capacity": 25,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 4,
+      "layout": "row_major",
+      "cols": 4,
+      "rows": 1,
+      "rel_path": "tier3/bank5_screen_tiles/b5_dungeon_obj_82c0.png",
+      "notes": "Dungeon OBJ fx tiles ($5642 -> $82C0)"
+    },
+    {
+      "id": "b5_dungeon_obj_8280",
+      "tier": 3,
+      "group": "bank5_screen_tiles",
+      "lang": "common",
+      "bank": 5,
+      "addr": "0x565B",
+      "slot_capacity": 32,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 4,
+      "layout": "row_major",
+      "cols": 4,
+      "rows": 1,
+      "rel_path": "tier3/bank5_screen_tiles/b5_dungeon_obj_8280.png",
+      "notes": "Dungeon/Title cursor OBJ tiles ($565B -> $8280/$8500)"
+    },
+    {
+      "id": "b5_dungeon_obj_8400",
+      "tier": 3,
+      "group": "bank5_screen_tiles",
+      "lang": "common",
+      "bank": 5,
+      "addr": "0x567B",
+      "slot_capacity": 175,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 12,
+      "layout": "row_major",
+      "cols": 12,
+      "rows": 1,
+      "rel_path": "tier3/bank5_screen_tiles/b5_dungeon_obj_8400.png",
+      "notes": "Dungeon combat/spell OBJ tiles ($567B -> $8400)"
+    },
+    {
+      "id": "b5_dungeon_fairy_obj_84c0",
+      "tier": 3,
+      "group": "bank5_screen_tiles",
+      "lang": "common",
+      "bank": 5,
+      "addr": "0x572A",
+      "slot_capacity": 279,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 18,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 2,
+      "rel_path": "tier3/bank5_screen_tiles/b5_dungeon_fairy_obj_84c0.png",
+      "notes": "Dungeon/QuestClear fairy & fx OBJ tiles ($572A -> $84C0/$8600)"
+    },
+    {
+      "id": "b5_avatar_av0_overlay",
+      "tier": 3,
+      "group": "bank5_screen_tiles",
+      "lang": "common",
+      "bank": 5,
+      "addr": "0x5851",
+      "slot_capacity": 128,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 8,
+      "layout": "row_major",
+      "cols": 8,
+      "rows": 1,
+      "rel_path": "tier3/bank5_screen_tiles/b5_avatar_av0_overlay.png",
+      "notes": "Pentaro (Av0) dungeon overlay OBJ tiles ($5851 -> $8600)"
+    },
+    {
+      "id": "b5_avatar_av1_overlay",
+      "tier": 3,
+      "group": "bank5_screen_tiles",
+      "lang": "common",
+      "bank": 5,
+      "addr": "0x58D1",
+      "slot_capacity": 127,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 8,
+      "layout": "row_major",
+      "cols": 8,
+      "rows": 1,
+      "rel_path": "tier3/bank5_screen_tiles/b5_avatar_av1_overlay.png",
+      "notes": "Hinako (Av1) dungeon overlay OBJ tiles ($58D1 -> $8600)"
+    },
+    {
+      "id": "b5_quest_q2_hud_tiles_en",
+      "tier": 3,
+      "group": "bank5_screen_tiles",
+      "lang": "en",
+      "bank": 5,
+      "addr": "0x5950",
+      "slot_capacity": 44,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 5,
+      "layout": "row_major",
+      "cols": 5,
+      "rows": 1,
+      "rel_path": "tier3/bank5_screen_tiles/b5_quest_q2_hud_tiles_en.png",
+      "notes": "Q2 Gold dungeon HUD overlay tiles ($5950 -> $8800 via $4054)"
+    },
+    {
+      "id": "b5_quest_q2_hud_tiles_jp",
+      "tier": 3,
+      "group": "bank5_screen_tiles",
+      "lang": "jp",
+      "bank": 5,
+      "addr": "0x5950",
+      "slot_capacity": 50,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 5,
+      "layout": "row_major",
+      "cols": 5,
+      "rows": 1,
+      "rel_path": "tier3/bank5_screen_tiles/b5_quest_q2_hud_tiles_jp.png",
+      "notes": "Q2 Gold dungeon HUD overlay tiles ($5950 -> $8800 via $4054)"
+    },
+    {
+      "id": "b5_quest_q3_hud_tiles_en",
+      "tier": 3,
+      "group": "bank5_screen_tiles",
+      "lang": "en",
+      "bank": 5,
+      "addr": "0x5982",
+      "slot_capacity": 35,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 5,
+      "layout": "row_major",
+      "cols": 5,
+      "rows": 1,
+      "rel_path": "tier3/bank5_screen_tiles/b5_quest_q3_hud_tiles_en.png",
+      "notes": "Q3 Orb dungeon HUD overlay tiles ($5982 -> $8800 via $4054)"
+    },
+    {
+      "id": "b5_quest_q3_hud_tiles_jp",
+      "tier": 3,
+      "group": "bank5_screen_tiles",
+      "lang": "jp",
+      "bank": 5,
+      "addr": "0x5982",
+      "slot_capacity": 37,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 5,
+      "layout": "row_major",
+      "cols": 5,
+      "rows": 1,
+      "rel_path": "tier3/bank5_screen_tiles/b5_quest_q3_hud_tiles_jp.png",
+      "notes": "Q3 Orb dungeon HUD overlay tiles ($5982 -> $8800 via $4054)"
+    },
+    {
+      "id": "b5_quest_q4_hud_tiles_en",
+      "tier": 3,
+      "group": "bank5_screen_tiles",
+      "lang": "en",
+      "bank": 5,
+      "addr": "0x59A7",
+      "slot_capacity": 44,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 5,
+      "layout": "row_major",
+      "cols": 5,
+      "rows": 1,
+      "rel_path": "tier3/bank5_screen_tiles/b5_quest_q4_hud_tiles_en.png",
+      "notes": "Q4 Fairy dungeon HUD overlay tiles ($59A7 -> $8800 via $4054)"
+    },
+    {
+      "id": "b5_quest_q4_hud_tiles_jp",
+      "tier": 3,
+      "group": "bank5_screen_tiles",
+      "lang": "jp",
+      "bank": 5,
+      "addr": "0x59A7",
+      "slot_capacity": 52,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 5,
+      "layout": "row_major",
+      "cols": 5,
+      "rows": 1,
+      "rel_path": "tier3/bank5_screen_tiles/b5_quest_q4_hud_tiles_jp.png",
+      "notes": "Q4 Fairy dungeon HUD overlay tiles ($59A7 -> $8800 via $4054)"
+    },
+    {
+      "id": "b5_quest_q1_hud_tiles_en",
+      "tier": 3,
+      "group": "bank5_screen_tiles",
+      "lang": "en",
+      "bank": 5,
+      "addr": "0x59DB",
+      "slot_capacity": 44,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 5,
+      "layout": "row_major",
+      "cols": 5,
+      "rows": 1,
+      "rel_path": "tier3/bank5_screen_tiles/b5_quest_q1_hud_tiles_en.png",
+      "notes": "Q1 Monster dungeon HUD overlay tiles ($59DB -> $8800 via $4054)"
+    },
+    {
+      "id": "b5_quest_q1_hud_tiles_jp",
+      "tier": 3,
+      "group": "bank5_screen_tiles",
+      "lang": "jp",
+      "bank": 5,
+      "addr": "0x59DB",
+      "slot_capacity": 58,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 5,
+      "layout": "row_major",
+      "cols": 5,
+      "rows": 1,
+      "rel_path": "tier3/bank5_screen_tiles/b5_quest_q1_hud_tiles_jp.png",
+      "notes": "Q1 Monster dungeon HUD overlay tiles ($59DB -> $8800 via $4054)"
+    },
+    {
+      "id": "b5_pause_menu_bg_tiles_en",
+      "tier": 3,
+      "group": "bank5_screen_tiles",
+      "lang": "en",
+      "bank": 5,
+      "addr": "0x617B",
+      "slot_capacity": 826,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 67,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 5,
+      "rel_path": "tier3/bank5_screen_tiles/b5_pause_menu_bg_tiles_en.png",
+      "notes": "Dungeon Pause Menu BG tileset ($617B -> $9000)"
+    },
+    {
+      "id": "b5_pause_menu_bg_tiles_jp",
+      "tier": 3,
+      "group": "bank5_screen_tiles",
+      "lang": "jp",
+      "bank": 5,
+      "addr": "0x617B",
+      "slot_capacity": 885,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 67,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 5,
+      "rel_path": "tier3/bank5_screen_tiles/b5_pause_menu_bg_tiles_jp.png",
+      "notes": "Dungeon Pause Menu BG tileset ($617B -> $9000)"
+    },
+    {
+      "id": "b5_pause_menu_obj_tiles",
+      "tier": 3,
+      "group": "bank5_screen_tiles",
+      "lang": "common",
+      "bank": 5,
+      "addr": "0x64F0",
+      "slot_capacity": 68,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 10,
+      "layout": "row_major",
+      "cols": 10,
+      "rows": 1,
+      "rel_path": "tier3/bank5_screen_tiles/b5_pause_menu_obj_tiles.png",
+      "notes": "Dungeon Pause Menu OBJ tiles ($64F0 -> $8260)"
+    },
+    {
+      "id": "b5_item_loadout_bg_tiles",
+      "tier": 3,
+      "group": "bank5_screen_tiles",
+      "lang": "common",
+      "bank": 5,
+      "addr": "0x667E",
+      "slot_capacity": 798,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 57,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 4,
+      "rel_path": "tier3/bank5_screen_tiles/b5_item_loadout_bg_tiles.png",
+      "notes": "Item Loadout BG tileset ($667E -> $9000; note EN Pause $6534 overrun passes through this region)"
+    },
+    {
+      "id": "b5_item_loadout_win_tiles",
+      "tier": 3,
+      "group": "bank5_screen_tiles",
+      "lang": "common",
+      "bank": 5,
+      "addr": "0x699C",
+      "slot_capacity": 156,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 16,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 1,
+      "rel_path": "tier3/bank5_screen_tiles/b5_item_loadout_win_tiles.png",
+      "notes": "Item Loadout window tiles ($699C -> $8800)"
+    },
+    {
+      "id": "b5_floor_map_bg_tiles",
+      "tier": 3,
+      "group": "bank5_screen_tiles",
+      "lang": "common",
+      "bank": 5,
+      "addr": "0x6B91",
+      "slot_capacity": 388,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 27,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 2,
+      "rel_path": "tier3/bank5_screen_tiles/b5_floor_map_bg_tiles.png",
+      "notes": "Floor Map / Orb Scan BG tiles ($6B91 -> $9000)"
+    },
+    {
+      "id": "b5_floor_map_obj_tiles",
+      "tier": 3,
+      "group": "bank5_screen_tiles",
+      "lang": "common",
+      "bank": 5,
+      "addr": "0x6D15",
+      "slot_capacity": 26,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 4,
+      "layout": "row_major",
+      "cols": 4,
+      "rows": 1,
+      "rel_path": "tier3/bank5_screen_tiles/b5_floor_map_obj_tiles.png",
+      "notes": "Floor Map / Orb Scan OBJ tiles ($6D15 -> $8000)"
+    },
+    {
+      "id": "b5_guild_stats_bg_tiles",
+      "tier": 3,
+      "group": "bank5_screen_tiles",
+      "lang": "common",
+      "bank": 5,
+      "addr": "0x6DDD",
+      "slot_capacity": 243,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 22,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 2,
+      "rel_path": "tier3/bank5_screen_tiles/b5_guild_stats_bg_tiles.png",
+      "notes": "Guild Stats Overlay BG tiles ($6DDD -> $9000)"
+    },
+    {
+      "id": "b5_attract_slide0_bg_tiles",
+      "tier": 3,
+      "group": "bank5_screen_tiles",
+      "lang": "common",
+      "bank": 5,
+      "addr": "0x6FB0",
+      "slot_capacity": 688,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 46,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 3,
+      "rel_path": "tier3/bank5_screen_tiles/b5_attract_slide0_bg_tiles.png",
+      "notes": "Attract-mode slide 0 BG artwork tiles ($6FB0 -> $9000)"
+    },
+    {
+      "id": "b5_attract_slide1_bg_tiles",
+      "tier": 3,
+      "group": "bank5_screen_tiles",
+      "lang": "common",
+      "bank": 5,
+      "addr": "0x7260",
+      "slot_capacity": 947,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 62,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 4,
+      "rel_path": "tier3/bank5_screen_tiles/b5_attract_slide1_bg_tiles.png",
+      "notes": "Attract-mode slide 1 BG artwork tiles ($7260 -> $9000)"
+    },
+    {
+      "id": "b5_attract_slide2_bg_tiles",
+      "tier": 3,
+      "group": "bank5_screen_tiles",
+      "lang": "common",
+      "bank": 5,
+      "addr": "0x7613",
+      "slot_capacity": 958,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 64,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 4,
+      "rel_path": "tier3/bank5_screen_tiles/b5_attract_slide2_bg_tiles.png",
+      "notes": "Attract-mode slide 2 BG artwork tiles ($7613 -> $9000)"
+    },
+    {
+      "id": "b5_attract_slide3_bg_tiles",
+      "tier": 3,
+      "group": "bank5_screen_tiles",
+      "lang": "common",
+      "bank": 5,
+      "addr": "0x79D1",
+      "slot_capacity": 765,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 50,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 4,
+      "rel_path": "tier3/bank5_screen_tiles/b5_attract_slide3_bg_tiles.png",
+      "notes": "Attract-mode slide 3 BG artwork tiles ($79D1 -> $9000)"
+    },
+    {
+      "id": "b6_ending_staff_extra_font",
+      "tier": 3,
+      "group": "bank6_screen_tiles",
+      "lang": "common",
+      "bank": 6,
+      "addr": "0x41A5",
+      "slot_capacity": 270,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 28,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 2,
+      "rel_path": "tier3/bank6_screen_tiles/b6_ending_staff_extra_font.png",
+      "notes": "Ending staff-roll extra font tiles ($41A5 -> $9300)"
+    },
+    {
+      "id": "b6_konami_logo_part1",
+      "tier": 3,
+      "group": "bank6_screen_tiles",
+      "lang": "common",
+      "bank": 6,
+      "addr": "0x42BE",
+      "slot_capacity": 115,
+      "shared_tail_addr": "0x4331",
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 14,
+      "layout": "row_major",
+      "cols": 14,
+      "rows": 1,
+      "rel_path": "tier3/bank6_screen_tiles/b6_konami_logo_part1.png",
+      "notes": "Konami boot logo prefix tiles ($42BE -> $9400, 14 tiles; original stream omits EOF and flows into $4331)"
+    },
+    {
+      "id": "b6_konami_logo_part2",
+      "tier": 3,
+      "group": "bank6_screen_tiles",
+      "lang": "common",
+      "bank": 6,
+      "addr": "0x4331",
+      "slot_capacity": 306,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 37,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 3,
+      "rel_path": "tier3/bank6_screen_tiles/b6_konami_logo_part2.png",
+      "notes": "Konami boot logo main tiles ($4331 -> $94E0, 37 tiles)"
+    },
+    {
+      "id": "b6_ui_cursor_and_num_obj_en",
+      "tier": 3,
+      "group": "bank6_screen_tiles",
+      "lang": "en",
+      "bank": 6,
+      "addr": "0x448E",
+      "slot_capacity": 281,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 24,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 2,
+      "rel_path": "tier3/bank6_screen_tiles/b6_ui_cursor_and_num_obj_en.png",
+      "notes": "Shared menu/HUD cursor & numeric OBJ tiles ($448E -> $8000/$8100)"
+    },
+    {
+      "id": "b6_ui_cursor_and_num_obj_jp",
+      "tier": 3,
+      "group": "bank6_screen_tiles",
+      "lang": "jp",
+      "bank": 6,
+      "addr": "0x448E",
+      "slot_capacity": 285,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 24,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 2,
+      "rel_path": "tier3/bank6_screen_tiles/b6_ui_cursor_and_num_obj_jp.png",
+      "notes": "Shared menu/HUD cursor & numeric OBJ tiles ($448E -> $8000/$8100)"
+    },
+    {
+      "id": "b6_item_menu_obj_8140",
+      "tier": 3,
+      "group": "bank6_screen_tiles",
+      "lang": "common",
+      "bank": 6,
+      "addr": "0x45AB",
+      "slot_capacity": 25,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 4,
+      "layout": "row_major",
+      "cols": 4,
+      "rows": 1,
+      "rel_path": "tier3/bank6_screen_tiles/b6_item_menu_obj_8140.png",
+      "notes": "Item Menu OBJ arrow/bracket tiles ($45AB -> $8140)"
+    },
+    {
+      "id": "b6_menu_cursor_obj_8000",
+      "tier": 3,
+      "group": "bank6_screen_tiles",
+      "lang": "common",
+      "bank": 6,
+      "addr": "0x45C4",
+      "slot_capacity": 45,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 4,
+      "layout": "row_major",
+      "cols": 4,
+      "rows": 1,
+      "rel_path": "tier3/bank6_screen_tiles/b6_menu_cursor_obj_8000.png",
+      "notes": "Menu pointer/cursor OBJ tiles ($45C4 -> $8000/$8180/$81C0)"
+    },
+    {
+      "id": "b6_item_menu_bg_tiles_en",
+      "tier": 3,
+      "group": "bank6_screen_tiles",
+      "lang": "en",
+      "bank": 6,
+      "addr": "0x4AE7",
+      "slot_capacity": 681,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 57,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 4,
+      "rel_path": "tier3/bank6_screen_tiles/b6_item_menu_bg_tiles_en.png",
+      "notes": "Dungeon Item Menu BG tileset ($4AE7 -> $9000; EN has 15 trailing partial-tile quirk bytes)",
+      "trailing_bytes_count": 15,
+      "trailing_sidecar_rel_path": "tier3/bank6_screen_tiles/b6_item_menu_bg_tiles_en.trailing.json"
+    },
+    {
+      "id": "b6_item_menu_bg_tiles_jp",
+      "tier": 3,
+      "group": "bank6_screen_tiles",
+      "lang": "jp",
+      "bank": 6,
+      "addr": "0x4AE7",
+      "slot_capacity": 688,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 58,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 4,
+      "rel_path": "tier3/bank6_screen_tiles/b6_item_menu_bg_tiles_jp.png",
+      "notes": "Dungeon Item Menu BG tileset ($4AE7 -> $9000; EN has 15 trailing partial-tile quirk bytes)"
+    },
+    {
+      "id": "b6_pickup_popup_bg_tiles_en",
+      "tier": 3,
+      "group": "bank6_screen_tiles",
+      "lang": "en",
+      "bank": 6,
+      "addr": "0x592A",
+      "slot_capacity": 419,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 50,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 4,
+      "rel_path": "tier3/bank6_screen_tiles/b6_pickup_popup_bg_tiles_en.png",
+      "notes": "Gold/Item Pickup popup BG tileset ($592A -> $9000; spans $592B/$592C slice boundary; EN has 1 trailing quirk byte)",
+      "trailing_bytes_count": 1,
+      "trailing_sidecar_rel_path": "tier3/bank6_screen_tiles/b6_pickup_popup_bg_tiles_en.trailing.json"
+    },
+    {
+      "id": "b6_pickup_popup_bg_tiles_jp",
+      "tier": 3,
+      "group": "bank6_screen_tiles",
+      "lang": "jp",
+      "bank": 6,
+      "addr": "0x592A",
+      "slot_capacity": 491,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 50,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 4,
+      "rel_path": "tier3/bank6_screen_tiles/b6_pickup_popup_bg_tiles_jp.png",
+      "notes": "Gold/Item Pickup popup BG tileset ($592A -> $9000; spans $592B/$592C slice boundary; EN has 1 trailing quirk byte)"
+    },
+    {
+      "id": "b6_pickup_popup_obj_tiles",
+      "tier": 3,
+      "group": "bank6_screen_tiles",
+      "lang": "common",
+      "bank": 6,
+      "addr": "0x5B15",
+      "slot_capacity": 129,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 8,
+      "layout": "row_major",
+      "cols": 8,
+      "rows": 1,
+      "rel_path": "tier3/bank6_screen_tiles/b6_pickup_popup_obj_tiles.png",
+      "notes": "Gold/Item Pickup popup OBJ tiles ($5B15 -> $8140)"
+    },
+    {
+      "id": "b6_char_sheet_bg_tiles_en",
+      "tier": 3,
+      "group": "bank6_screen_tiles",
+      "lang": "en",
+      "bank": 6,
+      "addr": "0x5DB2",
+      "slot_capacity": 553,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 61,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 4,
+      "rel_path": "tier3/bank6_screen_tiles/b6_char_sheet_bg_tiles_en.png",
+      "notes": "Character Sheet BG tileset ($5DB2 -> $9000)"
+    },
+    {
+      "id": "b6_char_sheet_bg_tiles_jp",
+      "tier": 3,
+      "group": "bank6_screen_tiles",
+      "lang": "jp",
+      "bank": 6,
+      "addr": "0x5DB2",
+      "slot_capacity": 695,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 61,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 4,
+      "rel_path": "tier3/bank6_screen_tiles/b6_char_sheet_bg_tiles_jp.png",
+      "notes": "Character Sheet BG tileset ($5DB2 -> $9000)"
+    },
+    {
+      "id": "b6_char_sheet_obj_8160_en",
+      "tier": 3,
+      "group": "bank6_screen_tiles",
+      "lang": "en",
+      "bank": 6,
+      "addr": "0x6069",
+      "slot_capacity": 81,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 8,
+      "layout": "row_major",
+      "cols": 8,
+      "rows": 1,
+      "rel_path": "tier3/bank6_screen_tiles/b6_char_sheet_obj_8160_en.png",
+      "notes": "Character Sheet OBJ label tiles ($6069 -> $8160)"
+    },
+    {
+      "id": "b6_char_sheet_obj_8160_jp",
+      "tier": 3,
+      "group": "bank6_screen_tiles",
+      "lang": "jp",
+      "bank": 6,
+      "addr": "0x6069",
+      "slot_capacity": 91,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 8,
+      "layout": "row_major",
+      "cols": 8,
+      "rows": 1,
+      "rel_path": "tier3/bank6_screen_tiles/b6_char_sheet_obj_8160_jp.png",
+      "notes": "Character Sheet OBJ label tiles ($6069 -> $8160)"
+    },
+    {
+      "id": "b6_char_sheet_obj_8200",
+      "tier": 3,
+      "group": "bank6_screen_tiles",
+      "lang": "common",
+      "bank": 6,
+      "addr": "0x60C4",
+      "slot_capacity": 789,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 58,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 4,
+      "rel_path": "tier3/bank6_screen_tiles/b6_char_sheet_obj_8200.png",
+      "notes": "Character Sheet OBJ frame/stat tiles ($60C4 -> $8200)"
+    },
+    {
+      "id": "b6_char_sheet_av0_portrait",
+      "tier": 3,
+      "group": "bank6_screen_tiles",
+      "lang": "common",
+      "bank": 6,
+      "addr": "0x63D9",
+      "slot_capacity": 346,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 22,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 2,
+      "rel_path": "tier3/bank6_screen_tiles/b6_char_sheet_av0_portrait.png",
+      "notes": "Character Sheet Pentaro (Av0) portrait tiles ($63D9 -> $85A0)"
+    },
+    {
+      "id": "b6_char_sheet_av1_portrait",
+      "tier": 3,
+      "group": "bank6_screen_tiles",
+      "lang": "common",
+      "bank": 6,
+      "addr": "0x6533",
+      "slot_capacity": 345,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 22,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 2,
+      "rel_path": "tier3/bank6_screen_tiles/b6_char_sheet_av1_portrait.png",
+      "notes": "Character Sheet Hinako (Av1) portrait tiles ($6533 -> $85A0)"
+    },
+    {
+      "id": "b6_quest_select_bg_tiles_en",
+      "tier": 3,
+      "group": "bank6_screen_tiles",
+      "lang": "en",
+      "bank": 6,
+      "addr": "0x67ED",
+      "slot_capacity": 1676,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 127,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 8,
+      "rel_path": "tier3/bank6_screen_tiles/b6_quest_select_bg_tiles_en.png",
+      "notes": "Quest / Level Select BG tileset ($67ED -> $9000)"
+    },
+    {
+      "id": "b6_quest_select_bg_tiles_jp",
+      "tier": 3,
+      "group": "bank6_screen_tiles",
+      "lang": "jp",
+      "bank": 6,
+      "addr": "0x67ED",
+      "slot_capacity": 1702,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 127,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 8,
+      "rel_path": "tier3/bank6_screen_tiles/b6_quest_select_bg_tiles_jp.png",
+      "notes": "Quest / Level Select BG tileset ($67ED -> $9000)"
+    },
+    {
+      "id": "b6_quest_confirm_bg_tiles_en",
+      "tier": 3,
+      "group": "bank6_quest_confirm",
+      "lang": "en",
+      "bank": 6,
+      "addr": "0x701A",
+      "slot_capacity": 929,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 127,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 8,
+      "rel_path": "tier3/bank6_quest_confirm/b6_quest_confirm_bg_tiles_en.png",
+      "notes": "Quest Confirm baked screen tileset ($701A -> $9000; EN has 15 trailing partial-tile quirk bytes preserving VRAM $97FF=0x8F from Quest Select)",
+      "trailing_bytes_count": 15,
+      "trailing_sidecar_rel_path": "tier3/bank6_quest_confirm/b6_quest_confirm_bg_tiles_en.trailing.json"
+    },
+    {
+      "id": "b6_quest_confirm_bg_tiles_jp",
+      "tier": 3,
+      "group": "bank6_quest_confirm",
+      "lang": "jp",
+      "bank": 6,
+      "addr": "0x701A",
+      "slot_capacity": 1378,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 128,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 8,
+      "rel_path": "tier3/bank6_quest_confirm/b6_quest_confirm_bg_tiles_jp.png",
+      "notes": "Quest Confirm baked screen tileset ($701A -> $9000; EN has 15 trailing partial-tile quirk bytes preserving VRAM $97FF=0x8F from Quest Select)"
+    },
+    {
+      "id": "b6_quest_confirm_scroll_tiles",
+      "tier": 3,
+      "group": "bank6_quest_confirm",
+      "lang": "common",
+      "bank": 6,
+      "addr": "0x757C",
+      "slot_capacity": 1488,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 111,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 7,
+      "rel_path": "tier3/bank6_quest_confirm/b6_quest_confirm_scroll_tiles.png",
+      "notes": "Quest Confirm scroll/frame tiles ($757C -> $8800)"
+    },
+    {
+      "id": "b6_game_over_bg_tiles_en",
+      "tier": 3,
+      "group": "bank6_screen_tiles",
+      "lang": "en",
+      "bank": 6,
+      "addr": "0x7D1B",
+      "slot_capacity": 617,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 54,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 4,
+      "rel_path": "tier3/bank6_screen_tiles/b6_game_over_bg_tiles_en.png",
+      "notes": "Game Over BG tileset ($7D1B -> $9000; EN has 15 trailing partial-tile quirk bytes preserving Avatar 0 $936F quirk)",
+      "trailing_bytes_count": 15,
+      "trailing_sidecar_rel_path": "tier3/bank6_screen_tiles/b6_game_over_bg_tiles_en.trailing.json"
+    },
+    {
+      "id": "b6_game_over_bg_tiles_jp",
+      "tier": 3,
+      "group": "bank6_screen_tiles",
+      "lang": "jp",
+      "bank": 6,
+      "addr": "0x7D1B",
+      "slot_capacity": 625,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 55,
+      "layout": "row_major",
+      "cols": 16,
+      "rows": 4,
+      "rel_path": "tier3/bank6_screen_tiles/b6_game_over_bg_tiles_jp.png",
+      "notes": "Game Over BG tileset ($7D1B -> $9000; EN has 15 trailing partial-tile quirk bytes preserving Avatar 0 $936F quirk)"
+    },
+    {
+      "id": "b6_game_over_av1_patch",
+      "tier": 3,
+      "group": "bank6_screen_tiles",
+      "lang": "common",
+      "bank": 6,
+      "addr": "0x7F8C",
+      "slot_capacity": 62,
+      "encoding": "konami_rle_2bpp",
+      "tile_count": 4,
+      "layout": "row_major",
+      "cols": 4,
+      "rows": 1,
+      "rel_path": "tier3/bank6_screen_tiles/b6_game_over_av1_patch.png",
+      "notes": "Game Over Hinako (Av1) portrait patch tiles ($7F8C -> $9330)"
+    },
+    {
+      "id": "b3_shrine_l6_tilemap",
+      "tier": 3,
+      "group": "bank3_screen_tilemaps",
+      "lang": "common",
+      "bank": 3,
+      "addr": "0x782F",
+      "dest_header_u16": "0x9800",
+      "decompressed_size": 576,
+      "slot_capacity": 353,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank3_screen_tilemaps/b3_shrine_l6_tilemap.json",
+      "notes": "Crest Shrine Level 6 BG tilemap ($782F -> $9800)"
+    },
+    {
+      "id": "b3_shrine_l10_tilemap",
+      "tier": 3,
+      "group": "bank3_screen_tilemaps",
+      "lang": "common",
+      "bank": 3,
+      "addr": "0x7992",
+      "dest_header_u16": "0x9800",
+      "decompressed_size": 564,
+      "slot_capacity": 375,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank3_screen_tilemaps/b3_shrine_l10_tilemap.json",
+      "notes": "Crest Shrine Level 10 BG tilemap ($7992 -> $9800)"
+    },
+    {
+      "id": "b3_ending_crest_tilemap",
+      "tier": 3,
+      "group": "bank3_screen_tilemaps",
+      "lang": "common",
+      "bank": 3,
+      "addr": "0x7B0B",
+      "dest_header_u16": "0x9800",
+      "decompressed_size": 64,
+      "slot_capacity": 20,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank3_screen_tilemaps/b3_ending_crest_tilemap.json",
+      "notes": "Ending Crest BG tilemap ($7B0B -> $9800)"
+    },
+    {
+      "id": "b4_qc_sky_bg_tilemap",
+      "tier": 3,
+      "group": "bank4_screen_tilemaps",
+      "lang": "common",
+      "bank": 4,
+      "addr": "0x592D",
+      "dest_header_u16": "0x9800",
+      "decompressed_size": 64,
+      "slot_capacity": 35,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank4_screen_tilemaps/b4_qc_sky_bg_tilemap.json",
+      "notes": "Quest Clear sky fly-in BG tilemap ($592D -> $9800)"
+    },
+    {
+      "id": "b4_qc_q1_tilemap_en",
+      "tier": 3,
+      "group": "bank4_screen_tilemaps",
+      "lang": "en",
+      "bank": 4,
+      "addr": "0x5952",
+      "dest_header_u16": "0x9800",
+      "decompressed_size": 576,
+      "slot_capacity": 182,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank4_screen_tilemaps/b4_qc_q1_tilemap_en.json",
+      "notes": "Quest Clear Q1 Monster BG tilemap ($5952 -> $9800)"
+    },
+    {
+      "id": "b4_qc_q1_tilemap_jp",
+      "tier": 3,
+      "group": "bank4_screen_tilemaps",
+      "lang": "jp",
+      "bank": 4,
+      "addr": "0x5952",
+      "dest_header_u16": "0x9800",
+      "decompressed_size": 576,
+      "slot_capacity": 195,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank4_screen_tilemaps/b4_qc_q1_tilemap_jp.json",
+      "notes": "Quest Clear Q1 Monster BG tilemap ($5952 -> $9800)"
+    },
+    {
+      "id": "b4_qc_q2_tilemap_en",
+      "tier": 3,
+      "group": "bank4_screen_tilemaps",
+      "lang": "en",
+      "bank": 4,
+      "addr": "0x5A17",
+      "dest_header_u16": "0x9800",
+      "decompressed_size": 576,
+      "slot_capacity": 149,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank4_screen_tilemaps/b4_qc_q2_tilemap_en.json",
+      "notes": "Quest Clear Q2 Gold BG tilemap ($5A17 -> $9800)"
+    },
+    {
+      "id": "b4_qc_q2_tilemap_jp",
+      "tier": 3,
+      "group": "bank4_screen_tilemaps",
+      "lang": "jp",
+      "bank": 4,
+      "addr": "0x5A17",
+      "dest_header_u16": "0x9800",
+      "decompressed_size": 576,
+      "slot_capacity": 162,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank4_screen_tilemaps/b4_qc_q2_tilemap_jp.json",
+      "notes": "Quest Clear Q2 Gold BG tilemap ($5A17 -> $9800)"
+    },
+    {
+      "id": "b4_qc_q3_tilemap_en",
+      "tier": 3,
+      "group": "bank4_screen_tilemaps",
+      "lang": "en",
+      "bank": 4,
+      "addr": "0x5ABB",
+      "dest_header_u16": "0x9800",
+      "decompressed_size": 576,
+      "slot_capacity": 174,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank4_screen_tilemaps/b4_qc_q3_tilemap_en.json",
+      "notes": "Quest Clear Q3 Orb BG tilemap ($5ABB -> $9800)"
+    },
+    {
+      "id": "b4_qc_q3_tilemap_jp",
+      "tier": 3,
+      "group": "bank4_screen_tilemaps",
+      "lang": "jp",
+      "bank": 4,
+      "addr": "0x5ABB",
+      "dest_header_u16": "0x9800",
+      "decompressed_size": 576,
+      "slot_capacity": 184,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank4_screen_tilemaps/b4_qc_q3_tilemap_jp.json",
+      "notes": "Quest Clear Q3 Orb BG tilemap ($5ABB -> $9800)"
+    },
+    {
+      "id": "b4_qc_q4_tilemap_en",
+      "tier": 3,
+      "group": "bank4_screen_tilemaps",
+      "lang": "en",
+      "bank": 4,
+      "addr": "0x5B75",
+      "dest_header_u16": "0x9800",
+      "decompressed_size": 576,
+      "slot_capacity": 186,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank4_screen_tilemaps/b4_qc_q4_tilemap_en.json",
+      "notes": "Quest Clear Q4 Fairy BG tilemap ($5B75 -> $9800)"
+    },
+    {
+      "id": "b4_qc_q4_tilemap_jp",
+      "tier": 3,
+      "group": "bank4_screen_tilemaps",
+      "lang": "jp",
+      "bank": 4,
+      "addr": "0x5B75",
+      "dest_header_u16": "0x9800",
+      "decompressed_size": 576,
+      "slot_capacity": 196,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank4_screen_tilemaps/b4_qc_q4_tilemap_jp.json",
+      "notes": "Quest Clear Q4 Fairy BG tilemap ($5B75 -> $9800)"
+    },
+    {
+      "id": "b4_cert_bg_tilemap",
+      "tier": 3,
+      "group": "bank4_screen_tilemaps",
+      "lang": "common",
+      "bank": 4,
+      "addr": "0x6BA3",
+      "dest_header_u16": "0x9800",
+      "decompressed_size": 564,
+      "slot_capacity": 198,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank4_screen_tilemaps/b4_cert_bg_tilemap.json",
+      "notes": "Result Certificate BG tilemap ($6BA3 -> $9800)"
+    },
+    {
+      "id": "b4_cert_win_normal_tilemap",
+      "tier": 3,
+      "group": "bank4_screen_tilemaps",
+      "lang": "common",
+      "bank": 4,
+      "addr": "0x6C6B",
+      "dest_header_u16": "0x9C00",
+      "decompressed_size": 160,
+      "slot_capacity": 69,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank4_screen_tilemaps/b4_cert_win_normal_tilemap.json",
+      "notes": "Result Certificate normal window tilemap ($6C6B -> $9C00)"
+    },
+    {
+      "id": "b4_cert_win_milestone_tilemap_en",
+      "tier": 3,
+      "group": "bank4_screen_tilemaps",
+      "lang": "en",
+      "bank": 4,
+      "addr": "0x6CB2",
+      "dest_header_u16": "0x9C00",
+      "decompressed_size": 160,
+      "slot_capacity": 65,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank4_screen_tilemaps/b4_cert_win_milestone_tilemap_en.json",
+      "notes": "Result Certificate L6/L10 milestone window tilemap ($6CB2 -> $9C00)"
+    },
+    {
+      "id": "b4_cert_win_milestone_tilemap_jp",
+      "tier": 3,
+      "group": "bank4_screen_tilemaps",
+      "lang": "jp",
+      "bank": 4,
+      "addr": "0x6CB2",
+      "dest_header_u16": "0x9C00",
+      "decompressed_size": 160,
+      "slot_capacity": 65,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank4_screen_tilemaps/b4_cert_win_milestone_tilemap_jp.json",
+      "notes": "Result Certificate L6/L10 milestone window tilemap ($6CB2 -> $9C00)"
+    },
+    {
+      "id": "b4_crest_present_bg_tilemap",
+      "tier": 3,
+      "group": "bank4_screen_tilemaps",
+      "lang": "common",
+      "bank": 4,
+      "addr": "0x6CF5",
+      "dest_header_u16": "0x9800",
+      "decompressed_size": 576,
+      "slot_capacity": 233,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank4_screen_tilemaps/b4_crest_present_bg_tilemap.json",
+      "notes": "Crest Presentation BG tilemap ($6CF5 -> $9800)"
+    },
+    {
+      "id": "b4_crest_present_win_tilemap",
+      "tier": 3,
+      "group": "bank4_screen_tilemaps",
+      "lang": "common",
+      "bank": 4,
+      "addr": "0x6DE0",
+      "dest_header_u16": "0x9C00",
+      "decompressed_size": 160,
+      "slot_capacity": 58,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank4_screen_tilemaps/b4_crest_present_win_tilemap.json",
+      "notes": "Crest Presentation window tilemap ($6DE0 -> $9C00)"
+    },
+    {
+      "id": "b4_guild_bg_tilemap",
+      "tier": 3,
+      "group": "bank4_screen_tilemaps",
+      "lang": "common",
+      "bank": 4,
+      "addr": "0x760F",
+      "dest_header_u16": "0x9800",
+      "decompressed_size": 576,
+      "slot_capacity": 293,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank4_screen_tilemaps/b4_guild_bg_tilemap.json",
+      "notes": "Guild Menu BG tilemap ($760F -> $9800)"
+    },
+    {
+      "id": "b4_config_bg_tilemap",
+      "tier": 3,
+      "group": "bank4_screen_tilemaps",
+      "lang": "common",
+      "bank": 4,
+      "addr": "0x78B6",
+      "dest_header_u16": "0x9800",
+      "decompressed_size": 576,
+      "slot_capacity": 207,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank4_screen_tilemaps/b4_config_bg_tilemap.json",
+      "notes": "Config Submenu BG tilemap ($78B6 -> $9800)"
+    },
+    {
+      "id": "b4_master_ending_bg_tilemap",
+      "tier": 3,
+      "group": "bank4_screen_tilemaps",
+      "lang": "common",
+      "bank": 4,
+      "addr": "0x7F40",
+      "dest_header_u16": "0x9800",
+      "decompressed_size": 576,
+      "slot_capacity": 128,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank4_screen_tilemaps/b4_master_ending_bg_tilemap.json",
+      "notes": "Level 10 Master Ending BG tilemap ($7F40 -> $9800)"
+    },
+    {
+      "id": "b5_pause_menu_bg_tilemap_jp",
+      "tier": 3,
+      "group": "bank5_screen_tilemaps",
+      "lang": "jp",
+      "bank": 5,
+      "addr": "0x6534",
+      "dest_header_u16": "0x9800",
+      "decompressed_size": 576,
+      "slot_capacity": 317,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank5_screen_tilemaps/b5_pause_menu_bg_tilemap_jp.json",
+      "notes": "JP Dungeon Pause Menu BG tilemap ($6534-$6672, clean 317B RLE -> 576B)."
+    },
+    {
+      "id": "b5_pause_tilemap_en_overrun_quirk",
+      "tier": 3,
+      "group": "bank5_bounded_quirks",
+      "lang": "en",
+      "bank": 5,
+      "addr": "0x6534",
+      "dest_header_u16": "0x9800",
+      "overrun_rle_len": 1126,
+      "overrun_end_addr": "0x699B",
+      "decompressed_size": 1722,
+      "local_slice_bytes": 318,
+      "shared_overlap_start": "0x6673",
+      "row_stride": 32,
+      "encoding": "bounded_quirk_rle",
+      "rel_path": "tier3/bank5_bounded_quirks/pause_tilemap_en_overrun_quirk.json",
+      "notes": "Aeon Genesis EN Pause Menu $6534 RLE overrun quirk: missing/shifted terminator causes $6536-$699B (1,126B RLE -> 1,722B) to run past bank5_screen_gfx.bin ($6671) through Item Loadout ($6673-$699B). Explicitly bounded and verified verbatim so it is never truncated or corrupted."
+    },
+    {
+      "id": "b5_item_loadout_bg_tilemap",
+      "tier": 3,
+      "group": "bank5_screen_tilemaps",
+      "lang": "common",
+      "bank": 5,
+      "addr": "0x6A38",
+      "dest_header_u16": "0x9800",
+      "decompressed_size": 564,
+      "slot_capacity": 332,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank5_screen_tilemaps/b5_item_loadout_bg_tilemap.json",
+      "notes": "Item Loadout BG tilemap ($6A38 -> $9800)"
+    },
+    {
+      "id": "b5_floor_map_bg_tilemap",
+      "tier": 3,
+      "group": "bank5_screen_tilemaps",
+      "lang": "common",
+      "bank": 5,
+      "addr": "0x6D2F",
+      "dest_header_u16": "0x9800",
+      "decompressed_size": 564,
+      "slot_capacity": 166,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank5_screen_tilemaps/b5_floor_map_bg_tilemap.json",
+      "notes": "Floor Map / Orb Scan BG tilemap ($6D2F -> $9800)"
+    },
+    {
+      "id": "b5_guild_stats_bg_tilemap",
+      "tier": 3,
+      "group": "bank5_screen_tilemaps",
+      "lang": "common",
+      "bank": 5,
+      "addr": "0x6ED0",
+      "dest_header_u16": "0x9800",
+      "decompressed_size": 576,
+      "slot_capacity": 198,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank5_screen_tilemaps/b5_guild_stats_bg_tilemap.json",
+      "notes": "Guild Stats Overlay BG tilemap ($6ED0 -> $9800)"
+    },
+    {
+      "id": "b5_attract_slide0_tilemap",
+      "tier": 3,
+      "group": "bank5_screen_tilemaps",
+      "lang": "common",
+      "bank": 5,
+      "addr": "0x7CCE",
+      "dest_header_u16": "0x9800",
+      "decompressed_size": 320,
+      "slot_capacity": 47,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank5_screen_tilemaps/b5_attract_slide0_tilemap.json",
+      "notes": "Attract-mode slide 0 BG tilemap ($7CCE -> $9800)"
+    },
+    {
+      "id": "b5_attract_slide1_tilemap",
+      "tier": 3,
+      "group": "bank5_screen_tilemaps",
+      "lang": "common",
+      "bank": 5,
+      "addr": "0x7CFF",
+      "dest_header_u16": "0x9800",
+      "decompressed_size": 320,
+      "slot_capacity": 66,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank5_screen_tilemaps/b5_attract_slide1_tilemap.json",
+      "notes": "Attract-mode slide 1 BG tilemap ($7CFF -> $9800)"
+    },
+    {
+      "id": "b5_attract_slide2_tilemap",
+      "tier": 3,
+      "group": "bank5_screen_tilemaps",
+      "lang": "common",
+      "bank": 5,
+      "addr": "0x7D43",
+      "dest_header_u16": "0x9800",
+      "decompressed_size": 352,
+      "slot_capacity": 91,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank5_screen_tilemaps/b5_attract_slide2_tilemap.json",
+      "notes": "Attract-mode slide 2 BG tilemap ($7D43 -> $9800)"
+    },
+    {
+      "id": "b5_attract_slide3_tilemap",
+      "tier": 3,
+      "group": "bank5_screen_tilemaps",
+      "lang": "common",
+      "bank": 5,
+      "addr": "0x7DA0",
+      "dest_header_u16": "0x9800",
+      "decompressed_size": 320,
+      "slot_capacity": 38,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank5_screen_tilemaps/b5_attract_slide3_tilemap.json",
+      "notes": "Attract-mode slide 3 BG tilemap ($7DA0 -> $9800)"
+    },
+    {
+      "id": "b5_good_ending_bg_tilemap",
+      "tier": 3,
+      "group": "bank5_screen_tilemaps",
+      "lang": "common",
+      "bank": 5,
+      "addr": "0x7DC8",
+      "dest_header_u16": "0x9800",
+      "decompressed_size": 576,
+      "slot_capacity": 132,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank5_screen_tilemaps/b5_good_ending_bg_tilemap.json",
+      "notes": "Level 6 Good Ending BG tilemap ($7DC8 -> $9800)"
+    },
+    {
+      "id": "b5_title_logo_shadow_tilemap",
+      "tier": 3,
+      "group": "bank5_screen_tilemaps",
+      "lang": "common",
+      "bank": 5,
+      "addr": "0x7E4E",
+      "dest_header_u16": "0xC860",
+      "decompressed_size": 192,
+      "slot_capacity": 59,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank5_screen_tilemaps/b5_title_logo_shadow_tilemap.json",
+      "notes": "Title Logo shadow-map tilemap ($7E4E -> $C860)"
+    },
+    {
+      "id": "b5_title_blank_bg_tilemap",
+      "tier": 3,
+      "group": "bank5_screen_tilemaps",
+      "lang": "common",
+      "bank": 5,
+      "addr": "0x7E8B",
+      "dest_header_u16": "0x9800",
+      "decompressed_size": 576,
+      "slot_capacity": 11,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank5_screen_tilemaps/b5_title_blank_bg_tilemap.json",
+      "notes": "Title Intro blank BG fill tilemap ($7E8B -> $9800)"
+    },
+    {
+      "id": "b5_game_over_bg_tilemap",
+      "tier": 3,
+      "group": "bank5_screen_tilemaps",
+      "lang": "common",
+      "bank": 5,
+      "addr": "0x7E98",
+      "dest_header_u16": "0x9800",
+      "decompressed_size": 576,
+      "slot_capacity": 83,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank5_screen_tilemaps/b5_game_over_bg_tilemap.json",
+      "notes": "Game Over BG tilemap ($7E98 -> $9800)"
+    },
+    {
+      "id": "b6_konami_logo_tilemap",
+      "tier": 3,
+      "group": "bank6_screen_tilemaps",
+      "lang": "common",
+      "bank": 6,
+      "addr": "0x4463",
+      "dest_header_u16": "0x98A4",
+      "decompressed_size": 161,
+      "slot_capacity": 41,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank6_screen_tilemaps/b6_konami_logo_tilemap.json",
+      "notes": "Konami boot logo BG tilemap ($4463 -> $98A4)"
+    },
+    {
+      "id": "b6_item_menu_bg_tilemap",
+      "tier": 3,
+      "group": "bank6_screen_tilemaps",
+      "lang": "common",
+      "bank": 6,
+      "addr": "0x4D97",
+      "dest_header_u16": "0x9800",
+      "decompressed_size": 576,
+      "slot_capacity": 378,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank6_screen_tilemaps/b6_item_menu_bg_tilemap.json",
+      "notes": "Dungeon Item Menu BG tilemap ($4D97 -> $9800)"
+    },
+    {
+      "id": "b6_pickup_gold_tilemap",
+      "tier": 3,
+      "group": "bank6_screen_tilemaps",
+      "lang": "common",
+      "bank": 6,
+      "addr": "0x5B96",
+      "dest_header_u16": "0x9800",
+      "decompressed_size": 564,
+      "slot_capacity": 275,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank6_screen_tilemaps/b6_pickup_gold_tilemap.json",
+      "notes": "Gold Pickup popup BG tilemap ($5B96 -> $9800)"
+    },
+    {
+      "id": "b6_pickup_item_tilemap",
+      "tier": 3,
+      "group": "bank6_screen_tilemaps",
+      "lang": "common",
+      "bank": 6,
+      "addr": "0x5CAB",
+      "dest_header_u16": "0x9800",
+      "decompressed_size": 564,
+      "slot_capacity": 228,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank6_screen_tilemaps/b6_pickup_item_tilemap.json",
+      "notes": "Item Pickup popup BG tilemap ($5CAB -> $9800)"
+    },
+    {
+      "id": "b6_char_sheet_bg_tilemap",
+      "tier": 3,
+      "group": "bank6_screen_tilemaps",
+      "lang": "common",
+      "bank": 6,
+      "addr": "0x668C",
+      "dest_header_u16": "0x9800",
+      "decompressed_size": 576,
+      "slot_capacity": 335,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank6_screen_tilemaps/b6_char_sheet_bg_tilemap.json",
+      "notes": "Character Sheet BG tilemap ($668C -> $9800)"
+    },
+    {
+      "id": "b6_quest_select_bg_tilemap",
+      "tier": 3,
+      "group": "bank6_screen_tilemaps",
+      "lang": "common",
+      "bank": 6,
+      "addr": "0x6E93",
+      "dest_header_u16": "0x9800",
+      "decompressed_size": 576,
+      "slot_capacity": 368,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank6_screen_tilemaps/b6_quest_select_bg_tilemap.json",
+      "notes": "Quest / Level Select BG tilemap ($6E93 -> $9800)"
+    },
+    {
+      "id": "b6_quest_confirm_bg_tilemap",
+      "tier": 3,
+      "group": "bank6_quest_confirm",
+      "lang": "common",
+      "bank": 6,
+      "addr": "0x7B4C",
+      "dest_header_u16": "0x9800",
+      "decompressed_size": 564,
+      "slot_capacity": 247,
+      "row_stride": 32,
+      "encoding": "konami_rle_tilemap",
+      "rel_path": "tier3/bank6_quest_confirm/b6_quest_confirm_bg_tilemap.json",
+      "notes": "Quest Confirm BG tilemap ($7B4C -> $9800; ends cleanly at $7C44 right before $7C45 Q1-Q4 pointer table)"
     }
   ]
 }

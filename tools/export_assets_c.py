@@ -191,7 +191,7 @@ def main() -> None:
         "--gfx-dir",
         type=Path,
         default=None,
-        help="Optional directory of editable Tier 1 / Tier 2 PNGs (from tools/gfx_assets.py) to patch into Banks 2/5/6/7.",
+        help="Optional directory of editable Tier 1 / Tier 2 / Tier 3 PNGs & JSONs (from tools/gfx_assets.py) to patch into Banks 2-7.",
     )
     args = parser.parse_args()
 
