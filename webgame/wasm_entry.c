@@ -1,10 +1,9 @@
 /*
  * Cave Noire Enhanced — Standalone WebAssembly (wasm32) Bridge (webgame/wasm_entry.c)
  *
- * Compiles the exact portable C99 Cave Noire core (`cn_data.c`, `cn_core.c`,
- * `cn_native_backend.c`, `menu_logic.c`, `dungeon_engine.c`, `player_world.c`,
- * `combat_monsters.c`, `items_sram.c`, `game_turn.c`, `cn_ai.c`) with
- * `-DCAVE_NOIRE_ENHANCED=1` into a zero-dependency standalone `.wasm` module.
+ * Compiles the exact portable C99 Cave Noire core + `cn_ai.c` + Konami Bank 7
+ * sound engine (`sound_wasm.c`) with `-DCAVE_NOIRE_ENHANCED=1` into a single
+ * zero-dependency standalone `.wasm` module.
  */
 
 #include <stddef.h>
@@ -18,6 +17,14 @@
 
 #define WASM_EXPORT(name) __attribute__((export_name(name)))
 
+/* Bank 7 sound engine hooks (webgame/sound_wasm.c) */
+extern void     wasm_snd_init(void);
+extern void     wasm_snd_play(uint8_t sound_id);
+extern void     wasm_snd_fade_out(uint8_t rate);
+extern void     wasm_snd_tick_64hz(void);
+extern uint8_t *wasm_snd_bank7_ptr(void);
+extern uint8_t *wasm_snd_apu_ptr(void);
+
 /* -------------------------------------------------------------------------
  * Minimal Freestanding C Runtime (memset / memcpy / memmove / memcmp)
  * ------------------------------------------------------------------------- */
@@ -25,18 +32,14 @@
 void *memset(void *dst, int c, size_t n) {
     uint8_t *p = (uint8_t *)dst;
     uint8_t v = (uint8_t)c;
-    while (n--) {
-        *p++ = v;
-    }
+    while (n--) *p++ = v;
     return dst;
 }
 
 void *memcpy(void *dst, const void *src, size_t n) {
     uint8_t *d = (uint8_t *)dst;
     const uint8_t *s = (const uint8_t *)src;
-    while (n--) {
-        *d++ = *s++;
-    }
+    while (n--) *d++ = *s++;
     return dst;
 }
 
@@ -65,7 +68,7 @@ int memcmp(const void *a, const void *b, size_t n) {
 }
 
 /* -------------------------------------------------------------------------
- * Flat JS-Readable Game Snapshot Struct (all uint8_t / uint16_t, fixed layout)
+ * Flat JS-Readable Game Snapshot Struct (fixed layout, verified via size)
  * ------------------------------------------------------------------------- */
 
 typedef struct {
@@ -79,7 +82,19 @@ typedef struct {
     uint8_t is_sleeping_mimic;
     uint8_t slot_index;
     uint8_t defense;
-} WasmMonsterSnap; /* 10 bytes */
+    uint8_t anim_state;
+    uint8_t anim_mask;
+} WasmMonsterSnap; /* 12 bytes */
+
+typedef struct {
+    uint8_t  type;
+    uint8_t  a;
+    uint8_t  b;
+    uint8_t  c;
+    uint8_t  d;
+    uint8_t  _pad;
+    uint16_t value;
+} WasmEventSnap; /* 8 bytes */
 
 typedef struct {
     /* Session & scene (0..15) */
@@ -95,9 +110,9 @@ typedef struct {
     uint16_t rng_state;
     uint16_t visited_rooms;
     uint8_t  event_count;
-    uint8_t  _pad0;
+    uint8_t  stat_popup_kind;
 
-    /* Player profile & stats (16..47) */
+    /* Player profile & stats (16..46) */
     uint8_t  avatar;
     uint8_t  name[MODEL_NAME_LEN];
     uint8_t  name_len;
@@ -123,7 +138,7 @@ typedef struct {
     uint8_t  is_dark_floor;
     uint8_t  _pad1;
 
-    /* Quest & UI state (48..79) */
+    /* Quest & UI state (47..82) */
     uint8_t  quest_type;
     uint8_t  quest_level;
     uint8_t  quest_target;
@@ -153,26 +168,27 @@ typedef struct {
     uint8_t  last_damage;
     uint8_t  last_orb_scan_result;
     uint8_t  mon_count;
-    uint8_t  _pad2;
+    uint8_t  last_combat_actor;
 
-    /* Inventory (8 bytes) */
+    /* Inventory (83..90) */
     uint8_t  inventory[MODEL_INVENTORY_SIZE];
 
-    /* Active room 8x10 arrays (240 bytes) */
+    /* Active room 8x10 arrays (91..330) */
     uint8_t  tiles[DUNGEON_ROOM_ROWS * DUNGEON_ROOM_COLS];
     uint8_t  overlay_items[DUNGEON_ROOM_ROWS * DUNGEON_ROOM_COLS];
     uint8_t  dark_mask[DUNGEON_ROOM_ROWS * DUNGEON_ROOM_COLS];
 
-    /* Floor map (64 + 9 + 1 = 74 bytes) */
+    /* Floor map (331..403) + 1 pad -> 404 */
     uint8_t  floor_grid[DUNGEON_GRID_CELLS];
     uint8_t  room_open_exits[DUNGEON_MAX_ROOMS];
     uint8_t  _pad3;
 
-    /* Active room monsters (12 * 10 = 120 bytes) */
+    /* Active room monsters (405..548, 12 * 12 = 144 bytes) + 1 pad -> 550 */
     WasmMonsterSnap mons[12];
+    uint8_t  _pad4;
 
-    /* Last step semantic event types (16 bytes) */
-    uint8_t  event_types[16];
+    /* Last step full semantic events (550..677, 16 * 8 = 128 bytes) */
+    WasmEventSnap events[16];
 } WasmSnapshot;
 
 /* -------------------------------------------------------------------------
@@ -205,9 +221,7 @@ static void sync_snapshot_internal(void) {
     uint8_t         i, r, c, mcnt;
 
     memset(&g_snap, 0, sizeof(g_snap));
-    if (cn_view_session(&g_inst.game, &sv) != CN_OK) {
-        return;
-    }
+    if (cn_view_session(&g_inst.game, &sv) != CN_OK) return;
     (void)cn_view_player(&g_inst.game, &pv);
     (void)cn_view_quest(&g_inst.game, &qv);
     (void)cn_view_inventory(&g_inst.game, &iv);
@@ -225,6 +239,7 @@ static void sync_snapshot_internal(void) {
     g_snap.turn_count       = sv.turn_count;
     g_snap.rng_state        = sv.rng_state;
     g_snap.visited_rooms    = dv.visited_rooms;
+    g_snap.stat_popup_kind  = g_inst.model_storage.combat.stat_popup_kind;
 
     g_snap.avatar           = pv.avatar;
     memcpy(g_snap.name, pv.name, MODEL_NAME_LEN);
@@ -260,31 +275,32 @@ static void sync_snapshot_internal(void) {
         g_snap.selected_level[i] = qv.selected_level[i];
     }
 
-    g_snap.guild_cursor     = uv.guild_cursor;
-    g_snap.map_row          = uv.map_row;
-    g_snap.map_col          = uv.map_col;
-    g_snap.confirm_cursor   = uv.confirm_cursor;
-    g_snap.config_option    = uv.config_option;
-    g_snap.config_confirm   = uv.config_confirm;
-    g_snap.name_grid_row    = uv.name_grid_row;
-    g_snap.name_grid_col    = uv.name_grid_col;
-    g_snap.loadout_revealed = uv.loadout_revealed;
-    g_snap.bgm_muted        = uv.bgm_muted;
+    g_snap.guild_cursor         = uv.guild_cursor;
+    g_snap.map_row              = uv.map_row;
+    g_snap.map_col              = uv.map_col;
+    g_snap.confirm_cursor       = uv.confirm_cursor;
+    g_snap.config_option        = uv.config_option;
+    g_snap.config_confirm       = uv.config_confirm;
+    g_snap.name_grid_row        = uv.name_grid_row;
+    g_snap.name_grid_col        = uv.name_grid_col;
+    g_snap.loadout_revealed     = uv.loadout_revealed;
+    g_snap.bgm_muted            = uv.bgm_muted;
 #ifdef CAVE_NOIRE_ENHANCED
-    g_snap.auto_enabled     = g_inst.model_storage.ui.auto_enabled;
+    g_snap.auto_enabled         = g_inst.model_storage.ui.auto_enabled;
 #else
-    g_snap.auto_enabled     = 0u;
+    g_snap.auto_enabled         = 0u;
 #endif
-    g_snap.target_kind      = uv.target_kind;
-    g_snap.target_slot      = uv.target_slot;
-    g_snap.cursor_row       = uv.cursor_row;
-    g_snap.cursor_col       = uv.cursor_col;
+    g_snap.target_kind          = uv.target_kind;
+    g_snap.target_slot          = uv.target_slot;
+    g_snap.cursor_row           = uv.cursor_row;
+    g_snap.cursor_col           = uv.cursor_col;
     g_snap.item_menu_action     = iv.menu_action;
     g_snap.item_menu_cursor     = iv.menu_cursor;
     g_snap.pending_pickup_id    = iv.pending_pickup_id;
     g_snap.pending_item_id      = iv.pending_item_id;
     g_snap.last_damage          = pv.last_damage;
     g_snap.last_orb_scan_result = iv.last_orb_scan_result;
+    g_snap.last_combat_actor    = pv.last_combat_actor;
 
     memcpy(g_snap.inventory, iv.slots, MODEL_INVENTORY_SIZE);
     memcpy(g_snap.floor_grid, dv.floor_grid, DUNGEON_GRID_CELLS);
@@ -310,6 +326,7 @@ static void sync_snapshot_internal(void) {
         if (mcnt > 12u) mcnt = 12u;
         g_snap.mon_count = mcnt;
         for (i = 0u; i < mcnt; i++) {
+            const MonsterSlot *ms = &g_inst.model_storage.combat.monsters[mviews[i].slot];
             g_snap.mons[i].class_id          = mviews[i].class_id;
             g_snap.mons[i].row               = mviews[i].row;
             g_snap.mons[i].col               = mviews[i].col;
@@ -320,12 +337,20 @@ static void sync_snapshot_internal(void) {
             g_snap.mons[i].is_sleeping_mimic = mviews[i].is_sleeping_mimic;
             g_snap.mons[i].slot_index        = mviews[i].slot;
             g_snap.mons[i].defense           = mviews[i].defense;
+            g_snap.mons[i].anim_state        = ms->anim_state;
+            g_snap.mons[i].anim_mask         = ms->anim_mask;
         }
     }
 
     g_snap.event_count = (g_ev_buf.count > 16u) ? 16u : g_ev_buf.count;
     for (i = 0u; i < g_snap.event_count; i++) {
-        g_snap.event_types[i] = g_ev_buf.items[i].type;
+        g_snap.events[i].type  = g_ev_buf.items[i].type;
+        g_snap.events[i].a     = g_ev_buf.items[i].a;
+        g_snap.events[i].b     = g_ev_buf.items[i].b;
+        g_snap.events[i].c     = g_ev_buf.items[i].c;
+        g_snap.events[i].d     = g_ev_buf.items[i].d;
+        g_snap.events[i]._pad  = 0u;
+        g_snap.events[i].value = g_ev_buf.items[i].value;
     }
 }
 
@@ -339,6 +364,12 @@ uint8_t *wasm_get_bank2_ptr(void) { return g_bank2; }
 WASM_EXPORT("wasm_get_bank3_ptr")
 uint8_t *wasm_get_bank3_ptr(void) { return g_bank3; }
 
+WASM_EXPORT("wasm_get_bank7_ptr")
+uint8_t *wasm_get_bank7_ptr(void) { return wasm_snd_bank7_ptr(); }
+
+WASM_EXPORT("wasm_get_apu_ptr")
+uint8_t *wasm_get_apu_ptr(void) { return wasm_snd_apu_ptr(); }
+
 WASM_EXPORT("wasm_get_sram_ptr")
 uint8_t *wasm_get_sram_ptr(void) { return g_sram; }
 
@@ -348,19 +379,31 @@ WasmSnapshot *wasm_get_snapshot_ptr(void) { return &g_snap; }
 WASM_EXPORT("wasm_get_snapshot_size")
 uint32_t wasm_get_snapshot_size(void) { return (uint32_t)sizeof(WasmSnapshot); }
 
+WASM_EXPORT("wasm_get_events_offset")
+uint32_t wasm_get_events_offset(void) { return (uint32_t)offsetof(WasmSnapshot, events); }
+
+WASM_EXPORT("wasm_get_mons_offset")
+uint32_t wasm_get_mons_offset(void) { return (uint32_t)offsetof(WasmSnapshot, mons); }
+
+WASM_EXPORT("wasm_sound_play")
+void wasm_sound_play(uint32_t sound_id) { wasm_snd_play((uint8_t)(sound_id & 0xFFu)); }
+
+WASM_EXPORT("wasm_sound_fade_out")
+void wasm_sound_fade_out(uint32_t rate) { wasm_snd_fade_out((uint8_t)(rate & 0xFFu)); }
+
+WASM_EXPORT("wasm_sound_tick_64hz")
+void wasm_sound_tick_64hz(void) { wasm_snd_tick_64hz(); }
+
 WASM_EXPORT("wasm_init")
 uint32_t wasm_init(uint32_t seed) {
     CnStatus st;
+    wasm_snd_init();
     cn_event_buffer_init(&g_ev_buf, g_ev_storage, 16u);
     st = cn_data_init_banks(&g_data, g_bank2, CN_ROM_BANK_SIZE, g_bank3, CN_ROM_BANK_SIZE);
-    if (st != CN_OK) {
-        return (uint32_t)st;
-    }
+    if (st != CN_OK) return (uint32_t)st;
     cn_save_store_memory_init(&g_save_bk, g_sram, &g_save);
     st = cn_native_init(&g_inst, &g_data, &g_save, (uint16_t)(seed & 0xFFFFu), &g_ev_buf);
-    if (st != CN_OK) {
-        return (uint32_t)st;
-    }
+    if (st != CN_OK) return (uint32_t)st;
     g_ai_quest_picked = 0u;
     g_ai_pick_salt    = (uint8_t)(seed & 0xFFu);
     cn_ai_init(&g_ai, QUEST_MONSTER, 1u);
@@ -382,9 +425,7 @@ uint32_t wasm_step(uint32_t input_bits) {
 }
 
 WASM_EXPORT("wasm_reset_ai_pick")
-void wasm_reset_ai_pick(void) {
-    g_ai_quest_picked = 0u;
-}
+void wasm_reset_ai_pick(void) { g_ai_quest_picked = 0u; }
 
 WASM_EXPORT("wasm_ai_choose_and_step")
 uint32_t wasm_ai_choose_and_step(uint32_t entropy) {
@@ -427,10 +468,17 @@ uint32_t wasm_ai_choose_and_step(uint32_t entropy) {
     return ((uint32_t)act << 24) | wasm_step(act);
 }
 
-WASM_EXPORT("wasm_sync_snapshot")
-void wasm_sync_snapshot(void) {
-    sync_snapshot_internal();
+WASM_EXPORT("wasm_read_sram_stats")
+uint32_t wasm_read_sram_stats(uint32_t quest_type, uint32_t quest_level) {
+    uint8_t att = 0u, clr = 0u;
+    if (cn_game_read_save_counters(&g_inst.game, g_sram, (uint8_t)quest_type, (uint8_t)quest_level, &att, &clr) != CN_OK) {
+        return 0u;
+    }
+    return (uint32_t)clr | ((uint32_t)att << 8);
 }
+
+WASM_EXPORT("wasm_sync_snapshot")
+void wasm_sync_snapshot(void) { sync_snapshot_internal(); }
 
 WASM_EXPORT("wasm_erase_sram")
 void wasm_erase_sram(void) {

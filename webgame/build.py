@@ -90,6 +90,7 @@ def compile_wasm() -> Path:
 
     c_files = [
         WEBGAME_DIR / "wasm_entry.c",
+        WEBGAME_DIR / "sound_wasm.c",
         C_SRC_DIR / "cn_data.c",
         C_SRC_DIR / "cn_core.c",
         C_SRC_DIR / "cn_native_backend.c",
@@ -330,9 +331,10 @@ def extract_all_assets(assets_override: Path | None) -> None:
             img = aa.patch_bank_image_from_audio_dir(bnum, img, audio_dir)
         banks[bnum] = img
 
-    # 1. Gameplay data banks for WASM cn_data_init_banks()
+    # 1. Gameplay data banks (Bank 2 + 3) and Konami Sound Engine bank (Bank 7)
     (ASSETS_OUT / "bank2.bin").write_bytes(banks[2])
     (ASSETS_OUT / "bank3.bin").write_bytes(banks[3])
+    (ASSETS_OUT / "bank7.bin").write_bytes(banks[7])
 
     # Load enhanced-only graphics (Title 'Enhanced', Guild 'Auto', Pause 'AUTO')
     enh_spec = json.loads((REPO_ROOT / "src" / "assets" / "enhanced" / "enhanced_assets.json").read_text("utf-8"))
@@ -396,6 +398,164 @@ def extract_all_assets(assets_override: Path | None) -> None:
     hand_img[8:16, 8:16] = v.decode_tile(0x8030, 0xE4, True)
     Image.fromarray(hand_img, mode="RGBA").save(ASSETS_OUT / "hand_cursor.png")
 
+    # 5b. Additional Authentic GB Screens (Konami logo, Config, Quest Confirm x4, Char Sheet x2,
+    #     Blessing Tree Loadout, Item Menu, Pickups, Floor Map, Quest Clear x4, Game Over x2, Guild Stats)
+    # Konami Boot Logo
+    v.clear()
+    v.exec_cmd_stream(6, 0x4000)
+    v.exec_cmd_stream(6, 0x42B3)
+    v.decompress_rle_with_dest(6, 0x4463)
+    v.render_bg_screen(0xE4).save(ASSETS_OUT / "konami_bg.png")
+
+    # Config Menu
+    v.clear()
+    v.decompress_rle(6, 0x8000, 0x45C4)
+    v.exec_cmd_stream(6, 0x4AAE)
+    v.exec_cmd_stream(4, 0x77E3)
+    v.decompress_rle_with_dest(4, 0x78B6)
+    v.render_bg_screen(0xE4).save(ASSETS_OUT / "config_bg.png")
+
+    # Quest Confirm Scrolls x4 (Bank 6 $7005 + $7B4C + $7C43 EN sentences)
+    for qt in range(1, 5):
+        v.clear()
+        v.exec_cmd_stream(6, 0x67DD)
+        v.exec_cmd_stream(6, 0x7005)
+        v.decompress_rle_with_dest(6, 0x7B4C)
+        eaddr = v._u16(6, 0x7C43 + qt * 2)
+        eoff = eaddr - 0x4000
+        vdst = banks[6][eoff] | (banks[6][eoff + 1] << 8)
+        rows = banks[6][eoff + 2]
+        soff = eoff + 3
+        for _ in range(rows):
+            v.write(vdst, banks[6][soff : soff + 13])
+            soff += 13
+            vdst += 0x20
+        v.render_bg_screen(0xE4).save(ASSETS_OUT / f"quest_confirm_bg_{qt}.png")
+
+    # Character Sheet x2 (Pentaro=0, Hinako=1) + 4-frame blinking portrait OAM (64x16)
+    for av in (0, 1):
+        v.clear()
+        v.copy_raw(5, 0x8700, 0x5CF0 if av == 0 else 0x5F70, 0x100)
+        v.exec_cmd_stream(2, 0x44A0)
+        v.exec_cmd_stream(6, 0x5D91)
+        v.exec_cmd_stream(6, 0x5DA6 if av == 0 else 0x5DAC)
+        v.decompress_rle_with_dest(6, 0x668C)
+        v.render_bg_screen(0xE4).save(ASSETS_OUT / f"char_sheet_bg_{av}.png")
+
+        # 4 blinking portrait frames ($70, $78, $74, $7C) — 16x16 each (8x16 OBJ pairs)
+        eye_sheet = np.zeros((16, 4 * 16, 4), dtype=np.uint8)
+        for fi, base_t in enumerate((0x70, 0x78, 0x74, 0x7C)):
+            eye_sheet[0:8, fi * 16 : fi * 16 + 8] = v.decode_tile(0x8000 + (base_t + 0) * 16, 0xE4, True)
+            eye_sheet[8:16, fi * 16 : fi * 16 + 8] = v.decode_tile(0x8000 + (base_t + 1) * 16, 0xE4, True)
+            eye_sheet[0:8, fi * 16 + 8 : fi * 16 + 16] = v.decode_tile(0x8000 + (base_t + 2) * 16, 0xE4, True)
+            eye_sheet[8:16, fi * 16 + 8 : fi * 16 + 16] = v.decode_tile(0x8000 + (base_t + 3) * 16, 0xE4, True)
+        Image.fromarray(eye_sheet, mode="RGBA").save(ASSETS_OUT / f"char_eyes_{av}.png")
+
+    # Name Entry Screen BG (Bank 2 $4491 + $4933)
+    v.clear()
+    v.copy_raw(5, 0x8600, 0x5CF0, 0x100)
+    v.copy_raw(5, 0x8700, 0x5F70, 0x100)
+    v.exec_cmd_stream(2, 0x4491)
+    v.decompress_rle_with_dest(2, 0x4933)
+    v.render_bg_screen(0xE4).save(ASSETS_OUT / "name_entry_bg.png")
+
+    # Blessing Tree Item Loadout + standing hero sprites ($80..$8F, 16x32 each)
+    v.clear()
+    v.exec_cmd_stream(5, 0x6673)
+    v.decompress_rle_with_dest(5, 0x6A38)
+    v.render_bg_screen(0xE4).save(ASSETS_OUT / "item_loadout_bg.png")
+    for av in (0, 1):
+        lh = np.zeros((32, 16, 4), dtype=np.uint8)
+        b_t = 0x80 if av == 0 else 0x88
+        # Top half (8x16 left/right), bottom half (8x16 left/right)
+        lh[0:8, 0:8]   = v.decode_tile(0x8000 + (b_t + 0) * 16, 0xE4, True)
+        lh[8:16, 0:8]  = v.decode_tile(0x8000 + (b_t + 1) * 16, 0xE4, True)
+        lh[16:24, 0:8] = v.decode_tile(0x8000 + (b_t + 2) * 16, 0xE4, True)
+        lh[24:32, 0:8] = v.decode_tile(0x8000 + (b_t + 3) * 16, 0xE4, True)
+        lh[0:8, 8:16]   = v.decode_tile(0x8000 + (b_t + 4) * 16, 0xE4, True)
+        lh[8:16, 8:16]  = v.decode_tile(0x8000 + (b_t + 5) * 16, 0xE4, True)
+        lh[16:24, 8:16] = v.decode_tile(0x8000 + (b_t + 6) * 16, 0xE4, True)
+        lh[24:32, 8:16] = v.decode_tile(0x8000 + (b_t + 7) * 16, 0xE4, True)
+        Image.fromarray(lh, mode="RGBA").save(ASSETS_OUT / f"loadout_hero_{av}.png")
+
+    # Dungeon Item Menu Frame
+    v.clear()
+    v.exec_cmd_stream(6, 0x4A94)
+    v.decompress_rle_with_dest(6, 0x4D97)
+    v.render_bg_screen(0xE4).save(ASSETS_OUT / "item_menu_bg.png")
+
+    # Gold & Item Pickup Popups
+    v.clear()
+    v.exec_cmd_stream(6, 0x4AD7)
+    v.decompress_rle_with_dest(6, 0x5B96)
+    v.render_bg_screen(0xE4).save(ASSETS_OUT / "pickup_gold_bg.png")
+
+    v.clear()
+    v.exec_cmd_stream(6, 0x4AD7)
+    v.exec_cmd_stream(6, 0x4AAE)
+    v.decompress_rle_with_dest(6, 0x5CAB)
+    v.render_bg_screen(0xE4).save(ASSETS_OUT / "pickup_item_bg.png")
+
+    # Floor Map Frame + 16 Corridor Metatiles
+    v.clear()
+    v.exec_cmd_stream(5, 0x6B86)
+    v.decompress_rle_with_dest(5, 0x6D2F)
+    v.render_bg_screen(0xE4).save(ASSETS_OUT / "floor_map_bg.png")
+    fm_exits = [
+        (0x01, 0x03, 0x02, 0x04), (0x05, 0x06, 0x02, 0x04),
+        (0x01, 0x0B, 0x02, 0x0C), (0x05, 0x0F, 0x02, 0x0C),
+        (0x01, 0x03, 0x09, 0x0A), (0x05, 0x06, 0x09, 0x0A),
+        (0x01, 0x0B, 0x09, 0x0E), (0x05, 0x0F, 0x09, 0x0E),
+        (0x07, 0x03, 0x08, 0x04), (0x10, 0x06, 0x08, 0x04),
+        (0x07, 0x0B, 0x08, 0x0C), (0x10, 0x0F, 0x08, 0x0C),
+        (0x07, 0x03, 0x0D, 0x0A), (0x10, 0x06, 0x0D, 0x0A),
+        (0x07, 0x0B, 0x0D, 0x0E), (0x10, 0x0F, 0x0D, 0x0E),
+    ]
+    fm_sheet = np.zeros((16, 16 * 16, 4), dtype=np.uint8)
+    for fi, q in enumerate(fm_exits):
+        fm_sheet[:, fi * 16 : (fi + 1) * 16] = v.render_metatile(q, 0xE4)
+    Image.fromarray(fm_sheet, mode="RGBA").save(ASSETS_OUT / "floor_map_tiles.png")
+
+    # Quest Clear Screens x4 (Monster, Gold, Orb, Fairy)
+    qc_cmd = (0x4012, 0x4018, 0x401E, 0x4024)
+    qc_rle = (0x5952, 0x5A17, 0x5ABB, 0x5B75)
+    for qi in range(4):
+        v.clear()
+        v.decompress_rle(6, 0x8000, 0x448E)
+        v.exec_cmd_stream(4, 0x400C)
+        v.exec_cmd_stream(4, qc_cmd[qi])
+        if qi == 0:
+            v.exec_cmd_stream(4, 0x4036)
+        elif qi == 1:
+            v.exec_cmd_stream(4, 0x404D)
+            v.exec_cmd_stream(4, 0x4042)
+        elif qi == 2:
+            v.exec_cmd_stream(4, 0x405F)
+            v.exec_cmd_stream(4, 0x4059)
+        else:
+            v.exec_cmd_stream(4, 0x406B)
+            v.exec_cmd_stream(5, 0x4044)
+        v.exec_cmd_stream(2, 0x44A0)
+        v.decompress_rle_with_dest(4, qc_rle[qi])
+        v.render_bg_screen(0xE4).save(ASSETS_OUT / f"quest_clear_bg_{qi}.png")
+
+    # Game Over Screens x2 (Pentaro=0, Hinako=1)
+    for av in (0, 1):
+        v.clear()
+        v.decompress_rle_with_dest(5, 0x7E98)
+        v.exec_cmd_stream(6, 0x7D0F)
+        if av != 0:
+            v.exec_cmd_stream(6, 0x7D15)
+        v.render_bg_screen(0xE4).save(ASSETS_OUT / f"game_over_bg_{av}.png")
+
+    # Guild Stats Overlay Background
+    v.clear()
+    v.exec_cmd_stream(5, 0x6DD7)
+    v.exec_cmd_stream(5, 0x4018)
+    v.decompress_rle_with_dest(5, 0x6ED0)
+    v.exec_cmd_stream(6, 0x400B)
+    v.render_bg_screen(0xE4).save(ASSETS_OUT / "guild_stats_bg.png")
+
     # 6. All 4 Dungeon Theme Tilesets (42 exact 16x16 metatiles each = 672x16) + 9 floor overlay groups
     theme_cmds = (0x4000, 0x4006, 0x400C, 0x4012)
     b2 = banks[2]
@@ -424,20 +584,38 @@ def extract_all_assets(assets_override: Path | None) -> None:
                 ov_sheet[:, grp * 16 : (grp + 1) * 16] = v.render_metatile(q, 0xE4)
             Image.fromarray(ov_sheet, mode="RGBA").save(ASSETS_OUT / "floor_overlays.png")
 
-    # 7. Hero Sprites (Pentaro=0, Hinako=1): 4 facings (Right, Left, Up, Down) x 16x16 = 64x16
+    # 7. Hero Sprites (Pentaro=0, Hinako=1): 4 facings normal + 4 facings cloaked + collapse pose
     for avatar in (0, 1):
         v.clear()
+        # Exact anim_gb.c:167: Bank 5 $4038/$403E loads hero collapse tiles $64..$67!
+        v.exec_cmd_stream(5, 0x4038 if avatar == 0 else 0x403E)
         spr_cmd = v._u16(5, 0x5CC0 + avatar * 2)
+        clk_cmd = v._u16(5, 0x5CC0 + (avatar | 2) * 2)
         v.exec_cmd_stream(5, spr_cmd)
-        # Facing 0=Right ($00/$02), 1=Left ($04/$06), 2=Up ($08/$0A), 3=Down ($0C/$0E)
+        v.exec_cmd_stream(5, clk_cmd)
         hsheet = np.zeros((16, 4 * 16, 4), dtype=np.uint8)
+        csheet = np.zeros((16, 4 * 16, 4), dtype=np.uint8)
         for facing in range(4):
             base = facing * 4
             hsheet[0:8, facing * 16 : facing * 16 + 8] = v.decode_tile(0x8000 + (base + 0) * 16, 0xE4, True)
             hsheet[8:16, facing * 16 : facing * 16 + 8] = v.decode_tile(0x8000 + (base + 1) * 16, 0xE4, True)
             hsheet[0:8, facing * 16 + 8 : facing * 16 + 16] = v.decode_tile(0x8000 + (base + 2) * 16, 0xE4, True)
             hsheet[8:16, facing * 16 + 8 : facing * 16 + 16] = v.decode_tile(0x8000 + (base + 3) * 16, 0xE4, True)
+            cbase = 0x30 + base
+            csheet[0:8, facing * 16 : facing * 16 + 8] = v.decode_tile(0x8000 + (cbase + 0) * 16, 0xE4, True)
+            csheet[8:16, facing * 16 : facing * 16 + 8] = v.decode_tile(0x8000 + (cbase + 1) * 16, 0xE4, True)
+            csheet[0:8, facing * 16 + 8 : facing * 16 + 16] = v.decode_tile(0x8000 + (cbase + 2) * 16, 0xE4, True)
+            csheet[8:16, facing * 16 + 8 : facing * 16 + 16] = v.decode_tile(0x8000 + (cbase + 3) * 16, 0xE4, True)
         Image.fromarray(hsheet, mode="RGBA").save(ASSETS_OUT / f"hero_{avatar}.png")
+        Image.fromarray(csheet, mode="RGBA").save(ASSETS_OUT / f"hero_{avatar}_cloak.png")
+
+        # Collapse death pose ($64/$66)
+        dsheet = np.zeros((16, 16, 4), dtype=np.uint8)
+        dsheet[0:8, 0:8] = v.decode_tile(0x8000 + 0x64 * 16, 0xE4, True)
+        dsheet[8:16, 0:8] = v.decode_tile(0x8000 + 0x65 * 16, 0xE4, True)
+        dsheet[0:8, 8:16] = v.decode_tile(0x8000 + 0x66 * 16, 0xE4, True)
+        dsheet[8:16, 8:16] = v.decode_tile(0x8000 + 0x67 * 16, 0xE4, True)
+        Image.fromarray(dsheet, mode="RGBA").save(ASSETS_OUT / f"hero_{avatar}_death.png")
 
     # 8. All 31 Item Icons (Bank 6 $5011) into 32x16x16 strip (slot 0 = closed chest)
     b6 = banks[6]
@@ -459,28 +637,46 @@ def extract_all_assets(assets_override: Path | None) -> None:
             item_strip[8:16, iid * 16 + 8 : iid * 16 + 16] = decode_2bpp_tile_bytes(tdata, 3, 0xE4, False)
     Image.fromarray(item_strip, mode="RGBA").save(ASSETS_OUT / "item_icons.png")
 
-    # 9. All 26 Monster Classes (class_id 2..27), 2 idle frames each in exact dimensions
-    # Bank 2 $5EA2 (6B stat rec: anim_state, anim_mask, ...), $4A12 (tile count),
-    # $4A2A (gfx ptr table), $5FB2 (metasprite ptr table, 5B/cell: dr, dc, lt, rt, attr)
+    # 9. All 26 Monster Classes (class_id 2..27) — EXACT Bank 2 $5EA2 + FP[28] + $4A2A + $5FB2!
+    # Exact Bank 1 $7931 footprint table matching c_src/dungeon_common.h:
+    #   1 = 1x1, 2 = 1x2 (w=2, h=1), 3 = 2x1 (w=1, h=2), 4 = 2x2 (w=2, h=2).
+    FP_TABLE = (
+        0, 1, 1, 1, 1, 1, 1, 1,
+        1, 2, 1, 3, 4, 3, 4, 4,
+        4, 4, 2, 1, 1, 1, 1, 1,
+        1, 1, 2, 4,
+    )
     mon_meta: dict[str, dict] = {}
     mon_frames: list[tuple[int, int, np.ndarray]] = []
     max_h = 32
     cur_x = 0
     for cid in range(2, 28):
-        soff = (0x5EA2 - 0x4000) + (cid - 2) * 6
-        anim_base = b2[soff]
+        # Exact combat_monsters.c:148: rec_addr = 0x5EA2 + cid * 6 (NOT cid - 2!)
+        soff = (0x5EA2 - 0x4000) + cid * 6
+        anim_base = b2[soff] & 0x7F
         anim_mask = b2[soff + 1]
-        fp = b2[(0x5F7C - 0x4000) + (cid - 2)]
+        fp = FP_TABLE[cid]
         w_cells = 2 if fp in (2, 4) else 1
         h_cells = 2 if fp in (3, 4) else 1
         parts = w_cells * h_cells
         goff = (0x4A2A - 0x4000) + cid * 2
         gaddr = b2[goff] | (b2[goff + 1] << 8)
         gbase = gaddr - 0x4000
+        tcnt = b2[(0x4A12 - 0x4000) + cid]
 
-        frame_rects = []
-        for f_idx in range(2):
-            aidx = anim_base if f_idx == 0 else (anim_base ^ anim_mask)
+        # Collect all valid anim_idx states this monster class can legally enter:
+        #   - idle pair: anim_base and anim_base ^ anim_mask
+        #   - directional flip pair (combat_monsters.c:823): (anim_base ^ 1) and ((anim_base ^ 1) ^ anim_mask)
+        #   - Mimic (cid == 25): sleeping (6) + awake (4, 5)
+        anim_indices = {anim_base, anim_base ^ anim_mask}
+        if cid in (7, 11, 14, 18, 24):
+            anim_indices.add(anim_base ^ 1)
+            anim_indices.add((anim_base ^ 1) ^ anim_mask)
+        if cid == 25:
+            anim_indices.update((4, 5, 6))
+
+        poses: dict[str, dict] = {}
+        for aidx in sorted(anim_indices):
             moff = (0x5FB2 - 0x4000) + aidx * 2
             maddr = b2[moff] | (b2[moff + 1] << 8)
             rbase = maddr - 0x4000
@@ -494,6 +690,8 @@ def extract_all_assets(assets_override: Path | None) -> None:
                 attr = b2[rbase + p * 5 + 4]
                 pal = 0xD0 if (attr & 0x10) else 0xE4
                 for half, trel in enumerate((lt, rt)):
+                    if trel + 1 >= tcnt:
+                        continue
                     t_top = decode_2bpp_tile_bytes(b2[gbase:], trel, pal, True)
                     t_bot = decode_2bpp_tile_bytes(b2[gbase:], trel + 1, pal, True)
                     pair = np.vstack([t_top, t_bot])
@@ -507,9 +705,15 @@ def extract_all_assets(assets_override: Path | None) -> None:
                         mask = pair[:, :, 3] > 0
                         canvas[yy : yy + 16, xx : xx + 8][mask] = pair[mask]
             mon_frames.append((cur_x, pw, canvas))
-            frame_rects.append({"x": cur_x, "y": 0, "w": pw, "h": ph})
+            poses[str(aidx)] = {"x": cur_x, "y": 0, "w": pw, "h": ph}
             cur_x += pw
-        mon_meta[str(cid)] = {"w": w_cells, "h": h_cells, "frames": frame_rects}
+        mon_meta[str(cid)] = {
+            "w": w_cells,
+            "h": h_cells,
+            "base": anim_base,
+            "mask": anim_mask,
+            "poses": poses,
+        }
 
     atlas = np.zeros((max_h, cur_x, 4), dtype=np.uint8)
     for fx, pw, cimg in mon_frames:
