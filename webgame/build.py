@@ -536,6 +536,19 @@ def extract_all_assets(assets_override: Path | None) -> None:
             eye_sheet[8:16, fi * 16 + 8 : fi * 16 + 16] = v.decode_tile(0x8000 + (base_t + 3) * 16, 0xE4, True)
         save_webp(Image.fromarray(eye_sheet, mode="RGBA"), ASSETS_OUT / f"char_eyes_{av}.webp")
 
+        # 7 POPUP_STAT 6-sprite animated reactions x 2 phases (Bank 3 $7D7F / $7E05 -> 448x32)
+        react_sheet = np.zeros((32, 14 * 32, 4), dtype=np.uint8)
+        b3_r = banks[3]
+        for rk in range(7):
+            for ph, tbl_a in enumerate((0x7D7F, 0x7E05)):
+                rec_a = v._u16(3, tbl_a + rk * 2)
+                oam_r = b3_r[rec_a - 0x4000 : rec_a - 0x4000 + 24]
+                cell = np.zeros((32, 32, 4), dtype=np.uint8)
+                v.composite_oam_8x16(cell, oam_r, obp0=0xE4, obp1=0xD0, ox=108, oy=20)
+                idx_r = rk * 2 + ph
+                react_sheet[:, idx_r * 32 : (idx_r + 1) * 32] = cell
+        save_webp(Image.fromarray(react_sheet, mode="RGBA"), ASSETS_OUT / f"char_react_{av}.webp")
+
     # Name Entry Screen BG (Bank 2 $4491 + $4933)
     v.clear()
     v.copy_raw(5, 0x8600, 0x5CF0, 0x100)
@@ -856,6 +869,198 @@ def extract_all_assets(assets_override: Path | None) -> None:
         fog_sheet[8:16, fi * 16 : fi * 16 + 8] = t
         fog_sheet[8:16, fi * 16 + 8 : fi * 16 + 16] = t
     save_webp(Image.fromarray(fog_sheet, mode="RGBA"), ASSETS_OUT / "anim_fog.webp")
+
+    # 7h. Authentic 30 Hz Animated Dungeon BG Tiles per Theme (Water, Lava, Flickering Torches/Crystals)
+    # 5 animated metatile IDs [0x13, 0x18, 0x19, 0x1A, 0x1B] x 8 frames x 4 themes = 80x512 strip
+    ANIM_MIDS = (0x13, 0x18, 0x19, 0x1A, 0x1B)
+    PULSE_OFF = (0x00, 0x10, 0x00, 0x10, 0x00, 0x10, 0x20, 0x10)
+    theme_anim_sheet = np.zeros((4 * 8 * 16, len(ANIM_MIDS) * 16, 4), dtype=np.uint8)
+    b7 = banks[7]
+
+    def load_b7_d700(mode_id: int) -> bytes:
+        poff = (0x7CEF - 0x4000) + (mode_id << 1)
+        src_a = b7[poff] | (b7[poff + 1] << 8)
+        raw, _ = ga.decompress_rle(b7, src_a - 0x4000)
+        return raw
+
+    for tid in range(4):
+        v.clear()
+        v.exec_cmd_stream(6, 0x400B)
+        v.exec_cmd_stream(6, 0x4AB5)
+        v.exec_cmd_stream(5, 0x4018)
+        v.exec_cmd_stream(5, 0x4038)
+        v.exec_cmd_stream(5, theme_cmds[tid])
+        base_vram = bytes(v.vram)
+        tp_off = (0x63E0 - 0x4000) + tid * 2
+        theme_ptr = b2[tp_off] | (b2[tp_off + 1] << 8)
+        # Pre-load Bank 7 animation streams used in this theme
+        if tid == 0:
+            d_w, d_l, d_t = load_b7_d700(1), load_b7_d700(5), load_b7_d700(6)
+        elif tid == 1:
+            d_w, d_t = load_b7_d700(2), load_b7_d700(7)
+        elif tid == 2:
+            d_l, d_t = load_b7_d700(4), load_b7_d700(8)
+        else:
+            d_l, d_t = load_b7_d700(3), load_b7_d700(9)
+            rot_9400 = bytearray(base_vram[0x1400:0x1410])
+
+        for fi in range(8):
+            v.vram[:] = base_vram
+            if tid == 0:
+                wo = ((-fi) & 7) << 1
+                v.write(0x9310, d_w[wo : wo + 16])
+                v.write(0x9320, d_w[0x20 + wo : 0x30 + wo])
+                lo = fi << 4
+                v.write(0x9400, d_l[lo : lo + 16])
+                v.write(0x9410, d_l[0x80 + lo : 0x90 + lo])
+                to = PULSE_OFF[fi]
+                v.write(0x9480, d_t[to : to + 16])
+            elif tid == 1:
+                wo = ((-fi) & 7) << 1
+                v.write(0x9290, d_w[wo : wo + 16])
+                v.write(0x92A0, d_w[0x20 + wo : 0x30 + wo])
+                to = PULSE_OFF[fi]
+                v.write(0x9310, d_t[to : to + 16])
+            elif tid == 2:
+                lo = (fi & 3) << 4
+                v.write(0x93F0, d_l[lo : lo + 16])
+                to = PULSE_OFF[fi]
+                v.write(0x94F0, d_t[to : to + 16])
+            else:
+                lo = (fi & 3) << 4
+                v.write(0x93F0, d_l[lo : lo + 16])
+                if fi > 0:
+                    for k in range(16):
+                        rot_9400[k] = ((rot_9400[k] << 1) | (rot_9400[k] >> 7)) & 0xFF
+                v.write(0x9400, bytes(rot_9400))
+                to = PULSE_OFF[fi]
+                v.write(0x9500, d_t[to : to + 16])
+
+            y0 = (tid * 8 + fi) * 16
+            for mi, mid in enumerate(ANIM_MIDS):
+                qoff = (theme_ptr - 0x4000) + mid * 4
+                q = (b2[qoff], b2[qoff + 1], b2[qoff + 2], b2[qoff + 3])
+                theme_anim_sheet[y0 : y0 + 16, mi * 16 : (mi + 1) * 16] = v.render_metatile(q, 0xE4)
+    save_webp(Image.fromarray(theme_anim_sheet, mode="RGBA"), ASSETS_OUT / "theme_anim.webp")
+
+    # 7i. Authentic Dungeon OAM Sprites (Overhead Bubbles, 4-Corner Brackets, Dark Eyes, Combat/Spell VFX, HUD Icons)
+    v.clear()
+    v.exec_cmd_stream(6, 0x400B)
+    v.exec_cmd_stream(6, 0x4AB5)
+    v.exec_cmd_stream(5, 0x4018)
+    v.exec_cmd_stream(5, 0x4038)
+    hud_rle_addr = v._u16(5, 0x4054 + 2)
+    v.decompress_rle(5, 0x8800, hud_rle_addr)
+
+    def decode_16x16_oam(vram_obj: GbVram, base_t: int, pal: int = 0xD0, trans: bool = True) -> np.ndarray:
+        out = np.zeros((16, 16, 4), dtype=np.uint8)
+        out[0:8, 0:8]   = vram_obj.decode_tile(0x8000 + (base_t + 0) * 16, pal, trans)
+        out[8:16, 0:8]  = vram_obj.decode_tile(0x8000 + (base_t + 1) * 16, pal, trans)
+        out[0:8, 8:16]  = vram_obj.decode_tile(0x8000 + (base_t + 2) * 16, pal, trans)
+        out[8:16, 8:16] = vram_obj.decode_tile(0x8000 + (base_t + 3) * 16, pal, trans)
+        return out
+
+    # Overhead speech bubbles (96x16): 0=secret(?), 1=trap(!!), 2=crack(jump), 3=orb, 4=sword, 5=shield
+    bubbles = np.zeros((16, 6 * 16, 4), dtype=np.uint8)
+    for bi, bt in enumerate((0x42, 0x56, 0x5A)):
+        bubbles[:, bi * 16 : (bi + 1) * 16] = decode_16x16_oam(v, bt, 0xD0, True)
+    v_orb = GbVram(banks)
+    v_orb.exec_cmd_stream(5, 0x4076)
+    for bi, bt in enumerate((0x70, 0x74, 0x78)):
+        bubbles[:, (3 + bi) * 16 : (4 + bi) * 16] = decode_16x16_oam(v_orb, bt, 0xD0, True)
+    save_webp(Image.fromarray(bubbles, mode="RGBA"), ASSETS_OUT / "dungeon_bubbles.webp")
+
+    # 4-Corner Target / Aim / Monster-Windup Brackets (64x16 = 8 x 8x16: 4 dark 0x2C + 4 light 0x2E)
+    brackets = np.zeros((16, 8 * 8, 4), dtype=np.uint8)
+    for pi, (bt, pal) in enumerate(((0x2C, 0xE4), (0x2E, 0xD0))):
+        spr = np.vstack([
+            v.decode_tile(0x8000 + bt * 16, pal, True),
+            v.decode_tile(0x8000 + (bt + 1) * 16, pal, True),
+        ])
+        for ci, flip_m in enumerate((0, 1, 2, 3)):  # 0=TL, 1=TR(H), 2=BL(V), 3=BR(HV)
+            s = spr.copy()
+            if flip_m & 1:
+                s = s[:, ::-1, :]
+            if flip_m & 2:
+                s = s[::-1, :, :]
+            x0 = (pi * 4 + ci) * 8
+            brackets[:, x0 : x0 + 8] = s
+    save_webp(Image.fromarray(brackets, mode="RGBA"), ASSETS_OUT / "dungeon_brackets.webp")
+
+    # Dark-room Glowing Monster Eyes (144x16 = 9 exact DARK_EYE_OAM_0..3 cell entries)
+    dark_eye_defs = (
+        (0x8C, 0x10, 0x8C, 0x30),  # 0: 1x1 center
+        (0x4A, 0x10, 0x4A, 0x30),  # 1: 1x2 bottom
+        (0x48, 0x10, 0x48, 0x30),  # 2: 1x2 top
+        (0x8C, 0x30, 0x46, 0x00),  # 3: 2x1 right
+        (0x46, 0x00, 0x8C, 0x10),  # 4: 2x1 left
+        (0x4A, 0x30, 0x46, 0x00),  # 5: 2x2 bottom-right
+        (0x46, 0x00, 0x4A, 0x10),  # 6: 2x2 bottom-left
+        (0x48, 0x30, 0x46, 0x00),  # 7: 2x2 top-right
+        (0x46, 0x00, 0x48, 0x10),  # 8: 2x2 top-left
+    )
+    dark_eyes = np.zeros((16, 9 * 16, 4), dtype=np.uint8)
+    for ei, (lt, la, rt, ra) in enumerate(dark_eye_defs):
+        cell = np.zeros((16, 16, 4), dtype=np.uint8)
+        oam_e = bytes([16, 8, lt, la, 16, 16, rt, ra])
+        v.composite_oam_8x16(cell, oam_e, obp0=0xE4, obp1=0xD0, ox=0, oy=0)
+        dark_eyes[:, ei * 16 : (ei + 1) * 16] = cell
+    save_webp(Image.fromarray(dark_eyes, mode="RGBA"), ASSETS_OUT / "dark_eyes.webp")
+
+    # Melee Sword Slash (32x16: normal + H-flipped crit)
+    slash_s = np.zeros((16, 32, 4), dtype=np.uint8)
+    sl0 = decode_16x16_oam(v, 0x28, 0xD0, True)
+    slash_s[:, 0:16] = sl0
+    slash_s[:, 16:32] = sl0[:, ::-1, :]
+    save_webp(Image.fromarray(slash_s, mode="RGBA"), ASSETS_OUT / "vfx_slash.webp")
+
+    # Bottom HUD Status Icons (48x16: 0=hero face 0x8E, 1=monster turn 0x92, 2=poison skull 0x96)
+    hud_ic = np.zeros((16, 3 * 16, 4), dtype=np.uint8)
+    for hi, ht in enumerate((0x8E, 0x92, 0x96)):
+        hud_ic[:, hi * 16 : (hi + 1) * 16] = decode_16x16_oam(v, ht, 0xE4, False)
+    save_webp(Image.fromarray(hud_ic, mode="RGBA"), ASSETS_OUT / "hud_icons.webp")
+
+    # Fire Spell Roaring Flame (32x32: normal + H-flipped 16x32 from Bank 5 $405E)
+    v_fx = GbVram(banks)
+    v_fx.exec_cmd_stream(5, 0x405E)
+    fire_s = np.zeros((32, 32, 4), dtype=np.uint8)
+    f0 = np.vstack([decode_16x16_oam(v_fx, 0x70, 0xD0, True), decode_16x16_oam(v_fx, 0x74, 0xD0, True)])
+    fire_s[:, 0:16] = f0
+    fire_s[:, 16:32] = f0[:, ::-1, :]
+    save_webp(Image.fromarray(fire_s, mode="RGBA"), ASSETS_OUT / "vfx_fire.webp")
+
+    # Faigaa 10-Sprite 2x2 Inferno (64x48: normal + H-flipped 32x48 from Bank 5 $4070)
+    v_fx.clear()
+    v_fx.exec_cmd_stream(5, 0x4070)
+    faigaa_spr = (
+        (0, 8, 0x70, 0x10), (0, 16, 0x72, 0x10),
+        (16, 0, 0x74, 0x10), (16, 8, 0x76, 0x10), (16, 16, 0x78, 0x10), (16, 24, 0x74, 0x30),
+        (32, 0, 0x7A, 0x10), (32, 8, 0x7C, 0x10), (32, 16, 0x7C, 0x30), (32, 24, 0x7A, 0x30),
+    )
+    oam_fg = bytearray()
+    for dy, dx, st, sa in faigaa_spr:
+        oam_fg.extend((16 + dy, 8 + dx, st, sa))
+    fg0 = np.zeros((48, 32, 4), dtype=np.uint8)
+    v_fx.composite_oam_8x16(fg0, bytes(oam_fg), obp0=0xE4, obp1=0xD0, ox=0, oy=0)
+    faigaa_s = np.zeros((48, 64, 4), dtype=np.uint8)
+    faigaa_s[:, 0:32] = fg0
+    faigaa_s[:, 32:64] = fg0[:, ::-1, :]
+    save_webp(Image.fromarray(faigaa_s, mode="RGBA"), ASSETS_OUT / "vfx_faigaa.webp")
+
+    # Change Cloud Poof (0..1) & Fairy/Monster Vanish Starburst (2..5) (96x16)
+    poof_s = np.zeros((16, 6 * 16, 4), dtype=np.uint8)
+    v_fx.clear()
+    v_fx.exec_cmd_stream(5, 0x4064)
+    poof_s[:, 0:16] = decode_16x16_oam(v_fx, 0x74, 0xD0, True)
+    poof_s[:, 16:32] = decode_16x16_oam(v_fx, 0x70, 0xD0, True)
+    v_fx.clear()
+    v_fx.exec_cmd_stream(5, 0x406A)
+    for fi, pt in enumerate((0x76, 0x74, 0x72, 0x70)):
+        cell = np.zeros((16, 16, 4), dtype=np.uint8)
+        oam_p = bytes([16, 8, pt, 0x10, 16, 16, pt, 0x30])
+        v_fx.composite_oam_8x16(cell, oam_p, obp0=0xE4, obp1=0xD0, ox=0, oy=0)
+        poof_s[:, (2 + fi) * 16 : (3 + fi) * 16] = cell
+    save_webp(Image.fromarray(poof_s, mode="RGBA"), ASSETS_OUT / "vfx_poof.webp")
 
     # 8. All 31 Item Icons (Bank 6 $5011) into 32x16x16 strip (slot 0 = closed chest)
     b6 = banks[6]

@@ -208,6 +208,17 @@ const CERT_GM_FRAMES = [1, 1, 2, 1, 0, 2, 0, 0];
 /* Exact Bank 1 $415B Boulder 8-entry screen-shake offsets */
 const BOULDER_SHAKE = [[-1, -2], [1, 2], [-2, 1], [2, -1], [-1, 2], [-1, -2], [1, 2], [1, -2]];
 
+/* Exact Bank 1 $59DD Fire / Faigaa vertical jitter offsets */
+const FIRE_Y_JITTER = [-2, 1, -1, 2];
+
+/* Animated metatile ID -> column slot (0..4) in theme_anim.webp per theme (0..3) */
+const THEME_ANIM_SLOT = [
+  { 0x13: 0, 0x18: 1, 0x19: 2, 0x1A: 3, 0x1B: 4 }, // Theme 0 (Monster): water, torch, lava
+  { 0x13: 0, 0x18: 1 },                             // Theme 1 (Gold): water, torch
+  { 0x18: 1, 0x19: 2, 0x1A: 3, 0x1B: 4 },           // Theme 2 (Orb): torch, magma
+  { 0x18: 1, 0x19: 2, 0x1A: 3, 0x1B: 4 },           // Theme 3 (Fairy): torch, stream
+];
+
 /* Exact Bank 3 $6F4C settled Q4 Fairy screen (x, y) positions for counts 1..9 */
 const QC_Q4_FAIRY_START = [0, 1, 3, 6, 10, 15, 21, 28, 36];
 const QC_Q4_FAIRY_POS = [
@@ -691,12 +702,12 @@ function dispatchStepEffects(prev, next, inputBits) {
 
     if (isFire) {
       apu.play(SND.SFX_FIRE);
-      addVfx({ kind: "fire", x: prev.cursor_col * 16 + 8, y: prev.cursor_row * 16 + 8, duration: 24 });
+      addVfx({ kind: "fire", x: prev.cursor_col * 16 + 8, y: prev.cursor_row * 16 + 8, duration: 32 });
     } else if (isFaigaa) {
       apu.play(SND.SFX_FAIGAA);
-      addVfx({ kind: "faigaa", x: prev.cursor_col * 16 + 16, y: prev.cursor_row * 16 + 16, duration: 28 });
+      addVfx({ kind: "faigaa", x: prev.cursor_col * 16 + 16, y: prev.cursor_row * 16 + 16, duration: 40 });
     } else {
-      addVfx({ kind: "slash", x: tx, y: ty, duration: 16 });
+      addVfx({ kind: "slash", x: tx, y: ty, crit: killed || dmg >= 8, duration: 18 });
       if (!killed) apu.playPlayerHit(dmg);
     }
 
@@ -731,8 +742,8 @@ function dispatchStepEffects(prev, next, inputBits) {
     const hx = next.player_col * 16 + 8;
     const hy = next.player_row * 16 + 8;
 
-    // 4-corner blinking monster windup reticule around player + swing SFX
-    addVfx({ kind: "reticule", x: hx, y: hy, duration: 14, delay: monRetalDelay });
+    // 4-corner blinking Konami monster windup reticule around player + swing SFX
+    addVfx({ kind: "reticule", x: hx, y: hy, col: next.player_col, row: next.player_row, duration: 16, delay: monRetalDelay });
     if (monRetalDelay > 0) {
       apu.playDelayed(SND.SFX_MONSTER_SWING, Math.round(monRetalDelay * 0.7));
     } else {
@@ -814,8 +825,14 @@ function dispatchStepEffects(prev, next, inputBits) {
         break;
       case ITEM.CHANGE:
         apu.play(SND.SFX_CHANGE);
-        addVfx({ kind: "sparkle", x: tx, y: ty, duration: 26 });
-        logEvent("Transformed monster!");
+        if (next.mons.length > 0) {
+          for (const m of next.mons) {
+            addVfx({ kind: "change", x: m.col * 16 + m.width * 8, y: m.row * 16 + m.height * 8, duration: 28 });
+          }
+        } else {
+          addVfx({ kind: "change", x: hx, y: hy, duration: 28 });
+        }
+        logEvent("Transformed monsters!");
         break;
       case ITEM.STAIRS:
         apu.play(SND.SFX_STAIRS_ITEM);
@@ -828,18 +845,18 @@ function dispatchStepEffects(prev, next, inputBits) {
         break;
       case ITEM.KEY:
         apu.play(SND.SFX_FAIRY_UNLOCK);
-        addVfx({ kind: "sparkle", x: tx, y: ty, duration: 26 });
+        addVfx({ kind: "dissolve", x: tx, y: ty, duration: 26 });
         break;
       case ITEM.FIRE:
         if (!playerAtk) {
           apu.play(SND.SFX_FIRE);
-          addVfx({ kind: "fire", x: tx, y: ty, duration: 24 });
+          addVfx({ kind: "fire", x: tx, y: ty, duration: 32 });
         }
         break;
       case ITEM.FAIGAA:
         if (!playerAtk) {
           apu.play(SND.SFX_FAIGAA);
-          addVfx({ kind: "faigaa", x: tx + 8, y: ty + 8, duration: 28 });
+          addVfx({ kind: "faigaa", x: tx + 8, y: ty + 8, duration: 40 });
         }
         break;
       case ITEM.ORB: {
@@ -1924,21 +1941,11 @@ function renderScene(snap) {
       return;
     }
     if (snap.popup_kind === 3) {
-      renderAuthenticCharSheet(snap);
-      drawTextOutlined("STAT UP!", 80, 128);
+      renderAuthenticCharSheet(snap, true);
       return;
     }
-    // Orb Scan popup (kind 4)
+    // Orb Scan popup (kind 4): stay on live dungeon room with authentic GB overhead speech bubble!
     renderDungeonRoom(snap);
-    drawBox(12, 42, 136, 56);
-    drawText("ORB SCAN", 54, 50, 0);
-    const scanMsg =
-      snap.last_orb_scan_result === 7 ? "ORB ON THIS FLOOR!"
-      : snap.last_orb_scan_result === 8 ? "SWORD ON FLOOR!"
-      : snap.last_orb_scan_result === 9 ? "SHIELD ON FLOOR!"
-      : "NOTHING FOUND...";
-    drawText(scanMsg, Math.max(18, Math.floor(80 - scanMsg.length * 3)), 66, 0);
-    drawText("PRESS A/B", 52, 82, 85);
     return;
   }
 
@@ -2101,13 +2108,21 @@ function renderCrestShrine(snap) {
   octx.drawImage(A.hand_cursor, state.certCursor === 0 ? 24 : 88, 120);
 }
 
-function renderAuthenticCharSheet(snap) {
+function renderAuthenticCharSheet(snap, isStatPopup = false) {
   const A = state.assets;
   const av = snap.avatar & 1;
   octx.drawImage(av === 0 ? A.char_sheet_bg_0 : A.char_sheet_bg_1, 0, 0);
-  // Animated 4-frame hero portrait at exact OAM (Y=0x2C-16=28, X=0x7C-8=116)
-  const eyeF = (state.frame >> 5) & 3;
-  octx.drawImage(av === 0 ? A.char_eyes_0 : A.char_eyes_1, eyeF * 16, 0, 16, 16, 116, 28, 16, 16);
+  if (isStatPopup) {
+    // Authentic Bank 3 $7D7F/$7E05 6-sprite animated chibi reaction inside top-right portrait frame!
+    const kind = Math.min(6, snap.stat_popup_kind || 0);
+    const phase = (kind === 6) ? ((state.frame >> 4) & 1) : ((state.frame >> 3) & 1);
+    const rIdx = kind * 2 + phase;
+    octx.drawImage(av === 0 ? A.char_react_0 : A.char_react_1, rIdx * 32, 0, 32, 32, 108, 20, 32, 32);
+  } else {
+    // Animated 4-frame resting hero portrait at exact OAM (Y=0x2C-16=28, X=0x7C-8=116)
+    const eyeF = (state.frame >> 5) & 3;
+    octx.drawImage(av === 0 ? A.char_eyes_0 : A.char_eyes_1, eyeF * 16, 0, 16, 16, 116, 28, 16, 16);
+  }
   // Player name at exact OAM (Y=0x20-16=16, X=0x18-8=16)
   drawText(decodeCharmapName(snap.name), 16, 20, 0);
   // Exact Bank 3 $7D27 stat coordinates (screen px)
@@ -2167,9 +2182,26 @@ function renderAuthenticItemMenu(snap) {
   }
 }
 
+function drawKonamiBrackets(col, row, wCells, hCells, altLight) {
+  const A = state.assets;
+  if (!A.dungeon_brackets) return;
+  const x = col * 16;
+  const y = row * 16;
+  const dxR = (wCells >= 2) ? 24 : 8;
+  const dyB = (hCells >= 2) ? 24 : 8;
+  const base = altLight ? 4 : 0;
+  octx.drawImage(A.dungeon_brackets, (base + 0) * 8, 0, 8, 16, x,       y - 8,   8, 16);
+  octx.drawImage(A.dungeon_brackets, (base + 1) * 8, 0, 8, 16, x + dxR, y - 8,   8, 16);
+  octx.drawImage(A.dungeon_brackets, (base + 2) * 8, 0, 8, 16, x,       y + dyB, 8, 16);
+  octx.drawImage(A.dungeon_brackets, (base + 3) * 8, 0, 8, 16, x + dxR, y + dyB, 8, 16);
+}
+
 function renderDungeonRoom(snap, opts = {}) {
   const A = state.assets;
-  const themeImg = A.themes[snap.theme_id & 3];
+  const themeId = snap.theme_id & 3;
+  const themeImg = A.themes[themeId];
+  const animSlots = THEME_ANIM_SLOT[themeId];
+  const animFrame = (state.frame >> 3) & 7;
   const blink = (state.frame >> 4) & 1;
   const fogFrame = (state.frame >> 3) & 3;
 
@@ -2184,7 +2216,7 @@ function renderDungeonRoom(snap, opts = {}) {
     octx.translate(sx, 0);
   }
 
-  // 1. 10x8 Room Metatiles (160x128) with animated dark fog ($7F8F) & Lamplit spiral reveal!
+  // 1. 10x8 Room Metatiles (160x128) with animated dark fog ($7F8F), water/lava/torches & Lamplit spiral reveal!
   for (let r = 0; r < 8; r++) {
     for (let c = 0; c < 10; c++) {
       const idx = r * 10 + c;
@@ -2209,26 +2241,54 @@ function renderDungeonRoom(snap, opts = {}) {
         octx.drawImage(A.floor_overlays, grp * 16, 0, 16, 16, dx, dy, 16, 16);
       } else {
         const tid = Math.min(41, raw & 0x7F);
-        octx.drawImage(themeImg, tid * 16, 0, 16, 16, dx, dy, 16, 16);
+        const aSlot = animSlots[tid];
+        if (aSlot !== undefined && A.theme_anim) {
+          octx.drawImage(A.theme_anim, aSlot * 16, (themeId * 8 + animFrame) * 16, 16, 16, dx, dy, 16, 16);
+        } else {
+          octx.drawImage(themeImg, tid * 16, 0, 16, 16, dx, dy, 16, 16);
+        }
       }
     }
   }
 
-  // 2. Active-Room Monsters (100% EXACT anim_state ^ anim_mask @ 32-frame toggle!)
+  // 2. Active-Room Monsters (100% EXACT anim_state ^ anim_mask @ 32f + authentic glowing dark eyes!)
   for (const m of snap.mons) {
-    const cellIdx = m.row * 10 + m.col;
-    if (snap.dark_mask[cellIdx]) {
-      if ((state.frame & 0x20) === 0) {
-        octx.fillStyle = "rgb(255,255,255)";
-        octx.fillRect(m.col * 16 + 4, m.row * 16 + 6, 2, 2);
-        octx.fillRect(m.col * 16 + 10, m.row * 16 + 6, 2, 2);
+    const mw = m.width || 1;
+    const mh = m.height || 1;
+    let anyLit = false;
+    let anyDark = false;
+    for (let dr = 0; dr < mh; dr++) {
+      for (let dc = 0; dc < mw; dc++) {
+        const rr = m.row + dr;
+        const cc = m.col + dc;
+        if (rr < 8 && cc < 10 && snap.dark_mask[rr * 10 + cc]) anyDark = true;
+        else anyLit = true;
       }
-      continue;
     }
     const isShaking = state.shakeMonTimer > 0 && m.slot_index === state.shakeMonSlot;
     if (isShaking && (state.shakeMonTimer & 2)) continue;
     const sx = isShaking ? ((state.shakeMonTimer & 1) ? 2 : -2) : 0;
-    drawMonster(m, sx);
+
+    if (anyLit) {
+      drawMonster(m, sx);
+    }
+    if (anyDark && A.dark_eyes) {
+      for (let dr = 0; dr < mh; dr++) {
+        for (let dc = 0; dc < mw; dc++) {
+          const rr = m.row + dr;
+          const cc = m.col + dc;
+          if (rr >= 8 || cc >= 10 || !snap.dark_mask[rr * 10 + cc]) continue;
+          if (anyLit) {
+            octx.drawImage(A.anim_fog, fogFrame * 16, 0, 16, 16, cc * 16, rr * 16, 16, 16);
+          }
+          let eyeIdx = 0;
+          if (mw === 1 && mh === 2) eyeIdx = (dr === 0) ? 2 : 1;
+          else if (mw === 2 && mh === 1) eyeIdx = (dc === 0) ? 4 : 3;
+          else if (mw === 2 && mh === 2) eyeIdx = (dr === 0) ? (dc === 0 ? 8 : 7) : (dc === 0 ? 6 : 5);
+          octx.drawImage(A.dark_eyes, eyeIdx * 16, 0, 16, 16, cc * 16 + sx, rr * 16, 16, 16);
+        }
+      }
+    }
   }
 
   // Ghost of just-killed monster flashing before dissolve
@@ -2269,6 +2329,25 @@ function renderDungeonRoom(snap, opts = {}) {
         // Exact GB hole/lava sink: shift hero DOWN by sinkPx while clipping bottom rows at tile edge!
         octx.drawImage(heroImg, hFace * 16, 0, 16, hClip, hx, hy + sinkPx, 16, hClip);
       }
+
+      // 3a. Authentic Konami Overhead Speech Bubbles above Hero (c_src/anim_gb.c:476-501)!
+      // Orb Scan Result (Orb=3, Sword=4, Shield=5) or Exploration Warning (Crack=2 > Trap=1 > Secret=0)
+      if (!opts.sinkFrac && !opts.heroOverride && A.dungeon_bubbles) {
+        let bubbleIdx = -1;
+        if (snap.substate === SUB.POPUP && snap.popup_kind === 4) {
+          if (snap.last_orb_scan_result === 7) bubbleIdx = 3;
+          else if (snap.last_orb_scan_result === 8) bubbleIdx = 4;
+          else if (snap.last_orb_scan_result === 9) bubbleIdx = 5;
+        } else if (snap.substate === SUB.EXPLORE && snap.warning_flags !== 0 && hRow >= 1) {
+          if (snap.warning_flags & 4) bubbleIdx = 2;       // WORLD_WARN_CRACK_AHEAD
+          else if (snap.warning_flags & 2) bubbleIdx = 1;  // WORLD_WARN_TRAP_FLOOR (!!)
+          else if (snap.warning_flags & 1) bubbleIdx = 0;  // WORLD_WARN_SECRET_NEAR (?)
+        }
+        if (bubbleIdx >= 0) {
+          const by = hRow >= 1 ? (hy - 16) : (hy + 16);
+          octx.drawImage(A.dungeon_bubbles, bubbleIdx * 16, 0, 16, 16, hx, by, 16, 16);
+        }
+      }
     }
   }
 
@@ -2283,12 +2362,25 @@ function renderDungeonRoom(snap, opts = {}) {
     octx.drawImage(A.qc_props, (2 + flap) * 16, 0, 16, 16, fx, fy, 16, 16);
   }
 
-  // 4. Target / Aim Cursor Brackets
+  // 4. Authentic 4-Corner Konami Target / Aim Cursor Brackets (full multi-cell monster footprint!)
   if (snap.substate === SUB.TARGET_ADJ || snap.substate === SUB.AIM_CURSOR || snap.substate === SUB.ADJ_ITEM) {
-    octx.strokeStyle = blink ? "rgb(0,0,0)" : "rgb(255,255,255)";
-    octx.lineWidth = 2;
-    const sz = (snap.substate === SUB.AIM_CURSOR && snap.pending_item_id === ITEM.FAIGAA) ? 32 : 16;
-    octx.strokeRect(snap.cursor_col * 16 + 1, snap.cursor_row * 16 + 1, sz - 2, sz - 2);
+    let bCol = snap.cursor_col;
+    let bRow = snap.cursor_row;
+    let bW = 1;
+    let bH = 1;
+    if (snap.substate === SUB.TARGET_ADJ && snap.target_kind === 1) {
+      const tm = snap.mons.find((m) => m.slot_index === snap.target_slot);
+      if (tm) {
+        bCol = tm.col;
+        bRow = tm.row;
+        bW = tm.width || 1;
+        bH = tm.height || 1;
+      }
+    } else if (snap.substate === SUB.AIM_CURSOR && snap.pending_item_id === ITEM.FAIGAA) {
+      bW = 2;
+      bH = 2;
+    }
+    drawKonamiBrackets(bCol, bRow, bW, bH, !!blink);
   }
 
   // 5. Combat & Spell VFX Layer
@@ -2304,62 +2396,95 @@ function renderDungeonRoom(snap, opts = {}) {
 
   octx.restore();
 
-  // 7. Bottom 16px DMG HUD Bar (y=128..143)
+  // 7. Bottom 16px DMG HUD Bar (y=128..143) with Authentic Konami Status & Buff Icons!
   octx.fillStyle = "rgb(255,255,255)";
   octx.fillRect(0, 128, 160, 16);
   octx.fillStyle = "rgb(0,0,0)";
   octx.fillRect(0, 128, 160, 1);
   drawText(`HP${String(snap.hp).padStart(2, " ")}/${String(snap.max_hp).padStart(2, " ")}`, 2, 133, 0);
   const qLbl = ["", "M", "G", "O", "F"][snap.quest_type] || "Q";
-  drawText(`${qLbl}:${snap.quest_progress}/${snap.quest_target}`, 52, 133, 0);
-  if (snap.poison_turns > 0) drawText(`PSN${snap.poison_turns}`, 94, 133, 0);
-  else if (snap.active_buff > 0) drawText(`BF${snap.buff_turns}`, 96, 133, 0);
-  else if (snap.quest_complete) drawText("EXIT", 94, 133, 0);
-  else if (snap.warning_flags & 2) drawText("!!", 104, 133, 0);
-  else if (snap.warning_flags & 1) drawText("?", 108, 133, 0);
-  drawText(`B${snap.current_floor}F`, 136, 133, 0);
+  drawText(`${qLbl}:${snap.quest_progress}/${snap.quest_target}`, 48, 133, 0);
+
+  const monTurnActive = state.vfx.some((v) => (v.kind === "reticule" || v.kind === "hero_hit") && v.timer >= v.delay);
+  const isAiming = (snap.substate === SUB.AIM_CURSOR || snap.substate === SUB.ADJ_ITEM) && snap.pending_item_id > 0;
+  const isOrbScan = snap.substate === SUB.POPUP && snap.popup_kind === 4;
+
+  if (isAiming) {
+    octx.drawImage(A.item_icons, snap.pending_item_id * 16, 0, 16, 16, 90, 128, 16, 16);
+    drawText("AIM", 108, 133, 0);
+  } else if (isOrbScan) {
+    octx.drawImage(A.item_icons, ITEM.ORB * 16, 0, 16, 16, 90, 128, 16, 16);
+    const lbl = snap.last_orb_scan_result === 7 ? "ORB!"
+      : snap.last_orb_scan_result === 8 ? "SWD!"
+      : snap.last_orb_scan_result === 9 ? "SHD!" : "NONE";
+    drawText(lbl, 108, 133, 0);
+  } else if (monTurnActive && A.hud_icons) {
+    octx.drawImage(A.hud_icons, 16, 0, 16, 16, 90, 128, 16, 16);
+    if (snap.poison_turns > 0) drawText(String(snap.poison_turns), 108, 133, 0);
+  } else if (snap.poison_turns > 0 && A.hud_icons) {
+    octx.drawImage(A.hud_icons, 32, 0, 16, 16, 90, 128, 16, 16);
+    drawText(String(snap.poison_turns), 108, 133, 0);
+  } else if (snap.active_buff > 0) {
+    octx.drawImage(A.item_icons, snap.active_buff * 16, 0, 16, 16, 90, 128, 16, 16);
+    drawText(String(snap.buff_turns), 108, 133, 0);
+  } else {
+    if (A.hud_icons) octx.drawImage(A.hud_icons, 0, 0, 16, 16, 90, 128, 16, 16);
+    if (snap.quest_complete) drawText("EXIT", 107, 133, 0);
+    else if (snap.warning_flags & 4) drawText("JMP", 108, 133, 0);
+    else if (snap.warning_flags & 2) drawText("!!", 109, 133, 0);
+    else if (snap.warning_flags & 1) drawText("?", 111, 133, 0);
+  }
+
+  const flTxt = `B${snap.current_floor}F`;
+  drawText(flTxt, flTxt.length >= 4 ? 134 : 139, 133, 0);
 }
 
 function renderVfxLayer() {
+  const A = state.assets;
   for (const v of state.vfx) {
     if (v.timer < v.delay) continue;
     const t = v.timer - v.delay;
     const p = t / v.duration;
 
     if (v.kind === "slash") {
-      // Crisp diagonal DMG sword slash arc
-      octx.strokeStyle = (t & 2) ? "rgb(255,255,255)" : "rgb(0,0,0)";
-      octx.lineWidth = 3;
-      const len = Math.min(14, t * 2);
-      octx.beginPath();
-      octx.moveTo(v.x - 7, v.y - 7);
-      octx.lineTo(v.x - 7 + len, v.y - 7 + len);
-      octx.stroke();
-      octx.strokeStyle = "rgb(255,255,255)";
-      octx.lineWidth = 1;
-      octx.beginPath();
-      octx.moveTo(v.x - 6, v.y - 7);
-      octx.lineTo(v.x - 6 + len, v.y - 7 + len);
-      octx.stroke();
-    } else if (v.kind === "reticule") {
-      // 4-corner blinking monster attack reticule around hero
-      if ((t & 2) === 0) {
-        const s = 10 - Math.floor(p * 3);
-        octx.strokeStyle = "rgb(0,0,0)";
-        octx.lineWidth = 2;
-        octx.strokeRect(v.x - s, v.y - s, s * 2, s * 2);
+      // Authentic Konami 16x16 diagonal sword slash (Bank 5 $4018 0x28..0x2B, H-flipped on crit!)
+      if (A.vfx_slash && (t & 2) === 0) {
+        const sx = v.crit ? 16 : 0;
+        octx.drawImage(A.vfx_slash, sx, 0, 16, 16, Math.round(v.x - 8), Math.round(v.y - 8), 16, 16);
       }
-    } else if (v.kind === "fire" || v.kind === "faigaa") {
-      const maxR = v.kind === "faigaa" ? 22 : 12;
-      const r = Math.max(3, Math.round(Math.sin(p * Math.PI) * maxR));
-      octx.fillStyle = (t & 2) ? "rgb(255,255,255)" : "rgb(85,85,85)";
-      octx.beginPath();
-      octx.arc(v.x, v.y, r, 0, Math.PI * 2);
-      octx.fill();
-      octx.strokeStyle = "rgb(0,0,0)";
-      octx.lineWidth = 2;
-      octx.stroke();
-    } else if (v.kind === "sparkle" || v.kind === "dissolve") {
+    } else if (v.kind === "reticule") {
+      // Authentic 4-corner Konami monster attack windup reticule around hero (Bank 1 $581D)
+      const col = v.col !== undefined ? v.col : Math.floor(v.x / 16);
+      const row = v.row !== undefined ? v.row : Math.floor(v.y / 16);
+      drawKonamiBrackets(col, row, 1, 1, (t & 4) !== 0);
+    } else if (v.kind === "fire") {
+      // Authentic Konami 16x32 roaring Fire flame (Bank 5 $405E + FIRE_Y_JITTER)
+      if (A.vfx_fire) {
+        const frame = (t >> 2) & 1;
+        const jy = FIRE_Y_JITTER[(t >> 1) & 3];
+        octx.drawImage(A.vfx_fire, frame * 16, 0, 16, 32, Math.round(v.x - 8), Math.round(v.y - 24 + jy), 16, 32);
+      }
+    } else if (v.kind === "faigaa") {
+      // Authentic Konami 10-sprite 32x48 Faigaa inferno (Bank 5 $4070 + FIRE_Y_JITTER)
+      if (A.vfx_faigaa) {
+        const frame = (t >> 2) & 1;
+        const jy = FIRE_Y_JITTER[(t >> 1) & 3];
+        octx.drawImage(A.vfx_faigaa, frame * 32, 0, 32, 48, Math.round(v.x - 16), Math.round(v.y - 32 + jy), 32, 48);
+      }
+    } else if (v.kind === "change") {
+      // Authentic Konami Change cloud poof (Bank 5 $4064 0x74 / 0x70)
+      if (A.vfx_poof) {
+        const frame = (t >> 2) & 1;
+        octx.drawImage(A.vfx_poof, frame * 16, 0, 16, 16, Math.round(v.x - 8), Math.round(v.y - 8), 16, 16);
+      }
+    } else if (v.kind === "dissolve") {
+      // Authentic Konami 4-frame vanish starburst (Bank 5 $406A 0x76..0x70)
+      if (A.vfx_poof) {
+        const step = Math.min(3, Math.floor(p * 4));
+        const frame = 2 + (3 - step); // expand-to-vanish starburst
+        octx.drawImage(A.vfx_poof, frame * 16, 0, 16, 16, Math.round(v.x - 8), Math.round(v.y - 8), 16, 16);
+      }
+    } else if (v.kind === "sparkle") {
       for (let i = 0; i < 6; i++) {
         const ang = (i * Math.PI) / 3 + p * 2.5;
         const rad = 3 + p * 12;
@@ -2692,7 +2817,7 @@ async function boot() {
       wasmRes, b2Res, b3Res, b7Res, stringsRes, monMetaRes, trophiesRes,
       konami_bg, title_bg, guild_bg, config_bg, name_entry_bg, quest_map_bg,
       qc1, qc2, qc3, qc4,
-      cs0, cs1, ce0, ce1,
+      cs0, cs1, ce0, ce1, cr0, cr1,
       item_loadout_bg, lh0, lh1, item_menu_bg,
       pickup_gold_bg, pickup_item_bg, pause_bg,
       floor_map_bg, floor_map_tiles,
@@ -2702,7 +2827,9 @@ async function boot() {
       hero_0, hero_1, hero_0_cloak, hero_1_cloak, hero_0_death, hero_1_death, hero_0_rise, hero_1_rise,
       sky_bg, sky_hero_0, sky_hero_1, quest_clear_banner, qc_hero_0, qc_hero_1, qc_props,
       cert_bg, cert_bg_ms, cert_mouth, shrine_bg_6, shrine_bg_10, shrine_crests,
-      att0, att1, att2, att3, anim_fog,
+      att0, att1, att2, att3, anim_fog, theme_anim,
+      dungeon_bubbles, dungeon_brackets, dark_eyes,
+      vfx_slash, vfx_fire, vfx_faigaa, vfx_poof, hud_icons,
       monsters, theme0, theme1, theme2, theme3,
     ] = await Promise.all([
       fetch(assetUrl("./dist/cave_noire.wasm")),
@@ -2726,6 +2853,8 @@ async function boot() {
       loadImage(assetUrl("./dist/assets/char_sheet_bg_1.webp")),
       loadImage(assetUrl("./dist/assets/char_eyes_0.webp")),
       loadImage(assetUrl("./dist/assets/char_eyes_1.webp")),
+      loadImage(assetUrl("./dist/assets/char_react_0.webp")),
+      loadImage(assetUrl("./dist/assets/char_react_1.webp")),
       loadImage(assetUrl("./dist/assets/item_loadout_bg.webp")),
       loadImage(assetUrl("./dist/assets/loadout_hero_0.webp")),
       loadImage(assetUrl("./dist/assets/loadout_hero_1.webp")),
@@ -2771,6 +2900,15 @@ async function boot() {
       loadImage(assetUrl("./dist/assets/attract_2.webp")),
       loadImage(assetUrl("./dist/assets/attract_3.webp")),
       loadImage(assetUrl("./dist/assets/anim_fog.webp")),
+      loadImage(assetUrl("./dist/assets/theme_anim.webp")),
+      loadImage(assetUrl("./dist/assets/dungeon_bubbles.webp")),
+      loadImage(assetUrl("./dist/assets/dungeon_brackets.webp")),
+      loadImage(assetUrl("./dist/assets/dark_eyes.webp")),
+      loadImage(assetUrl("./dist/assets/vfx_slash.webp")),
+      loadImage(assetUrl("./dist/assets/vfx_fire.webp")),
+      loadImage(assetUrl("./dist/assets/vfx_faigaa.webp")),
+      loadImage(assetUrl("./dist/assets/vfx_poof.webp")),
+      loadImage(assetUrl("./dist/assets/hud_icons.webp")),
       loadImage(assetUrl("./dist/assets/monsters.webp")),
       loadImage(assetUrl("./dist/assets/theme_0.webp")),
       loadImage(assetUrl("./dist/assets/theme_1.webp")),
@@ -2788,6 +2926,7 @@ async function boot() {
       quest_confirm_bgs: [qc1, qc2, qc3, qc4],
       char_sheet_bg_0: cs0, char_sheet_bg_1: cs1,
       char_eyes_0: ce0, char_eyes_1: ce1,
+      char_react_0: cr0, char_react_1: cr1,
       item_loadout_bg, loadout_hero_0: lh0, loadout_hero_1: lh1, item_menu_bg,
       pickup_gold_bg, pickup_item_bg, pause_bg,
       floor_map_bg, floor_map_tiles,
@@ -2798,7 +2937,9 @@ async function boot() {
       sky_bg, sky_hero_0, sky_hero_1, quest_clear_banner, qc_hero_0, qc_hero_1, qc_props,
       cert_bg, cert_bg_ms, cert_mouth, shrine_bg_6, shrine_bg_10, shrine_crests,
       attract_slides: [att0, att1, att2, att3],
-      anim_fog,
+      anim_fog, theme_anim,
+      dungeon_bubbles, dungeon_brackets, dark_eyes,
+      vfx_slash, vfx_fire, vfx_faigaa, vfx_poof, hud_icons,
       monsters, themes: [theme0, theme1, theme2, theme3],
     };
     apu.loadVictoryWav(assetUrl("./dist/assets/victory_voice.wav"));
