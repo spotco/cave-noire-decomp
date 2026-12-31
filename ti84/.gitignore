@@ -1,0 +1,26 @@
+# Build outputs & compiled TI-84 programs (never commit downloadable/built binaries)
+build/
+gen/
+*.8xp
+*.8xk
+*.exe
+*.dll
+*.rom
+*.bin
+*.o
+*.rel
+*.ihx
+*.lk
+*.lst
+*.map
+*.noi
+*.sym
+*.asm.tmp
+
+# Local machine path override (copy from config.example.json)
+config.local.json
+
+# Python caches
+__pycache__/
+*.pyc
+.venv/

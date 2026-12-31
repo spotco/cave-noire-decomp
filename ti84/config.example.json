@@ -1,0 +1,4 @@
+{
+  "ti84asm_dir": "E:/dev/ti84asm",
+  "notes": "Copy to config.local.json (gitignored) or set env var TI84ASM_DIR to point to your local spotco/ti84asm checkout."
+}

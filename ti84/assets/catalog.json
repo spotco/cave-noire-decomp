@@ -1,0 +1,390 @@
+{
+  "schema_version": 2,
+  "target": "TI-84 Plus / TI-84 Plus SE (96x64 1-bit monochrome LCD)",
+  "tile_names": [
+    "floor",
+    "floor_alt",
+    "wall_horiz",
+    "wall_vert",
+    "wall_corner",
+    "wall_block",
+    "pillar",
+    "crack",
+    "hole",
+    "stairs",
+    "exit_door",
+    "lava",
+    "bridge",
+    "warp",
+    "fairy_cage",
+    "fog"
+  ],
+  "themes": [
+    "theme0_monster",
+    "theme1_gold",
+    "theme2_orb",
+    "theme3_fairy"
+  ],
+  "heroes": [
+    "pentaro",
+    "hinako"
+  ],
+  "monsters": [
+    {
+      "cid": 2,
+      "name": "Skeleton",
+      "w_cells": 1,
+      "h_cells": 1,
+      "w_px": 8,
+      "h_px": 8,
+      "file": "cid02_skeleton.png"
+    },
+    {
+      "cid": 3,
+      "name": "Tarant",
+      "w_cells": 1,
+      "h_cells": 1,
+      "w_px": 8,
+      "h_px": 8,
+      "file": "cid03_tarant.png"
+    },
+    {
+      "cid": 4,
+      "name": "Boulrock",
+      "w_cells": 1,
+      "h_cells": 1,
+      "w_px": 8,
+      "h_px": 8,
+      "file": "cid04_boulrock.png"
+    },
+    {
+      "cid": 5,
+      "name": "Death",
+      "w_cells": 1,
+      "h_cells": 1,
+      "w_px": 8,
+      "h_px": 8,
+      "file": "cid05_death.png"
+    },
+    {
+      "cid": 6,
+      "name": "Krabz",
+      "w_cells": 1,
+      "h_cells": 1,
+      "w_px": 8,
+      "h_px": 8,
+      "file": "cid06_krabz.png"
+    },
+    {
+      "cid": 7,
+      "name": "Pedicent",
+      "w_cells": 1,
+      "h_cells": 1,
+      "w_px": 8,
+      "h_px": 8,
+      "file": "cid07_pedicent.png"
+    },
+    {
+      "cid": 8,
+      "name": "Bomzie",
+      "w_cells": 1,
+      "h_cells": 1,
+      "w_px": 8,
+      "h_px": 8,
+      "file": "cid08_bomzie.png"
+    },
+    {
+      "cid": 9,
+      "name": "Crabbe",
+      "w_cells": 2,
+      "h_cells": 1,
+      "w_px": 16,
+      "h_px": 8,
+      "file": "cid09_crabbe.png"
+    },
+    {
+      "cid": 10,
+      "name": "Ghost",
+      "w_cells": 1,
+      "h_cells": 1,
+      "w_px": 8,
+      "h_px": 8,
+      "file": "cid10_ghost.png"
+    },
+    {
+      "cid": 11,
+      "name": "Cyclops",
+      "w_cells": 1,
+      "h_cells": 2,
+      "w_px": 8,
+      "h_px": 16,
+      "file": "cid11_cyclops.png"
+    },
+    {
+      "cid": 12,
+      "name": "Bl.Drake",
+      "w_cells": 2,
+      "h_cells": 2,
+      "w_px": 16,
+      "h_px": 16,
+      "file": "cid12_bl_drake.png"
+    },
+    {
+      "cid": 13,
+      "name": "Salamand",
+      "w_cells": 1,
+      "h_cells": 2,
+      "w_px": 8,
+      "h_px": 16,
+      "file": "cid13_salamand.png"
+    },
+    {
+      "cid": 14,
+      "name": "Giant",
+      "w_cells": 2,
+      "h_cells": 2,
+      "w_px": 16,
+      "h_px": 16,
+      "file": "cid14_giant.png"
+    },
+    {
+      "cid": 15,
+      "name": "Dk.Drake",
+      "w_cells": 2,
+      "h_cells": 2,
+      "w_px": 16,
+      "h_px": 16,
+      "file": "cid15_dk_drake.png"
+    },
+    {
+      "cid": 16,
+      "name": "Wh.Drake",
+      "w_cells": 2,
+      "h_cells": 2,
+      "w_px": 16,
+      "h_px": 16,
+      "file": "cid16_wh_drake.png"
+    },
+    {
+      "cid": 17,
+      "name": "Hydra",
+      "w_cells": 2,
+      "h_cells": 2,
+      "w_px": 16,
+      "h_px": 16,
+      "file": "cid17_hydra.png"
+    },
+    {
+      "cid": 18,
+      "name": "Pester",
+      "w_cells": 2,
+      "h_cells": 1,
+      "w_px": 16,
+      "h_px": 8,
+      "file": "cid18_pester.png"
+    },
+    {
+      "cid": 19,
+      "name": "Minotaur",
+      "w_cells": 1,
+      "h_cells": 1,
+      "w_px": 8,
+      "h_px": 8,
+      "file": "cid19_minotaur.png"
+    },
+    {
+      "cid": 20,
+      "name": "Titan",
+      "w_cells": 1,
+      "h_cells": 1,
+      "w_px": 8,
+      "h_px": 8,
+      "file": "cid20_titan.png"
+    },
+    {
+      "cid": 21,
+      "name": "Tumps",
+      "w_cells": 1,
+      "h_cells": 1,
+      "w_px": 8,
+      "h_px": 8,
+      "file": "cid21_tumps.png"
+    },
+    {
+      "cid": 22,
+      "name": "FlameEye",
+      "w_cells": 1,
+      "h_cells": 1,
+      "w_px": 8,
+      "h_px": 8,
+      "file": "cid22_flameeye.png"
+    },
+    {
+      "cid": 23,
+      "name": "Gas",
+      "w_cells": 1,
+      "h_cells": 1,
+      "w_px": 8,
+      "h_px": 8,
+      "file": "cid23_gas.png"
+    },
+    {
+      "cid": 24,
+      "name": "Flatworm",
+      "w_cells": 1,
+      "h_cells": 1,
+      "w_px": 8,
+      "h_px": 8,
+      "file": "cid24_flatworm.png"
+    },
+    {
+      "cid": 25,
+      "name": "Mimic",
+      "w_cells": 1,
+      "h_cells": 1,
+      "w_px": 8,
+      "h_px": 8,
+      "file": "cid25_mimic.png"
+    },
+    {
+      "cid": 26,
+      "name": "King Bat",
+      "w_cells": 2,
+      "h_cells": 1,
+      "w_px": 16,
+      "h_px": 8,
+      "file": "cid26_king_bat.png"
+    },
+    {
+      "cid": 27,
+      "name": "Dragon",
+      "w_cells": 2,
+      "h_cells": 2,
+      "w_px": 16,
+      "h_px": 16,
+      "file": "cid27_dragon.png"
+    }
+  ],
+  "items": [
+    {
+      "id": 0,
+      "name": "Chest"
+    },
+    {
+      "id": 1,
+      "name": "Heal"
+    },
+    {
+      "id": 2,
+      "name": "Antidote"
+    },
+    {
+      "id": 3,
+      "name": "Fire"
+    },
+    {
+      "id": 4,
+      "name": "Stairs"
+    },
+    {
+      "id": 5,
+      "name": "Boulder"
+    },
+    {
+      "id": 6,
+      "name": "Luck"
+    },
+    {
+      "id": 7,
+      "name": "Orb"
+    },
+    {
+      "id": 8,
+      "name": "Attack"
+    },
+    {
+      "id": 9,
+      "name": "Defense"
+    },
+    {
+      "id": 10,
+      "name": "Cloak"
+    },
+    {
+      "id": 11,
+      "name": "Heal+"
+    },
+    {
+      "id": 12,
+      "name": "Flight"
+    },
+    {
+      "id": 13,
+      "name": "Lamplit"
+    },
+    {
+      "id": 14,
+      "name": "Blaze"
+    },
+    {
+      "id": 15,
+      "name": "Gold"
+    },
+    {
+      "id": 16,
+      "name": "HP Boost"
+    },
+    {
+      "id": 17,
+      "name": "Change"
+    },
+    {
+      "id": 18,
+      "name": "Key"
+    },
+    {
+      "id": 19,
+      "name": "Swd:Mag"
+    },
+    {
+      "id": 20,
+      "name": "Swd:Flm"
+    },
+    {
+      "id": 21,
+      "name": "Swd:Thd"
+    },
+    {
+      "id": 22,
+      "name": "Swd:Lgd"
+    },
+    {
+      "id": 23,
+      "name": "Shd:Wdn"
+    },
+    {
+      "id": 24,
+      "name": "Shd:Irn"
+    },
+    {
+      "id": 25,
+      "name": "Shd:Stl"
+    },
+    {
+      "id": 26,
+      "name": "Shd:Lgd"
+    }
+  ],
+  "ui_icons": [
+    "hand_cursor",
+    "fog_eyes",
+    "mini_heart",
+    "mini_skull",
+    "mini_coin",
+    "mini_orb",
+    "mini_fairy",
+    "mini_key",
+    "mini_sword",
+    "mini_shield"
+  ]
+}
