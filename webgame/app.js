@@ -2338,10 +2338,10 @@ function renderDungeonRoom(snap, opts = {}) {
           if (snap.last_orb_scan_result === 7) bubbleIdx = 3;
           else if (snap.last_orb_scan_result === 8) bubbleIdx = 4;
           else if (snap.last_orb_scan_result === 9) bubbleIdx = 5;
-        } else if (snap.substate === SUB.EXPLORE && snap.warning_flags !== 0 && hRow >= 1) {
-          if (snap.warning_flags & 4) bubbleIdx = 2;       // WORLD_WARN_CRACK_AHEAD
-          else if (snap.warning_flags & 2) bubbleIdx = 1;  // WORLD_WARN_TRAP_FLOOR (!!)
-          else if (snap.warning_flags & 1) bubbleIdx = 0;  // WORLD_WARN_SECRET_NEAR (?)
+        } else if (snap.substate === SUB.EXPLORE && snap.warning_flags !== 0) {
+          if (snap.warning_flags & 2) bubbleIdx = 2;       // WORLD_WARN_CRACK_AHEAD (0x02) -> jump
+          else if (snap.warning_flags & 4) bubbleIdx = 1;  // WORLD_WARN_TRAP_FLOOR  (0x04) -> !!
+          else if (snap.warning_flags & 1) bubbleIdx = 0;  // WORLD_WARN_SECRET_NEAR (0x01) -> ?
         }
         if (bubbleIdx >= 0) {
           const by = hRow >= 1 ? (hy - 16) : (hy + 16);
@@ -2429,10 +2429,10 @@ function renderDungeonRoom(snap, opts = {}) {
     drawText(String(snap.buff_turns), 108, 133, 0);
   } else {
     if (A.hud_icons) octx.drawImage(A.hud_icons, 0, 0, 16, 16, 90, 128, 16, 16);
-    if (snap.quest_complete) drawText("EXIT", 107, 133, 0);
-    else if (snap.warning_flags & 4) drawText("JMP", 108, 133, 0);
-    else if (snap.warning_flags & 2) drawText("!!", 109, 133, 0);
-    else if (snap.warning_flags & 1) drawText("?", 111, 133, 0);
+    if (snap.warning_flags & 2) drawText("JMP", 108, 133, 0);      // WORLD_WARN_CRACK_AHEAD (0x02)
+    else if (snap.warning_flags & 4) drawText("!!", 109, 133, 0);  // WORLD_WARN_TRAP_FLOOR  (0x04)
+    else if (snap.warning_flags & 1) drawText("?", 111, 133, 0);   // WORLD_WARN_SECRET_NEAR (0x01)
+    else if (snap.quest_complete) drawText("EXIT", 107, 133, 0);
   }
 
   const flTxt = `B${snap.current_floor}F`;
