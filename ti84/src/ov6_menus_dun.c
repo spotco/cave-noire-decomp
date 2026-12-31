@@ -106,7 +106,6 @@ static uint8_t run_item_menu(void) {
             }
             k_present();
         }
-        k_delay_ms(25u);
 
         if (p & KEY_B) { k_beep(110u, 3u); return OV5_RET_DONE; }
         if (p & KEY_SEL) { act = (act >= 2u) ? 0u : (uint8_t)(act + 1u); k_beep(85u, 2u); dirty = 1u; }
@@ -156,6 +155,7 @@ static uint8_t run_item_menu(void) {
                 in_grid = 1u; dirty = 1u; k_beep(80u, 3u);
             }
         }
+        if (!p) k_delay_ms(25u);
     }
     return OV5_RET_DONE;
 }
@@ -193,7 +193,6 @@ static uint8_t run_pause_menu(void) {
             k_draw_text(0u, 29u, 48u, 1u, "QUIT");
             k_present();
         }
-        k_delay_ms(25u);
 
         if (p & KEY_UP)   { sel = (sel == 0u) ? 4u : (uint8_t)(sel - 1u); k_beep(90u, 2u); dirty = 1u; }
         if (p & KEY_DOWN) { sel = (sel >= 4u) ? 0u : (uint8_t)(sel + 1u); k_beep(90u, 2u); dirty = 1u; }
@@ -214,6 +213,7 @@ static uint8_t run_pause_menu(void) {
                 return OV5_RET_QUIT_TO_GUILD;
             }
         }
+        if (!p) k_delay_ms(25u);
     }
     return OV5_RET_DONE;
 }
@@ -268,9 +268,9 @@ static void run_floor_map(void) {
             k_draw_text_c(1u, 55u, 1u, 0u, 96u, "S:STAIR  E:EXIT");
             k_present();
         }
-        k_delay_ms(25u);
 
         if ((p & (KEY_A | KEY_B | KEY_START)) || s->auto_active) { s->screen = SCR_PAUSE; k_beep(100u, 3u); }
+        else { k_delay_ms(25u); }
     }
 }
 
@@ -319,9 +319,9 @@ static void run_char_sheet(void) {
             k_draw_text(0u, 52u, 51u, 1u, s->poison_flag ? "PSN!" : "OK");
             k_present();
         }
-        k_delay_ms(25u);
 
         if ((p & (KEY_A | KEY_B | KEY_START)) || s->auto_active) { s->screen = SCR_PAUSE; k_beep(100u, 3u); }
+        else { k_delay_ms(25u); }
     }
 }
 

@@ -76,6 +76,9 @@ class CaveNoireTI84Emulator(TI84SEEmulator):
 
         # Simulated Flash Archive storage (pages 1..8, 16 KB each, mapped at $4000..$7FFF)
         self.flash_pages: dict[int, bytearray] = {p: bytearray(0x4000) for p in range(1, 9)}
+        self.port06 = 0
+        self.rtc_seconds = 0
+        self._bank1_page0 = bytearray(self.mem[0x4000:0x8000])
         # Unarchived RAM AppVars placed safely at $E000..$F7FF (outside $9D95..$BFFF exec!)
         self.ram_vars: dict[str, tuple[int, int]] = {}  # name -> (addr, payload_len)
         self._next_ram_var = 0xE000
@@ -127,9 +130,28 @@ class CaveNoireTI84Emulator(TI84SEEmulator):
         addr, length = self.ram_vars["CNSAVE"]
         return bytes(self.mem[addr + 2 : addr + 2 + length])
 
+    def _port_in(self, port: int) -> int:
+        p = port & 0xFF
+        if p == 0x06:
+            return self.port06
+        if p == 0x45:
+            return self.rtc_seconds & 0xFF
+        if p == 0x46:
+            return (self.rtc_seconds >> 8) & 0xFF
+        return super()._port_in(port)
+
     def _port_out(self, port: int, val: int) -> None:
-        if (port & 0xFF) == 0x00:
+        p = port & 0xFF
+        if p == 0x00:
             self.beep_count += 1
+            return
+        if p == 0x06:
+            self.port06 = val & 0xFF
+            page = self.port06 & 0x7F
+            if page in self.flash_pages:
+                self.mem[0x4000:0x8000] = self.flash_pages[page]
+            else:
+                self.mem[0x4000:0x8000] = self._bank1_page0
             return
         super()._port_out(port, val)
 
@@ -270,4 +292,5 @@ class CaveNoireTI84Emulator(TI84SEEmulator):
         assert self.cpu.iff1, "Real-HW exit bug: interrupts (EI / IFF1) not restored!"
         assert self.cpu.iy == 0x89F0, f"Real-HW exit bug: IY=0x{self.cpu.iy:04X} (expected 0x89F0 iyFlags)!"
         assert (self.mem[0x89F0 + 0x08] & 0x04) != 0, "Real-HW exit bug: apdAble flag not restored!"
+        assert self.port06 == 0, f"Real-HW exit bug: Port $06 not restored (0x{self.port06:02X})!"
         return True

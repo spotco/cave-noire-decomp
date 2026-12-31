@@ -35,7 +35,7 @@ static void render_dungeon_base(void) {
     CnState *s = g_cn;
     CnFloor *fl = g_fl;
     uint8_t r, c, i;
-    uint8_t anim_f = (uint8_t)((s->anim_tick >> 2) & 1u);
+    uint8_t anim_f = (uint8_t)((s->anim_tick >> 3) & 1u);
     char num[6];
 
     for (r = 0u; r < 8u; r++) {
@@ -256,8 +256,7 @@ static void play_vfx_frames(void) {
         s->anim_tick++;
         /* Clear temporary monster hurt-flash every other frame */
         for (i = 0u; i < 12u; i++) s->mons[i].flags &= (uint8_t)(~MFLAG_HURT_FLASH);
-        k_delay_ms(30u);
-        k_poll();
+        k_delay_ms(20u);
     }
 }
 
@@ -267,7 +266,7 @@ static void anim_room_wipe(void) {
         render_dungeon_base();
         k_fb_fill_rect(0u, 0u, (uint8_t)(80u - step * 20u), 64u, 1u);
         k_present();
-        k_delay_ms(20u);
+        k_delay_ms(14u);
     }
 }
 
@@ -280,7 +279,7 @@ static void anim_descend(void) {
         k_fb_fill_rect(0u, 0u, 80u, inset, 1u);
         k_fb_fill_rect(0u, (uint8_t)(64u - inset), 80u, inset, 1u);
         k_present();
-        k_delay_ms(30u);
+        k_delay_ms(22u);
     }
 }
 
@@ -293,7 +292,7 @@ static void anim_exit(void) {
         k_fb_stroke_rect((uint8_t)(g_cn->p_col * 8u - step), (uint8_t)(g_cn->p_row * 8u - step),
                           (uint8_t)(8u + step * 2u), (uint8_t)(8u + step * 2u), (step & 1u));
         k_present();
-        k_delay_ms(35u);
+        k_delay_ms(28u);
     }
     g_cn->hero_dead_pose = 0u;
 }
@@ -307,7 +306,7 @@ static void anim_death(void) {
         render_dungeon_base();
         apply_shake();
         k_present();
-        k_delay_ms(40u);
+        k_delay_ms(32u);
     }
     g_cn->hero_dead_pose = 0u;
 }

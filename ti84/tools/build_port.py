@@ -100,7 +100,7 @@ def export_kernel_syms(map_path: Path, out_asm: Path) -> int:
     """Parse kernel.map and emit direct .globl equates for all _k_*, _ti84_*, and libc/sdcc helpers."""
     syms: dict[str, int] = {}
     for line in map_path.read_text(encoding="utf-8", errors="ignore").splitlines():
-        m = re.match(r"^\s+([0-9A-Fa-f]{8})\s+(_(?:k_|ti84_|_div|_mod|memcpy|memset|strcpy|_sdcc_enter_ix)\w*)\b", line)
+        m = re.match(r"^\s+([0-9A-Fa-f]{8})\s+(_(?:k_|ti84_|_div|_mod|memcpy|memset|strcpy|__sdcc_enter_ix)\w*)\b", line)
         if m:
             addr = int(m.group(1), 16)
             name = m.group(2)
@@ -131,7 +131,7 @@ def build_all(extra_cflags: list[str] | None = None) -> dict[str, object]:
     k_rel = BUILD_DIR / "cn_kernel.rel"
     compile_c(SRC_DIR / "cn_kernel.c", k_rel, extra_cflags)
     k_ihx = BUILD_DIR / "kernel.ihx"
-    k_code_loc = 0x9E0E
+    k_code_loc = 0x9DFC
     link_ihx([crt0_rel, k_rel], k_ihx, code_loc=k_code_loc, data_loc=0x8B7A)
     # Strictly assert _HEADER0 never overlaps _CODE!
     k_map_txt = (BUILD_DIR / "kernel.map").read_text(encoding="utf-8", errors="ignore")

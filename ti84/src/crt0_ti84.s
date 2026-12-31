@@ -24,6 +24,13 @@
         .globl  _ti84_save_store
         .globl  _ti84_beep
         .globl  _ti84_delay_ms
+        .globl  _ti84_entropy16
+        .globl  _ti84_xorshift16
+        .globl  _memset
+        .globl  _memcpy
+        .globl  _k_fb_set_px
+        .globl  _k_fb_blit_tile
+        .globl  _ti84_blit_bytes
         .globl  l__BSS
         .globl  s__BSS
         .globl  l__DATA
@@ -52,6 +59,7 @@ cndataPage      = 0x8578        ; 1 B: 0 = RAM, >0 = Flash page
 cndataPtr       = 0x8579        ; 2 B: pointer to first payload byte (past 2B length)
 savedSP         = 0x857B        ; 2 B: TI-OS SP saved at entry
 ovAllocFlag     = 0x857D        ; 1 B: 1 if _InsertMem reserved $AF80..$BFFF
+rfPage          = 0x857E        ; 1 B: active Flash page during Port $06 LDIR read
 
         .area   _HEADER (ABS)
         .org    0x9D95
@@ -103,13 +111,8 @@ exit_clean:
         call    free_ov_mem
         ; Wait for CLEAR ($FD bit 6) release so TI-OS doesn't eat a stray CLEAR
 wait_clear_rel:
-        ld      a, #0xFF
-        out     (0x01), a
         ld      a, #0xFD
-        out     (0x01), a
-        ex      (sp), hl
-        ex      (sp), hl
-        in      a, (0x01)
+        call    key_read_grp
         bit     6, a
         jr      z, wait_clear_rel
 
@@ -178,12 +181,12 @@ fc_col:
         ld      a, c
         out     (0x10), a
         push    hl
+        ld      de, #12
         ld      b, #64
 fc_row:
         call    lcd_wait
         ld      a, (hl)
         out     (0x11), a
-        ld      de, #12
         add     hl, de
         djnz    fc_row
         pop     hl
@@ -203,6 +206,20 @@ lw_loop:
         pop     af
         ret
 
+; 15 MHz-safe Port $01 keypad group read: A = group mask -> returns A = key bits
+; Waits ~12 us (~182 T-states @ 15 MHz) so the TI-84+ SE keypad matrix settles cleanly!
+key_read_grp:
+        push    af
+        ld      a, #0xFF
+        out     (0x01), a
+        pop     af
+        out     (0x01), a
+        ld      b, #14                  ; 14 * 13 = 182 T-states (~12.1 us @ 15 MHz)
+krg_wait:
+        djnz    krg_wait
+        in      a, (0x01)
+        ret
+
 ; ============================================================================
 ; uint16_t ti84_hw_poll_raw(void)   [returns DE: L = action bits, H = exit_req]
 ;   L bits: 0=DOWN, 1=LEFT, 2=RIGHT, 3=UP, 4=A(2ND), 5=B(ALPHA), 6=START(ENTER), 7=SELECT(MODE)
@@ -210,26 +227,16 @@ lw_loop:
 ; ============================================================================
 _ti84_hw_poll_raw::
         ; Group $FE: arrows (bit0=D, bit1=L, bit2=R, bit3=U)
-        ld      a, #0xFF
-        out     (0x01), a
         ld      a, #0xFE
-        out     (0x01), a
-        ex      (sp), hl
-        ex      (sp), hl
-        in      a, (0x01)
+        call    key_read_grp
         cpl
         and     #0x0F
         ld      e, a                    ; E = low nibble (D, L, R, U)
         ld      d, #0x00                ; D = exit_req
 
         ; Group $BF: bit5=2ND (A), bit6=MODE (SELECT)
-        ld      a, #0xFF
-        out     (0x01), a
         ld      a, #0xBF
-        out     (0x01), a
-        ex      (sp), hl
-        ex      (sp), hl
-        in      a, (0x01)
+        call    key_read_grp
         bit     5, a
         jr      nz, no_2nd
         set     4, e
@@ -240,26 +247,16 @@ no_2nd:
 no_mode:
 
         ; Group $DF: bit7=ALPHA (B)
-        ld      a, #0xFF
-        out     (0x01), a
         ld      a, #0xDF
-        out     (0x01), a
-        ex      (sp), hl
-        ex      (sp), hl
-        in      a, (0x01)
+        call    key_read_grp
         bit     7, a
         jr      nz, no_alpha
         set     5, e
 no_alpha:
 
         ; Group $FD: bit0=ENTER (START), bit6=CLEAR (exit_req)
-        ld      a, #0xFF
-        out     (0x01), a
         ld      a, #0xFD
-        out     (0x01), a
-        ex      (sp), hl
-        ex      (sp), hl
-        in      a, (0x01)
+        call    key_read_grp
         bit     0, a
         jr      nz, no_enter
         set     6, e
@@ -274,13 +271,17 @@ no_clear:
 ; uint8_t ti84_cndata_init(void)   [returns A: 1 if CNDATA AppVar found, 0 if missing]
 ; Locates AppVar "CNDATA" in RAM or Flash Archive and caches (page, payload_ptr).
 ; ============================================================================
-_ti84_cndata_init::
-        ld      hl, #str_cndata_name
+find_sym_hl:
         ld      de, #OP1
         ld      bc, #9
         ldir
         rst     0x28
         .dw     _ChkFindSym
+        ret
+
+_ti84_cndata_init::
+        ld      hl, #str_cndata_name
+        call    find_sym_hl
         jr      c, cndata_missing
         ; On TI-OS: B = 0 if in RAM (DE -> 2B size + data), B > 0 if in Flash Archive
         ld      a, b
@@ -383,10 +384,46 @@ rf_chk_hi:
         inc     d
         jr      rf_norm_loop
 rf_page_ok:
-        ld      a, d                    ; A = normalized Flash page ($4000 <= HL < $8000!)
+        ; Direct Port $06 Bank 1 ($4000..$7FFF) Flash LDIR (~10x-100x faster than bcall _FlashToRam!)
+        ; Safe because DI is set, code executes in Bank 2 ($9D95..$BFFF), and Port $06 is restored!
+        ld      a, d
+        ld      (rfPage), a             ; active Flash page
         pop     de                      ; DE = RAM dst
-        rst     0x28
-        .dw     _FlashToRam
+        in      a, (0x06)
+        push    af                      ; save original TI-OS Bank 1 page
+rf_chunk_loop:
+        ld      a, (rfPage)
+        out     (0x06), a               ; map Flash page into $4000..$7FFF
+        push    hl                      ; save src ($4000..$7FFF)
+        xor     a                       ; avail = $8000 - HL (1..$4000)
+        sub     l
+        ld      l, a
+        ld      a, #0x80
+        sbc     a, h
+        ld      h, a                    ; HL = avail
+        or      a
+        sbc     hl, bc                  ; avail - remaining BC
+        jr      nc, rf_last_chunk       ; avail >= BC -> copy all BC in one burst!
+        add     hl, bc                  ; HL = avail
+        push    bc                      ; save total BC
+        ld      b, h
+        ld      c, l                    ; BC = avail (bytes to end of this page)
+        pop     hl                      ; HL = total BC
+        or      a
+        sbc     hl, bc                  ; HL = next_rem = total BC - avail (> 0)
+        ex      (sp), hl                ; stack top = next_rem, HL = saved src
+        ldir                            ; copy to end of page ($8000)
+        pop     bc                      ; BC = next_rem
+        ld      hl, #0x4000             ; wrap src to start of next Flash page
+        ld      a, (rfPage)
+        inc     a
+        ld      (rfPage), a
+        jr      rf_chunk_loop
+rf_last_chunk:
+        pop     hl                      ; restore src
+        ldir                            ; copy remaining BC bytes at 21 T-states/byte!
+        pop     af
+        out     (0x06), a               ; restore original TI-OS Bank 1 page
         ret
 
 ; ============================================================================
@@ -397,11 +434,7 @@ _ti84_save_load::
         push    hl                      ; save buf
         push    de                      ; save len
         ld      hl, #str_cnsave_name
-        ld      de, #OP1
-        ld      bc, #9
-        ldir
-        rst     0x28
-        .dw     _ChkFindSym
+        call    find_sym_hl
         jr      c, save_not_found
         ld      a, b
         or      a
@@ -429,11 +462,7 @@ _ti84_save_store::
         push    hl                      ; save src buf
         push    de                      ; save len
         ld      hl, #str_cnsave_name
-        ld      de, #OP1
-        ld      bc, #9
-        ldir
-        rst     0x28
-        .dw     _ChkFindSym
+        call    find_sym_hl
         jr      c, save_create
         ; Delete existing CNSAVE before recreating cleanly
         rst     0x28
@@ -498,6 +527,224 @@ dly_inner:
         dec     d
         jr      nz, dly_outer
         ret
+
+; ============================================================================
+; uint16_t ti84_entropy16(void) [returns DE = TI-84 RTC ($45/$46) ^ Z80 R]
+; Read-only hardware entropy: live 1-second RTC counter + 7-bit Z80 refresh!
+; ============================================================================
+_ti84_entropy16::
+        in      a, (0x45)               ; TI-84+ / SE RTC seconds LSB
+        ld      e, a
+        in      a, (0x46)               ; TI-84+ / SE RTC seconds byte 1
+        ld      d, a
+        ld      a, r                    ; Z80 instruction-fetch refresh counter
+        xor     e
+        ld      e, a
+        ret
+
+; uint16_t ti84_xorshift16(uint16_t x) [HL = x -> DE = next x, period 65,535]
+_ti84_xorshift16::
+        ld      a, h
+        or      l
+        jr      nz, xs_nz
+        ld      hl, #0xACE1
+xs_nz:
+        ld      a, h
+        rra
+        ld      a, l
+        rra
+        ld      e, a
+        ld      a, #0
+        rra
+        xor     l
+        ld      l, a
+        ld      a, h
+        xor     e
+        ld      h, a
+        ld      a, h
+        srl     a
+        xor     l
+        ld      l, a
+        ld      a, h
+        xor     l
+        ld      d, a
+        ld      e, l
+        ret
+
+; ============================================================================
+; Fast Z80 ASM primitives (SDCC __sdcccall(1)) — smaller & 5x-15x faster!
+; ============================================================================
+; void *memset(void *dst, int c, size_t n) [HL=dst, E=c, stack[+2]=n -> DE=dst]
+_memset::
+        pop     iy
+        pop     bc
+        push    iy
+        ld      iy, #iyFlags
+        push    hl
+        ld      a, b
+        or      c
+        jr      z, ms_done
+        ld      (hl), e
+        dec     bc
+        ld      a, b
+        or      c
+        jr      z, ms_done
+        ld      d, h
+        ld      e, l
+        inc     de
+        ldir
+ms_done:
+        pop     de
+        ret
+
+; void *memcpy(void *dst, const void *src, size_t n) [HL=dst, DE=src, stack[+2]=n -> DE=dst]
+_memcpy::
+        pop     iy
+        pop     bc
+        push    iy
+        ld      iy, #iyFlags
+        push    hl
+        ld      a, b
+        or      c
+        jr      z, mc_done
+        ex      de, hl
+        ldir
+mc_done:
+        pop     de
+        ret
+
+; void k_fb_blit_tile(uint8_t col, uint8_t row, const uint8_t *tile8) [A=col, L=row, stack[+2]=tile8]
+_k_fb_blit_tile::
+        ld      c, a
+        ld      a, l
+        add     a, l
+        add     a, l                    ; A = row * 3 (0..21)
+        ld      l, a
+        ld      h, #0
+        add     hl, hl                  ; *6
+        add     hl, hl                  ; *12
+        add     hl, hl                  ; *24
+        add     hl, hl                  ; *48
+        add     hl, hl                  ; *96
+        ld      b, #0
+        add     hl, bc                  ; + col
+        ld      de, #plotSScreen
+        add     hl, de
+        ex      de, hl                  ; DE = &plotSScreen[row*96 + col]
+        pop     iy
+        pop     hl                      ; HL = tile8 (callee cleanup)
+        push    iy
+        ld      iy, #iyFlags
+        ld      b, #8
+bt_row:
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        ld      a, e
+        add     a, #12
+        ld      e, a
+        jr      nc, bt_nc
+        inc     d
+bt_nc:
+        djnz    bt_row
+        ret
+
+; void k_fb_set_px(uint8_t x, uint8_t y, uint8_t ink) [A=x, L=y, stack[+2]=ink (1B callee cleanup)]
+_k_fb_set_px::
+        ld      c, a
+        cp      #96
+        jr      nc, spx_ret
+        ld      a, l
+        cp      #64
+        jr      nc, spx_ret
+        ld      h, #0
+        add     hl, hl
+        add     hl, hl
+        ld      d, h
+        ld      e, l
+        add     hl, hl
+        add     hl, de                  ; HL = y * 12
+        ld      a, c
+        rrca
+        rrca
+        rrca
+        and     #0x1F
+        ld      e, a
+        ld      d, #0
+        add     hl, de
+        ld      de, #plotSScreen
+        add     hl, de
+        ld      a, c
+        and     #7
+        ld      de, #px_masks
+        add     a, e
+        ld      e, a
+        jr      nc, spx_mnc
+        inc     d
+spx_mnc:
+        ld      a, (de)
+        ld      b, a
+        push    hl
+        ld      hl, #4
+        add     hl, sp
+        ld      a, (hl)
+        pop     hl
+        or      a
+        jr      z, spx_clr
+        ld      a, (hl)
+        or      b
+        ld      (hl), a
+        jr      spx_ret
+spx_clr:
+        ld      a, b
+        cpl
+        and     (hl)
+        ld      (hl), a
+spx_ret:
+        pop     hl
+        inc     sp
+        jp      (hl)
+px_masks:
+        .db     0x80, 0x40, 0x20, 0x10, 0x08, 0x04, 0x02, 0x01
+
+; void ti84_blit_bytes(uint8_t *dst, const uint8_t *src, uint8_t stride, uint8_t h, uint8_t or_mode)
+; SDCC __sdcccall(1): HL=dst, DE=src, stack[+2]=stride, [+3]=h, [+4]=or_mode (3B callee cleanup!)
+_ti84_blit_bytes::
+        push    ix
+        ld      ix, #0
+        add     ix, sp
+        ; IX+4 = stride, IX+5 = h, IX+6 = or_mode; HL = dst, DE = src
+        ld      c, 5(ix)                ; C = h (rows)
+bb_row:
+        ld      a, c
+        or      a
+        jr      z, bb_done
+        push    hl                      ; save row start dst
+        ld      b, 4(ix)                ; B = stride (bytes/row)
+bb_col:
+        ld      a, (de)                 ; src byte
+        inc     de
+        bit     0, 6(ix)                ; or_mode?
+        jr      z, bb_store
+        or      (hl)
+bb_store:
+        ld      (hl), a
+        inc     hl
+        djnz    bb_col
+        pop     hl
+        push    bc
+        ld      bc, #12
+        add     hl, bc
+        pop     bc
+        dec     c
+        jr      bb_row
+bb_done:
+        pop     ix
+        pop     hl                      ; ret addr
+        inc     sp                      ; clean 3 bytes of stack args
+        inc     sp
+        inc     sp
+        jp      (hl)
 
 ; AppVar name headers (type 0x15 = AppVarObj)
 str_cndata_name:

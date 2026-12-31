@@ -168,10 +168,17 @@ static uint8_t enter_neighbor_room(uint8_t dir, uint8_t nr, uint8_t nc) {
 
 uint8_t OV_ENTRY_FN(uint8_t cmd) {
     CnState *s = g_cn;
+    uint8_t i, has_mon = 0u;
     (void)cmd;
+    for (i = 0u; i < 12u; i++) {
+        const CnMonster *m = &s->mons[i];
+        if (m->cid && m->room == s->p_room && !(m->flags & MFLAG_MIMIC_HIDDEN)) {
+            has_mon = 1u;
+            break;
+        }
+    }
     while (!s->exit_req) {
         uint8_t p = k_poll();
-        k_delay_ms(22u);
 
         if (p & KEY_START) return DUN_RET_OPEN_PAUSE;
         if (p & KEY_B)     return DUN_RET_OPEN_ITEMS;
@@ -293,7 +300,8 @@ uint8_t OV_ENTRY_FN(uint8_t cmd) {
         }
 
         if (s->auto_active) return DUN_RET_NONE;
-        if ((s->anim_tick & 3u) == 0u) return DUN_RET_NONE;
+        if (has_mon && (s->anim_tick & 7u) == 0u) return DUN_RET_NONE;
+        k_delay_ms(22u);
     }
     return DUN_RET_NONE;
 }

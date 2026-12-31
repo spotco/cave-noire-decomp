@@ -59,8 +59,6 @@ static void run_title(void) {
             }
             k_present();
         }
-        k_delay_ms(25u);
-
         if (p & KEY_SEL) {
             enh ^= 1u;
             s->save.flags = (uint8_t)((s->save.flags & ~1u) | enh);
@@ -72,6 +70,8 @@ static void run_title(void) {
         } else if ((p & (KEY_A | KEY_START)) || s->auto_active) {
             k_beep(50u, 8u);
             s->screen = (s->save.flags & 2u) ? SCR_GUILD : SCR_CHAR_SELECT;
+        } else {
+            k_delay_ms(25u);
         }
     }
 }
@@ -142,7 +142,6 @@ static void run_char_select(void) {
             }
             k_present();
         }
-        k_delay_ms(25u);
 
         if (p & KEY_LEFT)  {
             uint8_t max_c = (cy == 2u) ? 8u : 9u;
@@ -205,6 +204,7 @@ static void run_char_select(void) {
                 }
             }
         }
+        if (!p) k_delay_ms(25u);
     }
 }
 
@@ -265,7 +265,6 @@ static void run_guild(void) {
             k_draw_text_c(0u, 53u, 1u, 0u, 96u, "GUILD");
             k_present();
         }
-        k_delay_ms(25u);
 
         if (p & KEY_UP)   { sel = (sel == 0u) ? 3u : (uint8_t)(sel - 1u); k_beep(90u, 2u); dirty = 1u; }
         if (p & KEY_DOWN) { sel = (sel >= 3u) ? 0u : (uint8_t)(sel + 1u); k_beep(90u, 2u); dirty = 1u; }
@@ -285,6 +284,7 @@ static void run_guild(void) {
                 else                s->screen = SCR_STATS;
             }
         }
+        if (!p) k_delay_ms(25u);
     }
 }
 
@@ -308,7 +308,6 @@ static void run_config(void) {
             k_draw_text(0u, 18u, 47u, 1u, "BACK");
             k_present();
         }
-        k_delay_ms(25u);
 
         if (s->auto_active) { s->screen = SCR_GUILD; return; }
         if (p & KEY_UP)   { sel = (sel == 0u) ? 3u : (uint8_t)(sel - 1u); erase_arm = 0u; k_beep(90u, 2u); dirty = 1u; }
@@ -339,6 +338,7 @@ static void run_config(void) {
                 s->screen = SCR_GUILD;
             }
         }
+        if (!p) k_delay_ms(25u);
     }
 }
 
@@ -386,11 +386,11 @@ static void run_stats(void) {
             }
             k_present();
         }
-        k_delay_ms(25u);
 
         if (s->auto_active) { s->screen = SCR_GUILD; return; }
         if (p & (KEY_LEFT | KEY_RIGHT | KEY_UP | KEY_DOWN)) { page ^= 1u; k_beep(85u, 2u); dirty = 1u; }
         else if (p & (KEY_A | KEY_B | KEY_START)) { s->screen = SCR_GUILD; k_beep(100u, 3u); }
+        else { k_delay_ms(25u); }
     }
 }
 
