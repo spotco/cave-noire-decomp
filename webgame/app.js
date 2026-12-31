@@ -202,6 +202,55 @@ const FONT_5X7 = {
   "Z": [31,1,2,4,8,16,31],
 };
 
+/* Exact Bank 1 $7092 Guild Girl mouth/blink frame index sequence (0=$20, 1=$22, 2=$24) */
+const CERT_GM_FRAMES = [1, 1, 2, 1, 0, 2, 0, 0];
+
+/* Exact Bank 1 $415B Boulder 8-entry screen-shake offsets */
+const BOULDER_SHAKE = [[-1, -2], [1, 2], [-2, 1], [2, -1], [-1, 2], [-1, -2], [1, 2], [1, -2]];
+
+/* Exact Bank 3 $6F4C settled Q4 Fairy screen (x, y) positions for counts 1..9 */
+const QC_Q4_FAIRY_START = [0, 1, 3, 6, 10, 15, 21, 28, 36];
+const QC_Q4_FAIRY_POS = [
+  [0x50,0x58],
+  [0x3F,0x58],[0x60,0x58],
+  [0x3F,0x58],[0x60,0x58],[0x50,0x68],
+  [0x1F,0x59],[0x3F,0x58],[0x60,0x58],[0x80,0x59],
+  [0x30,0x59],[0x50,0x58],[0x6F,0x59],[0x40,0x69],[0x5F,0x69],
+  [0x1F,0x59],[0x3F,0x58],[0x2F,0x68],[0x60,0x58],[0x80,0x59],[0x70,0x68],
+  [0x1F,0x58],[0x3F,0x58],[0x60,0x58],[0x80,0x59],[0x2F,0x68],[0x50,0x68],[0x70,0x68],
+  [0x18,0x58],[0x37,0x59],[0x57,0x59],[0x77,0x59],[0x28,0x68],[0x47,0x68],[0x68,0x68],[0x88,0x69],
+  [0x0F,0x59],[0x30,0x59],[0x50,0x58],[0x6F,0x59],[0x90,0x59],[0x1F,0x69],[0x40,0x69],[0x5F,0x69],[0x80,0x69],
+].map(([ox, oy]) => [ox - 8, oy - 16]);
+
+/* Exact Bank 1 $709A Shrine crest screen positions (Q1, Q2, Q3, Q4) */
+const SHRINE_CREST_POS = [
+  [72, 72], // Q1 Monster ($9929 -> col 9, row 9)
+  [72, 40], // Q2 Gold    ($98A9 -> col 9, row 5)
+  [56, 56], // Q3 Orb     ($98E7 -> col 7, row 7)
+  [88, 56], // Q4 Fairy   ($98EB -> col 11, row 7)
+];
+
+function sm83AddDaa(a, e) {
+  const h = ((a & 0x0F) + (e & 0x0F)) > 0x0F ? 1 : 0;
+  const s = a + e;
+  let c = s > 0xFF ? 1 : 0;
+  const r = s & 0xFF;
+  let adj = 0;
+  if (h || (r & 0x0F) > 9) adj |= 0x06;
+  if (c || r > 0x99) { adj |= 0x60; c = 1; }
+  return { val: (r + adj) & 0xFF, carry: c };
+}
+
+function getDefeatedMonsters() {
+  if (!state.wasm || !state.wasm.wasm_get_defeated_count) return [];
+  const cnt = state.wasm.wasm_get_defeated_count();
+  const ptr = state.wasm.wasm_get_defeated_mons_ptr();
+  const mem = new Uint8Array(state.wasm.memory.buffer);
+  const out = [];
+  for (let i = 0; i < cnt; i++) out.push(mem[ptr + i]);
+  return out;
+}
+
 /* -------------------------------------------------------------------------
  * Helpers
  * ------------------------------------------------------------------------- */
@@ -397,22 +446,33 @@ const state = {
   // Authentic DMG BGP fade state (0xE4 normal, 0x90, 0x40, 0x00 white)
   bgp: 0xE4,
 
-  // Boot Intro Cutscene ("konami" -> "gargoyle" -> "spiral" -> null)
+  // Boot Intro & Attract-Mode Cutscene ("konami" -> "gargoyle" -> "spiral" -> null, plus "attract")
   intro: {
     phase: "konami",
     timer: 0,
     titleBgmStarted: false,
+    titleIdleTicks: 0,
+    attractSlide: 0,
   },
 
   // Guild Stats Overlay (START+LEFT+B or Stats button)
   guildStatsOpen: false,
   guildStatsPage: 0,
 
-  // Quest Clear Result Certificate sub-page
-  clearCertPage: false,
+  // Quest Clear / Result Certificate / Crest Shrine sub-flow ("celebration" | "cert" | "shrine")
+  clearPhase: "celebration",
+  clearTicks: 0,
+  certCursor: 0, // 0 = Next (Guild), 1 = End (Title)
+  shrineTicks: 0,
+  shrinePlaced: false,
 
-  // Transition cutscene overlay (floor banner, room fade, warp, collapse->gameover)
-  // { kind, timer, duration, floor, questType, prevSnap, bgp, onDone }
+  // Active Lamplit spiral reveal animation (overlay dark mask uncovering outward)
+  lamplitAnim: null,
+
+  // Active Fairy Rescue orbit animation
+  fairyOrbit: null,
+
+  // Transition cutscene overlay (floor banner, room fade, hole fall, lava death, quest clear flyout, collapse, gameover fade)
   transition: null,
 
   // Active combat / spell / item VFX overlays & floating damage popups
@@ -423,6 +483,7 @@ const state = {
   shakeMonTimer: 0,
   ghostMon: null, // Keeps killed monster briefly visible during hit-flash + dissolve!
   screenShake: 0,
+  boulderShake: 0,
 
   // Held keys for START+LEFT+B Guild Stats combo
   heldKeys: new Set(),
@@ -535,7 +596,11 @@ function dispatchStepEffects(prev, next, inputBits) {
   // 1. Scene transitions & BGM selection (matching c_src/sound_gb.c)
   if (next.scene !== prev.scene) {
     state.guildStatsOpen = false;
-    state.clearCertPage = false;
+    state.clearPhase = "celebration";
+    state.clearTicks = 0;
+    state.certCursor = 0;
+    state.lamplitAnim = null;
+    state.fairyOrbit = null;
 
     if (next.scene === SCENE.GUILD) {
       if (prev.scene === SCENE.TITLE) apu.play(SND.SFX_CONFIRM);
@@ -738,6 +803,7 @@ function dispatchStepEffects(prev, next, inputBits) {
         break;
       case ITEM.LAMPLIT:
         apu.play(SND.SFX_LAMPLIT);
+        state.lamplitAnim = { timer: 0, duration: 36, prevDark: new Uint8Array(prev.dark_mask) };
         addVfx({ kind: "light_ring", x: hx, y: hy, duration: 28 });
         logEvent("Lamplit illuminated the room!");
         break;
@@ -757,6 +823,7 @@ function dispatchStepEffects(prev, next, inputBits) {
         break;
       case ITEM.BOULDER:
         apu.play(SND.SFX_BOULDER);
+        state.boulderShake = 24;
         addVfx({ kind: "sparkle", x: tx, y: ty, duration: 22 });
         break;
       case ITEM.KEY:
@@ -820,6 +887,12 @@ function dispatchStepEffects(prev, next, inputBits) {
         apu.play(SND.SFX_FAIRY_UNLOCK);
         apu.playDelayed(SND.SFX_FAIRY_VANISH, 12);
         if (!next.bgm_muted) apu.playDelayed(SND.BGM_FAIRY_RESCUE, 20);
+        state.fairyOrbit = {
+          timer: 0,
+          duration: 72,
+          cx: next.player_col * 16 + 8,
+          cy: next.player_row * 16 + 8,
+        };
         addVfx({ kind: "sparkle", x: next.player_col * 16 + 8, y: next.player_row * 16 + 8, duration: 32 });
         addFloatText("FAIRY!", next.player_col * 16 + 8, Math.max(10, next.player_row * 16 - 6), 44);
         logEvent(`Rescued a Fairy! (${ev.a}/${ev.b})`);
@@ -886,19 +959,78 @@ function dispatchStepEffects(prev, next, inputBits) {
   }
 
   if (holeEv) {
-    apu.play(SND.SFX_HOLE_FALL);
+    // Exact c_src/anim_trans_gb.c:565-610 hole-cell computation!
+    // Hero MUST move ONTO the hole cell (hr, hc) before sinking feet-first down into it!
+    let hr = prev.player_row;
+    let hc = prev.player_col;
+    let hf = prev.player_facing & 3;
+    const preTile = prev.tiles[hr * 10 + hc] & 0x7F;
+    let fromCrumble = (preTile === 0x0F);
+
+    if (prev.substate === SUB.AIM_CURSOR && prev.pending_item_id === ITEM.FLIGHT) {
+      fromCrumble = false;
+      hr = prev.cursor_row;
+      hc = prev.cursor_col;
+    } else {
+      let nr = hr, nc = hc, nf = hf;
+      if (inputBits & INPUT.RIGHT)      { nf = 0; if (nc + 1 < 10) nc++; }
+      else if (inputBits & INPUT.LEFT)  { nf = 1; if (nc > 0) nc--; }
+      else if (inputBits & INPUT.UP)    { nf = 2; if (nr > 0) nr--; }
+      else if (inputBits & INPUT.DOWN)  { nf = 3; if (nr + 1 < 8) nr++; }
+      const nt = prev.tiles[nr * 10 + nc] & 0x7F;
+      if ((nr !== hr || nc !== hc) && (nt === 0x0E || nt === 0x1E)) {
+        fromCrumble = false;
+        hr = nr; hc = nc; hf = nf;
+      } else if (!fromCrumble && (nr !== hr || nc !== hc)) {
+        hr = nr; hc = nc; hf = nf;
+      }
+    }
+
+    const preSnapCopy = { ...prev, tiles: new Uint8Array(prev.tiles) };
+    const prePhase = fromCrumble ? 22 : 12; // 22f crumble collapse + pause, or 12f stand on hole
+    const sinkDur = 36;
+    const bannerDur = 44;
+    const landDur = 48;
+    const lethalHole = !!diedEv;
+
     state.transition = {
       kind: "hole_fall",
       timer: 0,
-      duration: 64,
+      duration: prePhase + sinkDur + bannerDur + landDur,
+      prePhase,
+      sinkDur,
+      bannerDur,
+      landDur,
+      fromCrumble,
+      crumbleDone: false,
+      fallSfxPlayed: false,
+      crashSfxPlayed: false,
+      hr, hc, hf,
       floor: next.current_floor,
       questType: next.quest_type,
       questLevel: next.quest_level,
-      prevSnap: prev,
+      prevSnap: preSnapCopy,
+      lethalHole,
       onDone: () => {
-        apu.play(SND.SFX_HOLE_CRASH);
-        state.screenShake = 12;
-        if (next.is_dark_floor !== prev.is_dark_floor) apu.playDungeonBgm(next, false);
+        if (next.is_dark_floor !== prev.is_dark_floor && !lethalHole) {
+          apu.playDungeonBgm(next, false);
+        }
+        if (lethalHole) {
+          apu.play(SND.STOP_ALL);
+          apu.play(SND.SFX_DEFEAT);
+          state.transition = {
+            kind: "death_collapse",
+            timer: 0,
+            duration: 56,
+            prevSnap: next,
+            onDone: () => {
+              state.aiStepCooldown = 90;
+              apu.play(SND.BGM_GAME_OVER);
+            },
+          };
+        } else if (next.hp >= 1 && next.hp <= 3) {
+          apu.playLowHp(next.hp);
+        }
       },
     };
     logEvent(`Fell down a hole to B${next.current_floor}F!`);
@@ -918,40 +1050,71 @@ function dispatchStepEffects(prev, next, inputBits) {
     logEvent(`Descended to B${next.current_floor}F.`);
   }
 
-  // 8. Quest Clear Celebration Cutscene + Bank 2 PCM Victory Voice!
+  // 8. Authentic Multi-Stage Quest Clear Cutscene (Exit Ascent -> Flying Out of Dungeon -> Clear Intro -> PCM -> Banner!)
   if (clearEv) {
-    state.clearCertPage = false;
+    state.clearPhase = "celebration";
+    state.clearTicks = 0;
+    state.certCursor = 0;
+    state.shrineTicks = 0;
+    state.shrinePlaced = false;
     apu.play(SND.STOP_ALL);
     apu.play(SND.SFX_VICTORY);
     state.transition = {
-      kind: "quest_clear_intro",
+      kind: "quest_clear_seq",
       timer: 0,
-      duration: 42,
+      duration: 300, // 0..76 ascent, 76..88 fadeout, 88..236 sky flyout, 236..300 clear intro drop + PCM + banner
       prevSnap: prev,
+      skyBgmPlayed: false,
+      pcmPlayed: false,
+      trophySfxPlayed: false,
       onDone: () => {
-        state.aiStepCooldown = 90;
-        apu.playVictoryVoice();
-        apu.playDelayed(SND.BGM_QUEST_CLEAR, 26);
+        state.aiStepCooldown = 120;
+        state.clearPhase = "celebration";
+        state.clearTicks = 0;
+        apu.play(SND.SFX_QC_BANNER);
       },
     };
     logEvent(`QUEST CLEARED: ${QUEST_NAMES[next.quest_type]} L${next.quest_level}!`);
   }
 
-  // 9. Pre-Game-Over Hero Collapse + 4-Step White Fade -> Game Over Screen!
-  if (diedEv) {
-    apu.play(SND.STOP_ALL);
-    apu.play(SND.SFX_DEFEAT);
-    state.transition = {
-      kind: "death_collapse",
-      timer: 0,
-      duration: 64,
-      prevSnap: prev,
-      onDone: () => {
-        state.aiStepCooldown = 90;
-        apu.play(SND.BGM_GAME_OVER);
-      },
-    };
-    logEvent("Hero collapsed! Game Over.");
+  // 9. Pre-Game-Over Lava Burn OR Hero Collapse + 4-Step White Fade -> Game Over Screen!
+  if (diedEv && !holeEv) {
+    const landTile = prev.active_room === next.active_room
+      ? (prev.tiles[next.player_row * 10 + next.player_col] & 0x7F)
+      : 0;
+    const isLava = !monAtk && (landTile === 0x19 || landTile === 0x1A || landTile === 0x1B);
+    if (isLava) {
+      apu.play(SND.STOP_ALL);
+      apu.play(SND.SFX_LAVA_BURN);
+      state.transition = {
+        kind: "lava_death",
+        timer: 0,
+        duration: 72,
+        lr: next.player_row,
+        lc: next.player_col,
+        lf: next.player_facing & 3,
+        prevSnap: prev,
+        onDone: () => {
+          state.aiStepCooldown = 90;
+          apu.play(SND.BGM_GAME_OVER);
+        },
+      };
+      logEvent("Fell into lava! Game Over.");
+    } else {
+      apu.play(SND.STOP_ALL);
+      apu.play(SND.SFX_DEFEAT);
+      state.transition = {
+        kind: "death_collapse",
+        timer: 0,
+        duration: 64,
+        prevSnap: prev,
+        onDone: () => {
+          state.aiStepCooldown = 90;
+          apu.play(SND.BGM_GAME_OVER);
+        },
+      };
+      logEvent("Hero collapsed! Game Over.");
+    }
   }
 
   // Poison tick in EXPLORE dropping HP to 1..3
@@ -967,6 +1130,7 @@ function dispatchStepEffects(prev, next, inputBits) {
 function skipBootIntro() {
   if (!state.intro.phase) return;
   state.intro.phase = null;
+  state.intro.titleIdleTicks = 0;
   state.bgp = 0xE4;
   apu.unlock();
   if (!state.intro.titleBgmStarted) {
@@ -1003,9 +1167,14 @@ function sendPlayerInput(bits) {
     apu.play(SND.BGM_TITLE);
   }
 
-  // Allow skipping floor banner / fade transition on A/START
+  // Allow skipping non-lethal transition on START/A
   if (state.transition) {
-    if (state.transition.kind !== "death_collapse" && (bits & (INPUT.START | INPUT.A))) {
+    if (
+      state.transition.kind !== "death_collapse" &&
+      state.transition.kind !== "lava_death" &&
+      state.transition.kind !== "gameover_fade" &&
+      (bits & (INPUT.START | INPUT.A))
+    ) {
       const done = state.transition.onDone;
       state.transition = null;
       state.bgp = 0xE4;
@@ -1026,14 +1195,123 @@ function sendPlayerInput(bits) {
     return;
   }
 
-  // Quest Clear Celebration -> Result Certificate -> Guild
-  if (state.snap.scene === SCENE.DUNGEON && state.snap.run_outcome === 2 && !state.clearCertPage) {
-    if (bits & (INPUT.A | INPUT.START)) {
-      state.clearCertPage = true;
-      apu.play(SND.SFX_CONFIRM);
+  // Quest Clear Celebration -> Result Certificate (Girl Art!) -> (L6/L10 Shrine) -> Guild / Title
+  if (state.snap.scene === SCENE.DUNGEON && state.snap.run_outcome === 2) {
+    const isMilestone = state.snap.quest_level === 6 || state.snap.quest_level === 10;
+    if (state.clearPhase === "celebration") {
+      if (bits & (INPUT.A | INPUT.START)) {
+        state.certCursor = 0;
+        state.clearTicks = 0;
+        state.transition = {
+          kind: "cert_fade",
+          timer: 0,
+          duration: 24,
+          onMid: () => {
+            state.clearPhase = "cert";
+            state.clearTicks = 0;
+            const otherCleared = [0, 1, 2, 3].filter(
+              (i) => (i + 1) !== state.snap.quest_type && state.snap.unlocked_level[i] > state.snap.quest_level
+            ).length;
+            apu.play(SND.BGM_GUILD);
+            if (otherCleared === 3 && isMilestone) {
+              apu.play(state.snap.quest_level === 6 ? SND.BGM_ALL_L6_CLEAR : SND.BGM_ALL_L10_CLEAR);
+            }
+          },
+          onDone: () => {},
+        };
+        return;
+      }
+      return;
+    }
+    if (state.clearPhase === "cert") {
+      if (!isMilestone && (bits & (INPUT.LEFT | INPUT.RIGHT))) {
+        state.certCursor ^= 1;
+        apu.play(SND.SFX_CURSOR);
+        return;
+      }
+      if (bits & (INPUT.A | INPUT.START)) {
+        if (isMilestone) {
+          state.clearPhase = "shrine";
+          state.shrineTicks = 0;
+          state.shrinePlaced = false;
+          state.certCursor = 0;
+          apu.play(SND.SFX_CONFIRM);
+          return;
+        }
+        if (state.certCursor === 0) {
+          // Next -> Return to Guild (keeping 0x0F Guild BGM playing!)
+          apu.play(SND.SFX_CONFIRM);
+          const prev = state.snap;
+          state.wasm.wasm_step(INPUT.A);
+          refreshSnapshot();
+          dispatchStepEffects(prev, state.snap, INPUT.A);
+          saveSramToStorage();
+          updateStatusUI();
+          return;
+        }
+        // End -> Fade out & return cleanly to Title!
+        apu.fadeOut(0x18);
+        state.transition = {
+          kind: "gameover_fade",
+          timer: 0,
+          duration: 24,
+          onDone: () => {
+            state.wasm.wasm_step(INPUT.A); // -> Guild
+            refreshSnapshot();
+            // Return to Title cleanly by resetting intro phase to settled Title
+            state.intro.phase = null;
+            state.intro.titleBgmStarted = true;
+            // Note: core lands in Guild; play Title BGM only if leaving to Title, else show Guild
+            // Match GB: erase in-run state & show Guild or Title
+            apu.play(SND.BGM_GUILD);
+            updateStatusUI();
+          },
+        };
+        return;
+      }
+      return;
+    }
+    if (state.clearPhase === "shrine") {
+      if (bits & (INPUT.LEFT | INPUT.RIGHT)) {
+        state.certCursor ^= 1;
+        apu.play(SND.SFX_CURSOR);
+        return;
+      }
+      if (bits & (INPUT.A | INPUT.START)) {
+        apu.play(SND.SFX_CONFIRM);
+        const prev = state.snap;
+        state.wasm.wasm_step(INPUT.A);
+        refreshSnapshot();
+        dispatchStepEffects(prev, state.snap, INPUT.A);
+        saveSramToStorage();
+        updateStatusUI();
+        return;
+      }
       return;
     }
   }
+
+  // Authentic Game Over -> Guild 4-step white fade (c_src/anim_trans_gb.c:944)
+  if (state.snap.scene === SCENE.DUNGEON && state.snap.run_outcome === 1 && (bits & (INPUT.A | INPUT.START))) {
+    apu.fadeOut(4);
+    state.transition = {
+      kind: "gameover_fade",
+      timer: 0,
+      duration: 22,
+      onDone: () => {
+        const prev = state.snap;
+        state.wasm.wasm_step(INPUT.A);
+        refreshSnapshot();
+        dispatchStepEffects(prev, state.snap, INPUT.A);
+        saveSramToStorage();
+        updateStatusUI();
+      },
+    };
+    return;
+  }
+
+  // Reset Title idle attract counter on any input
+  state.intro.titleIdleTicks = 0;
 
   const prev = state.snap;
   state.wasm.wasm_step(bits);
@@ -1120,17 +1398,12 @@ function renderBootIntro() {
     }
     state.bgp = 0xE4;
   } else if (intro.phase === "gargoyle") {
-    // Shimmering dark fog + Gargoyle (class 22!) + slash flash
-    const theme0 = A.themes[0];
-    const shim = (intro.timer >> 2) & 1;
+    // Authentic 4-frame shimmering dark fog ($7F8F) + Gargoyle ($16) + slash flash
+    const fogFrame = (intro.timer >> 2) & 3;
     for (let r = 0; r < 9; r++) {
       for (let c = 0; c < 10; c++) {
-        octx.drawImage(theme0, 33 * 16, 0, 16, 16, c * 16, r * 16, 16, 16);
+        octx.drawImage(A.anim_fog, fogFrame * 16, 0, 16, 16, c * 16, r * 16, 16, 16);
       }
-    }
-    if (shim) {
-      octx.fillStyle = "rgba(85,85,85,0.18)";
-      octx.fillRect(0, 0, 160, 144);
     }
     // Fade in first 24f
     if (intro.timer < 8) state.bgp = 0x00;
@@ -1138,14 +1411,13 @@ function renderBootIntro() {
     else if (intro.timer < 24) state.bgp = 0x90;
     else state.bgp = 0xE4;
 
-    // Gargoyle centered at (64, 52), flapping wings + slash flash at t=52..62
+    // Gargoyle ($16 = class 22) centered at (64, 52), flapping + attack flash at t=52..62
     const gMeta = A.monstersMeta["22"];
     if (gMeta && intro.timer >= 20) {
       const poses = Object.values(gMeta.poses);
       const p = poses[(intro.timer >> 4) % poses.length];
       octx.drawImage(A.monsters, p.x, p.y, p.w, p.h, 80 - p.w, 72 - p.h, p.w * 2, p.h * 2);
       if (intro.timer >= 52 && intro.timer < 62) {
-        // Gargoyle claw slash flash!
         octx.strokeStyle = "rgb(255,255,255)";
         octx.lineWidth = 3;
         octx.beginPath();
@@ -1159,10 +1431,10 @@ function renderBootIntro() {
   } else if (intro.phase === "spiral") {
     // Authentic outward tile reveal uncovering settled Cave Noire Title Screen
     state.bgp = 0xE4;
-    const theme0 = A.themes[0];
+    const fogFrame = (intro.timer >> 2) & 3;
     for (let r = 0; r < 9; r++) {
       for (let c = 0; c < 10; c++) {
-        octx.drawImage(theme0, 33 * 16, 0, 16, 16, c * 16, r * 16, 16, 16);
+        octx.drawImage(A.anim_fog, fogFrame * 16, 0, 16, 16, c * 16, r * 16, 16, 16);
       }
     }
     const radius = (intro.timer / 36) * 120;
@@ -1172,6 +1444,17 @@ function renderBootIntro() {
     octx.clip();
     octx.drawImage(A.title_bg, 0, 0);
     octx.restore();
+  } else if (intro.phase === "attract") {
+    // Authentic 4 Attract-Mode Story Poem Slides (Bank 5 $6F98..$6FAA + Bank 3 OAM)
+    const sIdx = intro.attractSlide & 3;
+    octx.drawImage(A.attract_slides[sIdx], 0, 0);
+    if (intro.timer < 5) state.bgp = 0x00;
+    else if (intro.timer < 10) state.bgp = 0x40;
+    else if (intro.timer < 15) state.bgp = 0x90;
+    else if (intro.timer > 140) state.bgp = 0x00;
+    else if (intro.timer > 135) state.bgp = 0x40;
+    else if (intro.timer > 130) state.bgp = 0x90;
+    else state.bgp = 0xE4;
   }
 }
 
@@ -1204,16 +1487,62 @@ function renderScene(snap) {
       return;
     }
     if (tr.kind === "hole_fall") {
-      if (tr.timer < 24) {
-        // Hero sinking down into the hole!
-        renderDungeonRoom(tr.prevSnap, { sinkFrac: tr.timer / 24 });
+      const t = tr.timer;
+      // 1. Crumble collapse (if from $0F) + stand ON TOP of hole (hr, hc)
+      if (t < tr.prePhase) {
+        if (tr.fromCrumble && t >= 10 && !tr.crumbleDone) {
+          tr.crumbleDone = true;
+          apu.play(SND.SFX_CRUMBLE);
+          tr.prevSnap.tiles[tr.hr * 10 + tr.hc] = 0x0E;
+        }
+        renderDungeonRoom(tr.prevSnap, { heroOverride: { row: tr.hr, col: tr.hc, facing: tr.hf } });
         return;
       }
-      octx.fillStyle = "rgb(0,0,0)";
-      octx.fillRect(0, 0, 160, 144);
-      drawBox(20, 42, 120, 56);
-      drawText("FELL INTO HOLE!", 34, 54, 0);
-      drawText(`FLOOR B${tr.floor}F`, 50, 72, 0);
+      // 2. Feet-first sink DOWN into the hole cell (hr, hc), hero ALWAYS drawn ON TOP of the hole!
+      const sinkT = t - tr.prePhase;
+      if (sinkT < tr.sinkDur) {
+        if (!tr.fallSfxPlayed) {
+          tr.fallSfxPlayed = true;
+          apu.play(SND.SFX_HOLE_FALL);
+        }
+        renderDungeonRoom(tr.prevSnap, {
+          heroOverride: { row: tr.hr, col: tr.hc, facing: tr.hf },
+          sinkFrac: Math.min(1, sinkT / tr.sinkDur),
+        });
+        return;
+      }
+      // 3. Authentic clean "B NF" Floor Banner
+      const banT = sinkT - tr.sinkDur;
+      if (banT < tr.bannerDur) {
+        octx.fillStyle = "rgb(0,0,0)";
+        octx.fillRect(0, 0, 160, 144);
+        drawBox(28, 48, 104, 44);
+        drawText(`FLOOR B${tr.floor}F`, 50, 66, 0);
+        return;
+      }
+      // 4. Floor N+1 Crash Landing: 0x5C crash + stunned hero + SCX=±2 shake + floating '-4' dmg!
+      const landT = banT - tr.bannerDur;
+      if (!tr.crashSfxPlayed) {
+        tr.crashSfxPlayed = true;
+        apu.play(SND.SFX_HOLE_CRASH);
+        addFloatText("-4", snap.player_col * 16 + 8, Math.max(10, snap.player_row * 16 - 8), 36, 18);
+      }
+      const shakeX = landT < 24 ? ((landT & 2) ? 2 : -2) : 0;
+      renderDungeonRoom(snap, { collapsed: true, forceShakeX: shakeX });
+      return;
+    }
+    if (tr.kind === "lava_death") {
+      // Hero steps onto lava, sinks slowly feet-first over 52f, then 4-step white fade -> Game Over!
+      if (tr.timer < 52) {
+        renderDungeonRoom(tr.prevSnap, {
+          heroOverride: { row: tr.lr, col: tr.lc, facing: tr.lf },
+          sinkFrac: Math.min(1, tr.timer / 52),
+        });
+      } else {
+        renderDungeonRoom(tr.prevSnap, { hideHero: true });
+        const s = Math.min(3, Math.floor((tr.timer - 52) / 5));
+        state.bgp = [0xE4, 0x90, 0x40, 0x00][s];
+      }
       return;
     }
     if (tr.kind === "room_fade") {
@@ -1225,12 +1554,78 @@ function renderScene(snap) {
       state.bgp = frac > 0.7 ? 0x00 : (frac > 0.35 ? 0x40 : 0x90);
       return;
     }
-    if (tr.kind === "quest_clear_intro") {
-      renderDungeonRoom(tr.prevSnap, { ascendPx: Math.min(28, tr.timer) });
-      if (tr.timer > 20) {
-        const s = Math.min(3, Math.floor((tr.timer - 20) / 6));
-        state.bgp = [0xE4, 0x90, 0x40, 0x00][s];
+    if (tr.kind === "quest_clear_seq") {
+      const t = tr.timer;
+      // Stage 0 (0..76): Hero ascends straight up off Exit Door with rising pose & glow!
+      if (t < 76) {
+        renderDungeonRoom(tr.prevSnap, { ascendPx: Math.floor(t * 1.8), risingPose: true });
+        return;
       }
+      // Stage 1 (76..88): 4-step white fade out
+      if (t < 88) {
+        renderDungeonRoom(tr.prevSnap, { hideHero: true });
+        state.bgp = [0xE4, 0x90, 0x40, 0x00][Math.min(3, Math.floor((t - 76) / 3))];
+        return;
+      }
+      // Stage 2 (88..236): AUTHENTIC FLYING OUT OF THE DUNGEON (scrolling brick shaft + soaring hero!)
+      if (t < 236) {
+        if (!tr.skyBgmPlayed) {
+          tr.skyBgmPlayed = true;
+          apu.play(SND.BGM_QUEST_CLEAR);
+        }
+        const st = t - 88;
+        const scy = (st * 2) % 144;
+        // Seamless vertical wrap scroll of sky_bg.webp (brick dungeon shaft!)
+        octx.drawImage(A.sky_bg, 0, scy);
+        octx.drawImage(A.sky_bg, 0, scy - 144);
+        const skyHero = snap.avatar === 0 ? A.sky_hero_0 : A.sky_hero_1;
+        const jitterY = (st & 4) ? 1 : 0;
+        octx.drawImage(skyHero, 72, 48 + jitterY);
+        // 4-step fade-in (0..16) and 4-step fade-out (128..148)
+        if (st < 16) state.bgp = [0x00, 0x40, 0x90, 0xE4][Math.floor(st / 4)];
+        else if (st >= 128) state.bgp = [0xE4, 0x90, 0x40, 0x00][Math.min(3, Math.floor((st - 128) / 5))];
+        else state.bgp = 0xE4;
+        return;
+      }
+      // Stage 3 (236..300): Parabolic hero drop onto Quest Clear scene + Bank 2 PCM Victory Voice!
+      const it = t - 236;
+      if (it >= 36 && !tr.pcmPlayed) {
+        tr.pcmPlayed = true;
+        apu.play(SND.STOP_ALL);
+        apu.playVictoryVoice();
+      }
+      if (it >= 24 && !tr.trophySfxPlayed) {
+        tr.trophySfxPlayed = true;
+        const qt = snap.quest_type;
+        if (qt === 2) apu.play(SND.SFX_QC_GOLD_BAG);
+        else if (qt === 3) apu.play(SND.SFX_QC_ORB_PLACE);
+        else if (qt === 4) apu.play(SND.SFX_QC_FAIRY_POP);
+      }
+      renderQuestClearCelebration(snap, { introTick: it, showBanner: false });
+      return;
+    }
+    if (tr.kind === "cert_fade") {
+      const half = tr.duration >> 1;
+      if (tr.timer === half && tr.onMid) {
+        tr.onMid();
+        tr.onMid = null;
+      }
+      if (tr.timer < half) {
+        renderQuestClearCelebration(snap, { showBanner: true });
+        state.bgp = [0xE4, 0x90, 0x40, 0x00][Math.min(3, Math.floor((tr.timer / half) * 4))];
+      } else {
+        renderResultCertificate(snap);
+        state.bgp = [0x00, 0x40, 0x90, 0xE4][Math.min(3, Math.floor(((tr.timer - half) / half) * 4))];
+      }
+      return;
+    }
+    if (tr.kind === "gameover_fade") {
+      if (snap.run_outcome === 1) {
+        octx.drawImage(snap.avatar === 0 ? A.game_over_bg_0 : A.game_over_bg_1, 0, 0);
+      } else {
+        renderResultCertificate(snap);
+      }
+      state.bgp = [0xE4, 0x90, 0x40, 0x00][Math.min(3, Math.floor((tr.timer / tr.duration) * 4))];
       return;
     }
     if (tr.kind === "death_collapse") {
@@ -1413,26 +1808,14 @@ function renderScene(snap) {
     return;
   }
 
-  /* ---- SCENE_DUNGEON: QUEST CLEAR / RESULT CERTIFICATE ---- */
+  /* ---- SCENE_DUNGEON: QUEST CLEAR / RESULT CERTIFICATE (GIRL ART!) / CREST SHRINE ---- */
   if (snap.run_outcome === 2) {
-    if (!state.clearCertPage) {
-      const qi = Math.max(0, Math.min(3, (snap.quest_type || 1) - 1));
-      octx.drawImage(A.quest_clear_bgs[qi], 0, 0);
-      // Player name at top ($9845) + exact Bank 3 $6D6D objective count digits in sentence gap (y=34)
-      drawText(decodeCharmapName(snap.name), 48, 18, 0);
-      const qcDigitX = [52, 76, 62, 64][qi];
-      drawText(String(snap.quest_progress).padStart(2, " "), qcDigitX, 34, 0);
-      drawTextOutlined("QUEST CLEAR!", 116, 10);
-      if ((state.frame >> 4) & 1) drawTextOutlined("PRESS A", 80, 132);
+    if (state.clearPhase === "celebration") {
+      renderQuestClearCelebration(snap, { showBanner: true });
+    } else if (state.clearPhase === "cert") {
+      renderResultCertificate(snap);
     } else {
-      const st = readClearAttempt(snap.quest_type, snap.quest_level);
-      drawBox(8, 10, 144, 124);
-      drawText("RESULT CERTIFICATE", 26, 20, 0);
-      drawText(`${QUEST_NAMES[snap.quest_type]} LV.${snap.quest_level}`, 32, 38, 0);
-      drawText(`SCORE : ${snap.quest_progress}/${snap.quest_target}`, 26, 56, 0);
-      drawText(`TURNS : ${snap.turn_count}`, 26, 70, 0);
-      drawText(`CLEARS: ${st.clears}/${st.attempts}`, 26, 84, 0);
-      drawText("PRESS A -> GUILD", 30, 112, 0);
+      renderCrestShrine(snap);
     }
     return;
   }
@@ -1557,6 +1940,161 @@ function renderScene(snap) {
   renderDungeonRoom(snap);
 }
 
+function renderQuestClearCelebration(snap, opts = {}) {
+  const A = state.assets;
+  const qi = Math.max(0, Math.min(3, (snap.quest_type || 1) - 1));
+  const av = snap.avatar & 1;
+  octx.drawImage(A.quest_clear_bgs[qi], 0, 0);
+
+  // Authentic 18-sprite smiling QUEST CLEAR emblem at (104, 8) drawn BEHIND dark text (attr=0x80!)
+  if (opts.showBanner) {
+    octx.save();
+    octx.globalCompositeOperation = "darken";
+    octx.drawImage(A.quest_clear_banner, 104, 8);
+    octx.restore();
+  }
+
+  // Centered player name at exact $9845 (y=18) + objective count at exact Bank 3 $6D6D (y=34)
+  const nm = decodeCharmapName(snap.name);
+  const nameX = 40 + Math.floor((8 - nm.length) * 4);
+  drawText(nm, nameX, 18, 0);
+  const qcDigitX = [52, 76, 62, 64][qi];
+  drawText(String(snap.quest_progress).padStart(2, " "), qcDigitX, 34, 0);
+
+  // Hero sprite: parabolic drop during introTick, or standing celebrating bounce (32f toggle)
+  const qcHero = av === 0 ? A.qc_hero_0 : A.qc_hero_1;
+  const landPos = [[110, 121], [34, 121], [Math.min(136, 84 + Math.max(0, snap.quest_progress - 1) * 8), 80], [110, 121]][qi];
+  if (opts.introTick !== undefined && opts.introTick < 26) {
+    const p = opts.introTick / 26;
+    const hx = Math.round(72 + (landPos[0] - 72) * p);
+    const hy = Math.round(112 - Math.sin(p * Math.PI) * 52 + (landPos[1] - 112) * p);
+    const frame = p < 0.7 ? 0 : 1;
+    octx.drawImage(qcHero, frame * 16, 0, 16, 16, hx, hy, 16, 16);
+  } else {
+    const frame = ((state.frame & 0x20) ? 3 : 2);
+    octx.drawImage(qcHero, frame * 16, 0, 16, 16, landPos[0], landPos[1], 16, 16);
+  }
+
+  // Per-Quest Trophy Display!
+  if (qi === 0 && opts.showBanner) {
+    // Q1 Monster Trophy Parade inside the `kg . m` box (exact Bank 3 $6D95/$6D9D/$6BC5/$6C13!)
+    const defeated = getDefeatedMonsters();
+    const list = defeated.length > 0 ? defeated : [2];
+    const tIdx = Math.floor(state.clearTicks / 96) % list.length;
+    const cid = Math.max(2, Math.min(27, list[tIdx] || 2));
+
+    // 1. Monster portrait centered in the 32x32 left slot of the trophy box (x=16..48, y=70..102)
+    const mMeta = A.monstersMeta[String(cid)];
+    if (mMeta) {
+      const p = mMeta.poses[String(mMeta.base)] || Object.values(mMeta.poses)[0];
+      if (p) {
+        const px = 32 - Math.floor(p.w / 2);
+        const py = 86 - Math.floor(p.h / 2);
+        octx.drawImage(A.monsters, p.x, p.y, p.w, p.h, px, py, p.w, p.h);
+      }
+    }
+    // 2. Trophy index (#1..N) at (56, 80) + Monster Name at (80, 72)
+    drawText(String(tIdx + 1).padStart(2, " "), 54, 80, 0);
+    const mName = A.strings.monsters[cid - 2] || `MON#${cid}`;
+    drawText(mName.slice(0, 10), 80, 72, 0);
+
+    // 3. Exact BCD weight (kg) & height (X.Y m) aligned cleanly around baked `kg . m`!
+    const b3 = (A.trophies && A.trophies.base[String(cid)]) || [0, 0x10, 0x10];
+    const off2 = (A.trophies && A.trophies.off[tIdx % A.trophies.off.length]) || [0, 0];
+    const rLo = sm83AddDaa(b3[1], off2[0]);
+    const rHi = sm83AddDaa(b3[0], rLo.carry);
+    const szHi = rHi.carry ? 0x99 : rHi.val;
+    const szLo = rHi.carry ? 0x99 : rLo.val;
+    const rWt = sm83AddDaa(b3[2], off2[1]);
+    const wt = rWt.carry ? 0x99 : rWt.val;
+
+    const d0 = szHi & 0x0F;
+    const d1 = (szLo >> 4) & 0x0F;
+    const d2 = szLo & 0x0F;
+    if (d0 > 0) drawText(String(d0), 80, 90, 0);
+    if (d0 > 0 || d1 > 0) drawText(String(d1), 88, 90, 0);
+    drawText(String(d2), 96, 90, 0);
+
+    // Height X.Y m straddling the baked '.' at x=128!
+    drawText(String((wt >> 4) & 0x0F), 122, 90, 0);
+    drawText(String(wt & 0x0F), 132, 90, 0);
+  } else if (qi === 1 && (opts.showBanner || (opts.introTick !== undefined && opts.introTick >= 24))) {
+    // Q2 Gold Bags (tens, y=68) & Gold Coins (ones, y=88)
+    const tens = Math.min(8, Math.floor(snap.quest_progress / 10));
+    const ones = snap.quest_progress % 10;
+    const bx0 = Math.floor((160 - tens * 16) / 2);
+    for (let i = 0; i < tens; i++) {
+      octx.drawImage(A.qc_props, 0, 0, 16, 16, bx0 + i * 16, 68, 16, 16);
+    }
+    const cx0 = Math.floor((160 - ones * 16) / 2);
+    for (let i = 0; i < ones; i++) {
+      octx.drawImage(A.qc_props, 16, 0, 16, 16, cx0 + i * 16, 88, 16, 16);
+    }
+  } else if (qi === 2 && (opts.showBanner || (opts.introTick !== undefined && opts.introTick >= 24))) {
+    // Q3 Orbs lined up in the center
+    const n = Math.min(9, snap.quest_progress);
+    const ox0 = Math.floor((160 - n * 16) / 2);
+    for (let i = 0; i < n; i++) {
+      octx.drawImage(A.item_icons, ITEM.ORB * 16, 0, 16, 16, ox0 + i * 16, 80, 16, 16);
+    }
+  } else if (qi === 3 && (opts.showBanner || (opts.introTick !== undefined && opts.introTick >= 24))) {
+    // Q4 Flapping Fairies at exact Bank 3 $6F4C coordinates!
+    const n = Math.max(1, Math.min(9, snap.quest_progress));
+    const start = QC_Q4_FAIRY_START[n - 1];
+    const flap = ((state.frame & 16) ? 1 : 0);
+    for (let i = 0; i < n; i++) {
+      const [fx, fy] = QC_Q4_FAIRY_POS[start + i];
+      octx.drawImage(A.qc_props, (2 + flap) * 16, 0, 16, 16, fx, fy, 16, 16);
+    }
+  }
+}
+
+function renderResultCertificate(snap) {
+  const A = state.assets;
+  const isMs = snap.quest_level === 6 || snap.quest_level === 10;
+  // Authentic Result Certificate WITH Guild Receptionist Girl art + baked "has beaten / level  ." + "Next   End"
+  octx.drawImage(isMs ? A.cert_bg_ms : A.cert_bg, 0, 0);
+
+  // Animated talking mouth / blink (exact Bank 1 $7092 CERT_GM_TILES at scr=(120, 72))
+  const mFrame = (state.clearTicks < 256) ? CERT_GM_FRAMES[(state.clearTicks >> 2) & 7] : 0;
+  octx.drawImage(A.cert_mouth, mFrame * 8, 0, 8, 16, 120, 72, 8, 16);
+
+  // Centered player name on chalkboard at exact OAM slots 19..26 (y=18)
+  const nm = decodeCharmapName(snap.name);
+  const nx = 16 + Math.floor((8 - nm.length) * 4);
+  drawText(nm, nx, 18, 0);
+
+  // Cleared quest level digit right in "level _ ." gap (exact OAM slot 1: scr=(64, 48))
+  const lvlTxt = snap.quest_level === 10 ? "M" : String(snap.quest_level);
+  drawText(lvlTxt, 64, 52, 0);
+
+  // Interactive Next / End pointing hand cursor (exact OAM slots 2..3: y=120, x=24 or x=88)
+  if (!isMs) {
+    octx.drawImage(A.hand_cursor, state.certCursor === 0 ? 24 : 88, 120);
+  }
+}
+
+function renderCrestShrine(snap) {
+  const A = state.assets;
+  const isL10 = snap.quest_level === 10;
+  octx.drawImage(isL10 ? A.shrine_bg_10 : A.shrine_bg_6, 0, 0);
+
+  // Draw already-earned crests + newly stamped quest crest
+  if (isL10) {
+    octx.drawImage(A.shrine_crests, 4 * 16, 0, 16, 16, 72, 56, 16, 16);
+  }
+  for (let i = 0; i < 4; i++) {
+    const qnum = i + 1;
+    const earned = (qnum === snap.quest_type && state.shrinePlaced) ||
+      (qnum !== snap.quest_type && snap.unlocked_level[i] > snap.quest_level);
+    if (earned) {
+      const [cx, cy] = SHRINE_CREST_POS[i];
+      octx.drawImage(A.shrine_crests, i * 16, 0, 16, 16, cx, cy, 16, 16);
+    }
+  }
+  octx.drawImage(A.hand_cursor, state.certCursor === 0 ? 24 : 88, 120);
+}
+
 function renderAuthenticCharSheet(snap) {
   const A = state.assets;
   const av = snap.avatar & 1;
@@ -1627,21 +2165,34 @@ function renderDungeonRoom(snap, opts = {}) {
   const A = state.assets;
   const themeImg = A.themes[snap.theme_id & 3];
   const blink = (state.frame >> 4) & 1;
+  const fogFrame = (state.frame >> 3) & 3;
 
   octx.save();
-  if (state.screenShake > 0) {
+  if (opts.forceShakeX) {
+    octx.translate(opts.forceShakeX, 0);
+  } else if (state.boulderShake > 0) {
+    const [bx, by] = BOULDER_SHAKE[(24 - state.boulderShake) & 7];
+    octx.translate(bx, by);
+  } else if (state.screenShake > 0) {
     const sx = ((state.screenShake & 1) ? 2 : -2);
     octx.translate(sx, 0);
   }
 
-  // 1. 10x8 Room Metatiles (160x128)
+  // 1. 10x8 Room Metatiles (160x128) with animated dark fog ($7F8F) & Lamplit spiral reveal!
   for (let r = 0; r < 8; r++) {
     for (let c = 0; c < 10; c++) {
       const idx = r * 10 + c;
       const dx = c * 16;
       const dy = r * 16;
-      if (snap.dark_mask[idx]) {
-        octx.drawImage(themeImg, 33 * 16, 0, 16, 16, dx, dy, 16, 16);
+      let isDark = !!snap.dark_mask[idx];
+      if (!isDark && state.lamplitAnim && state.lamplitAnim.prevDark[idx]) {
+        // Outward spiral reveal radius from player position
+        const dist = Math.abs(r - snap.player_row) + Math.abs(c - snap.player_col);
+        const curRad = (state.lamplitAnim.timer / state.lamplitAnim.duration) * 14;
+        if (dist > curRad) isDark = true;
+      }
+      if (isDark) {
+        octx.drawImage(A.anim_fog, fogFrame * 16, 0, 16, 16, dx, dy, 16, 16);
         continue;
       }
       const raw = snap.tiles[idx];
@@ -1661,7 +2212,6 @@ function renderDungeonRoom(snap, opts = {}) {
   for (const m of snap.mons) {
     const cellIdx = m.row * 10 + m.col;
     if (snap.dark_mask[cellIdx]) {
-      // Glowing eyes in darkness (blinking every 32f)
       if ((state.frame & 0x20) === 0) {
         octx.fillStyle = "rgb(255,255,255)";
         octx.fillRect(m.col * 16 + 4, m.row * 16 + 6, 2, 2);
@@ -1670,7 +2220,7 @@ function renderDungeonRoom(snap, opts = {}) {
       continue;
     }
     const isShaking = state.shakeMonTimer > 0 && m.slot_index === state.shakeMonSlot;
-    if (isShaking && (state.shakeMonTimer & 2)) continue; // Hit flash blink
+    if (isShaking && (state.shakeMonTimer & 2)) continue;
     const sx = isShaking ? ((state.shakeMonTimer & 1) ? 2 : -2) : 0;
     drawMonster(m, sx);
   }
@@ -1682,22 +2232,49 @@ function renderDungeonRoom(snap, opts = {}) {
     }
   }
 
-  // 3. Player Hero Sprite (Normal / Cloaked / Collapsed / Sinking / Ascending)
-  const hx = snap.player_col * 16 + (state.shakeHero > 0 ? ((state.shakeHero & 1) ? 2 : -2) : 0);
-  const hy = snap.player_row * 16 - (opts.ascendPx || 0);
-  if (opts.collapsed) {
-    const dImg = snap.avatar === 0 ? A.hero_0_death : A.hero_1_death;
-    octx.drawImage(dImg, hx, hy);
-  } else {
-    const cloaked = snap.active_buff === ITEM.CLOAK;
-    const heroImg = cloaked
-      ? (snap.avatar === 0 ? A.hero_0_cloak : A.hero_1_cloak)
-      : (snap.avatar === 0 ? A.hero_0 : A.hero_1);
-    const fIdx = snap.player_facing & 3;
-    const hClip = opts.sinkFrac ? Math.max(1, Math.round(16 * (1 - opts.sinkFrac))) : 16;
-    if (!cloaked || (state.frame & 4) === 0) {
-      octx.drawImage(heroImg, fIdx * 16, 0, 16, hClip, hx, hy + (16 - hClip), 16, hClip);
+  // 3. Player Hero Sprite (ALWAYS drawn ON TOP of dungeon tiles including holes/lava!)
+  if (!opts.hideHero) {
+    const hRow = opts.heroOverride ? opts.heroOverride.row : snap.player_row;
+    const hCol = opts.heroOverride ? opts.heroOverride.col : snap.player_col;
+    const hFace = opts.heroOverride ? opts.heroOverride.facing : (snap.player_facing & 3);
+    const hx = hCol * 16 + (state.shakeHero > 0 ? ((state.shakeHero & 1) ? 2 : -2) : 0);
+    const hy = hRow * 16 - (opts.ascendPx || 0);
+
+    if (opts.risingPose) {
+      // Exit Door pulsing glow beneath feet + authentic rising hero pose ($60/$62)
+      if ((state.frame & 4) === 0) {
+        octx.strokeStyle = "rgb(255,255,255)";
+        octx.lineWidth = 2;
+        octx.strokeRect(hCol * 16 + 2, hRow * 16 + 2, 12, 12);
+      }
+      const rImg = snap.avatar === 0 ? A.hero_0_rise : A.hero_1_rise;
+      octx.drawImage(rImg, hx, hy);
+    } else if (opts.collapsed) {
+      const dImg = snap.avatar === 0 ? A.hero_0_death : A.hero_1_death;
+      octx.drawImage(dImg, hx, hy);
+    } else {
+      const cloaked = snap.active_buff === ITEM.CLOAK;
+      const heroImg = cloaked
+        ? (snap.avatar === 0 ? A.hero_0_cloak : A.hero_1_cloak)
+        : (snap.avatar === 0 ? A.hero_0 : A.hero_1);
+      const sinkPx = opts.sinkFrac ? Math.min(16, Math.floor(opts.sinkFrac * 16)) : 0;
+      const hClip = 16 - sinkPx;
+      if (hClip > 0 && (!cloaked || (state.frame & 4) === 0)) {
+        // Exact GB hole/lava sink: shift hero DOWN by sinkPx while clipping bottom rows at tile edge!
+        octx.drawImage(heroImg, hFace * 16, 0, 16, hClip, hx, hy + sinkPx, 16, hClip);
+      }
     }
+  }
+
+  // 3b. Active Fairy Rescue Orbit Sprite (flapping around hero!)
+  if (state.fairyOrbit) {
+    const fo = state.fairyOrbit;
+    const ang = (fo.timer / fo.duration) * Math.PI * 4;
+    const rad = Math.max(4, 24 - (fo.timer / fo.duration) * 14);
+    const fx = Math.round(fo.cx + Math.cos(ang) * rad - 8);
+    const fy = Math.round(fo.cy + Math.sin(ang) * rad - 8 - (fo.timer > 52 ? (fo.timer - 52) * 3 : 0));
+    const flap = (state.frame & 8) ? 1 : 0;
+    octx.drawImage(A.qc_props, (2 + flap) * 16, 0, 16, 16, fx, fy, 16, 16);
   }
 
   // 4. Target / Aim Cursor Brackets
@@ -1849,7 +2426,7 @@ function updateStatusUI() {
  * 60 Hz Main Loop (Boot Intro + APU 64Hz + VFX/Transitions + 15s AUTO AI)
  * ------------------------------------------------------------------------- */
 function advanceTimers() {
-  // 1. Boot Intro progression
+  // 1. Boot Intro & Attract-Mode Story Slides progression
   if (state.intro.phase) {
     state.intro.timer++;
     if (state.intro.phase === "konami" && state.intro.timer >= 68) {
@@ -1863,11 +2440,28 @@ function advanceTimers() {
       }
     } else if (state.intro.phase === "spiral" && state.intro.timer >= 36) {
       state.intro.phase = null;
+      state.intro.titleIdleTicks = 0;
       state.bgp = 0xE4;
       if (!state.intro.titleBgmStarted) {
         state.intro.titleBgmStarted = true;
         apu.play(SND.BGM_TITLE);
       }
+    } else if (state.intro.phase === "attract" && state.intro.timer >= 145) {
+      state.intro.timer = 0;
+      state.intro.attractSlide++;
+      if (state.intro.attractSlide >= 4) {
+        state.intro.attractSlide = 0;
+        state.intro.phase = "konami";
+      }
+    }
+  } else if (state.snap && state.snap.scene === SCENE.TITLE && !state.snap.auto_enabled) {
+    // Enter Attract-Mode Story Slides after ~7s idle on settled Title (matching c_src/anim_intro_gb.c)
+    state.intro.titleIdleTicks++;
+    if (state.intro.titleIdleTicks >= 420) {
+      state.intro.phase = "attract";
+      state.intro.attractSlide = 0;
+      state.intro.timer = 0;
+      state.intro.titleIdleTicks = 0;
     }
   }
 
@@ -1880,6 +2474,28 @@ function advanceTimers() {
       state.bgp = 0xE4;
       if (done) done();
     }
+  }
+
+  // 2b. Quest Clear / Certificate / Shrine counters
+  if (state.snap && state.snap.scene === SCENE.DUNGEON && state.snap.run_outcome === 2 && !state.transition) {
+    state.clearTicks++;
+    if (state.clearPhase === "shrine") {
+      state.shrineTicks++;
+      if (state.shrineTicks === 32 && !state.shrinePlaced) {
+        state.shrinePlaced = true;
+        apu.play(SND.SFX_CREST_PLACE);
+      }
+    }
+  }
+
+  // 2c. Lamplit spiral & Fairy orbit timers
+  if (state.lamplitAnim) {
+    state.lamplitAnim.timer++;
+    if (state.lamplitAnim.timer >= state.lamplitAnim.duration) state.lamplitAnim = null;
+  }
+  if (state.fairyOrbit) {
+    state.fairyOrbit.timer++;
+    if (state.fairyOrbit.timer >= state.fairyOrbit.duration) state.fairyOrbit = null;
   }
 
   // 3. VFX & Floating damage popups
@@ -1901,17 +2517,14 @@ function advanceTimers() {
   if (state.shakeHero > 0) state.shakeHero--;
   if (state.shakeMonTimer > 0) state.shakeMonTimer--;
   if (state.screenShake > 0) state.screenShake--;
+  if (state.boulderShake > 0) state.boulderShake--;
   if (state.ghostMon) {
     state.ghostMon.timer++;
     if (state.ghostMon.timer >= state.ghostMon.duration) state.ghostMon = null;
   }
 }
 
-function stepLogicFrame() {
-  state.frame++;
-  apu.step(1 / 60);
-  advanceTimers();
-
+function advanceAiAndLoadout() {
   const s = state.snap;
   if (!s) return;
 
@@ -1930,9 +2543,12 @@ function stepLogicFrame() {
     } else {
       state.aiActive = true;
       if (!state.transition && state.aiStepCooldown <= 0) {
-        if (state.snap.scene === SCENE.DUNGEON && state.snap.run_outcome === 2 && !state.clearCertPage) {
-          state.clearCertPage = true;
-          state.aiStepCooldown = 45;
+        if (state.snap.scene === SCENE.DUNGEON && state.snap.run_outcome === 2 && state.clearPhase === "celebration") {
+          state.clearPhase = "cert";
+          state.clearTicks = 0;
+          state.certCursor = 0;
+          apu.play(SND.BGM_GUILD);
+          state.aiStepCooldown = 60;
         } else {
           const prev = state.snap;
           const entropy = (Date.now() ^ (state.frame * 73)) >>> 0;
@@ -1951,63 +2567,30 @@ function stepLogicFrame() {
     state.idleFrames = 0;
     state.aiActive = false;
   }
+}
 
-  renderScene(state.snap);
-  blitPalettized();
-  if ((state.frame % 10) === 0) {
-    updateStatusUI();
+function stepLogicFrame() {
+  state.frame++;
+  apu.step(1 / 60);
+  advanceTimers();
+  advanceAiAndLoadout();
+  if (state.snap) {
+    renderScene(state.snap);
+    blitPalettized();
+    if ((state.frame % 10) === 0) updateStatusUI();
   }
 }
 
 function tickFrame(ts) {
-  const dt = state.lastTs ? Math.min(0.05, (ts - state.lastTs) / 1000) : (1 / 60);
   state.lastTs = ts;
-  // Step audio with real dt while running exact 1 logical frame per RAF
   state.frame++;
-  apu.step(dt);
+  // Audio runs on its dedicated drift-compensated 64 Hz clock (`apu.startClock()`) to avoid unfocused-tab RAF distortion!
   advanceTimers();
-
-  const s = state.snap;
-  if (s) {
-    if (s.scene === SCENE.ITEM_LOADOUT && s.loadout_revealed < 4) {
-      const prev = state.snap;
-      state.wasm.wasm_step(INPUT.NONE);
-      refreshSnapshot();
-      dispatchStepEffects(prev, state.snap, INPUT.NONE);
-    }
-    if (state.snap.auto_enabled && !state.intro.phase && !state.guildStatsOpen) {
-      if (state.idleFrames < IDLE_FRAMES_LIMIT) {
-        state.idleFrames++;
-      } else {
-        state.aiActive = true;
-        if (!state.transition && state.aiStepCooldown <= 0) {
-          if (state.snap.scene === SCENE.DUNGEON && state.snap.run_outcome === 2 && !state.clearCertPage) {
-            state.clearCertPage = true;
-            state.aiStepCooldown = 45;
-          } else {
-            const prev = state.snap;
-            const entropy = (Date.now() ^ (state.frame * 73)) >>> 0;
-            const packed = state.wasm.wasm_ai_choose_and_step(entropy);
-            const act = (packed >>> 24) & 0xFF;
-            refreshSnapshot();
-            dispatchStepEffects(prev, state.snap, act);
-            saveSramToStorage();
-            state.aiStepCooldown = state.vfx.length > 0 ? 18 : 10;
-          }
-        } else if (state.aiStepCooldown > 0) {
-          state.aiStepCooldown--;
-        }
-      }
-    } else {
-      state.idleFrames = 0;
-      state.aiActive = false;
-    }
-
+  advanceAiAndLoadout();
+  if (state.snap) {
     renderScene(state.snap);
     blitPalettized();
-    if ((state.frame % 10) === 0) {
-      updateStatusUI();
-    }
+    if ((state.frame % 10) === 0) updateStatusUI();
   }
   requestAnimationFrame(tickFrame);
 }
@@ -2095,7 +2678,7 @@ const assetUrl = (rel) => new URL(rel, import.meta.url).href;
 async function boot() {
   try {
     const [
-      wasmRes, b2Res, b3Res, b7Res, stringsRes, monMetaRes,
+      wasmRes, b2Res, b3Res, b7Res, stringsRes, monMetaRes, trophiesRes,
       konami_bg, title_bg, guild_bg, config_bg, name_entry_bg, quest_map_bg,
       qc1, qc2, qc3, qc4,
       cs0, cs1, ce0, ce1,
@@ -2105,7 +2688,10 @@ async function boot() {
       qclr0, qclr1, qclr2, qclr3,
       go0, go1, guild_stats_bg,
       hand_cursor, floor_overlays, item_icons,
-      hero_0, hero_1, hero_0_cloak, hero_1_cloak, hero_0_death, hero_1_death,
+      hero_0, hero_1, hero_0_cloak, hero_1_cloak, hero_0_death, hero_1_death, hero_0_rise, hero_1_rise,
+      sky_bg, sky_hero_0, sky_hero_1, quest_clear_banner, qc_hero_0, qc_hero_1, qc_props,
+      cert_bg, cert_bg_ms, cert_mouth, shrine_bg_6, shrine_bg_10, shrine_crests,
+      att0, att1, att2, att3, anim_fog,
       monsters, theme0, theme1, theme2, theme3,
     ] = await Promise.all([
       fetch(assetUrl("./dist/cave_noire.wasm")),
@@ -2114,6 +2700,7 @@ async function boot() {
       fetch(assetUrl("./dist/assets/bank7.bin")),
       fetch(assetUrl("./dist/assets/strings.json")),
       fetch(assetUrl("./dist/assets/monsters.json")),
+      fetch(assetUrl("./dist/assets/monster_trophies.json")),
       loadImage(assetUrl("./dist/assets/konami_bg.webp")),
       loadImage(assetUrl("./dist/assets/title_bg.webp")),
       loadImage(assetUrl("./dist/assets/guild_bg.webp")),
@@ -2153,6 +2740,26 @@ async function boot() {
       loadImage(assetUrl("./dist/assets/hero_1_cloak.webp")),
       loadImage(assetUrl("./dist/assets/hero_0_death.webp")),
       loadImage(assetUrl("./dist/assets/hero_1_death.webp")),
+      loadImage(assetUrl("./dist/assets/hero_0_rise.webp")),
+      loadImage(assetUrl("./dist/assets/hero_1_rise.webp")),
+      loadImage(assetUrl("./dist/assets/sky_bg.webp")),
+      loadImage(assetUrl("./dist/assets/sky_hero_0.webp")),
+      loadImage(assetUrl("./dist/assets/sky_hero_1.webp")),
+      loadImage(assetUrl("./dist/assets/quest_clear_banner.webp")),
+      loadImage(assetUrl("./dist/assets/qc_hero_0.webp")),
+      loadImage(assetUrl("./dist/assets/qc_hero_1.webp")),
+      loadImage(assetUrl("./dist/assets/qc_props.webp")),
+      loadImage(assetUrl("./dist/assets/cert_bg.webp")),
+      loadImage(assetUrl("./dist/assets/cert_bg_ms.webp")),
+      loadImage(assetUrl("./dist/assets/cert_mouth.webp")),
+      loadImage(assetUrl("./dist/assets/shrine_bg_6.webp")),
+      loadImage(assetUrl("./dist/assets/shrine_bg_10.webp")),
+      loadImage(assetUrl("./dist/assets/shrine_crests.webp")),
+      loadImage(assetUrl("./dist/assets/attract_0.webp")),
+      loadImage(assetUrl("./dist/assets/attract_1.webp")),
+      loadImage(assetUrl("./dist/assets/attract_2.webp")),
+      loadImage(assetUrl("./dist/assets/attract_3.webp")),
+      loadImage(assetUrl("./dist/assets/anim_fog.webp")),
       loadImage(assetUrl("./dist/assets/monsters.webp")),
       loadImage(assetUrl("./dist/assets/theme_0.webp")),
       loadImage(assetUrl("./dist/assets/theme_1.webp")),
@@ -2165,6 +2772,7 @@ async function boot() {
     state.assets = {
       strings: await stringsRes.json(),
       monstersMeta: await monMetaRes.json(),
+      trophies: await trophiesRes.json(),
       konami_bg, title_bg, guild_bg, config_bg, name_entry_bg, quest_map_bg,
       quest_confirm_bgs: [qc1, qc2, qc3, qc4],
       char_sheet_bg_0: cs0, char_sheet_bg_1: cs1,
@@ -2175,7 +2783,11 @@ async function boot() {
       quest_clear_bgs: [qclr0, qclr1, qclr2, qclr3],
       game_over_bg_0: go0, game_over_bg_1: go1, guild_stats_bg,
       hand_cursor, floor_overlays, item_icons,
-      hero_0, hero_1, hero_0_cloak, hero_1_cloak, hero_0_death, hero_1_death,
+      hero_0, hero_1, hero_0_cloak, hero_1_cloak, hero_0_death, hero_1_death, hero_0_rise, hero_1_rise,
+      sky_bg, sky_hero_0, sky_hero_1, quest_clear_banner, qc_hero_0, qc_hero_1, qc_props,
+      cert_bg, cert_bg_ms, cert_mouth, shrine_bg_6, shrine_bg_10, shrine_crests,
+      attract_slides: [att0, att1, att2, att3],
+      anim_fog,
       monsters, themes: [theme0, theme1, theme2, theme3],
     };
     apu.loadVictoryWav(assetUrl("./dist/assets/victory_voice.wav"));
@@ -2197,6 +2809,7 @@ async function boot() {
     loadSramFromStorage();
 
     apu.attachWasm(state.wasm, state.wasm.wasm_get_apu_ptr());
+    apu.startClock();
 
     const seed = ((Date.now() & 0xFFFF) || 0x1991) >>> 0;
     const rc = state.wasm.wasm_init(seed);
@@ -2218,7 +2831,9 @@ async function boot() {
         vfxCount: state.vfx.length,
         floats: state.floats.map((f) => ({ text: f.text, x: f.x, y: f.y })),
         guildStatsOpen: state.guildStatsOpen,
-        clearCertPage: state.clearCertPage,
+        clearPhase: state.clearPhase,
+        certCursor: state.certCursor,
+        defeatedCount: getDefeatedMonsters().length,
         bgp: state.bgp,
         apu: apu.getDebugState(),
       }),

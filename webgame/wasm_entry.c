@@ -208,6 +208,8 @@ static uint8_t          g_ai_pick_salt;
 static CnEvent          g_ev_storage[16];
 static CnEventBuffer    g_ev_buf;
 static WasmSnapshot     g_snap;
+static uint8_t          g_defeated_mons[64];
+static uint8_t          g_defeated_count;
 
 static void sync_snapshot_internal(void) {
     CnSessionView   sv;
@@ -385,6 +387,12 @@ uint32_t wasm_get_events_offset(void) { return (uint32_t)offsetof(WasmSnapshot, 
 WASM_EXPORT("wasm_get_mons_offset")
 uint32_t wasm_get_mons_offset(void) { return (uint32_t)offsetof(WasmSnapshot, mons); }
 
+WASM_EXPORT("wasm_get_defeated_mons_ptr")
+uint8_t *wasm_get_defeated_mons_ptr(void) { return g_defeated_mons; }
+
+WASM_EXPORT("wasm_get_defeated_count")
+uint32_t wasm_get_defeated_count(void) { return (uint32_t)g_defeated_count; }
+
 WASM_EXPORT("wasm_sound_play")
 void wasm_sound_play(uint32_t sound_id) { wasm_snd_play((uint8_t)(sound_id & 0xFFu)); }
 
@@ -406,6 +414,7 @@ uint32_t wasm_init(uint32_t seed) {
     if (st != CN_OK) return (uint32_t)st;
     g_ai_quest_picked = 0u;
     g_ai_pick_salt    = (uint8_t)(seed & 0xFFu);
+    g_defeated_count  = 0u;
     cn_ai_init(&g_ai, QUEST_MONSTER, 1u);
     sync_snapshot_internal();
     return (uint32_t)CN_OK;
@@ -415,8 +424,61 @@ WASM_EXPORT("wasm_step")
 uint32_t wasm_step(uint32_t input_bits) {
     CnStepResult res;
     CnStatus st;
+    uint8_t pre_scene = g_inst.model_storage.scene;
+    uint8_t pre_floor = g_inst.model_storage.current_floor;
+    uint8_t pre_room  = g_inst.model_storage.dungeon.active_room;
+    uint8_t pre_cid[12];
+    uint8_t pre_slot[12];
+    uint8_t pre_mcnt = 0u;
+
+    if (pre_scene == SCENE_DUNGEON && pre_room >= 1u && pre_room <= DUNGEON_MAX_ROOMS) {
+        CnMonsterView mv[12];
+        uint8_t i;
+        pre_mcnt = cn_view_monsters(&g_inst.game, pre_room, mv, 12u);
+        if (pre_mcnt > 12u) pre_mcnt = 12u;
+        for (i = 0u; i < pre_mcnt; i++) {
+            pre_slot[i] = mv[i].slot;
+            pre_cid[i]  = mv[i].class_id;
+        }
+    }
+
     cn_event_buffer_clear(&g_ev_buf);
     st = cn_game_step(&g_inst.game, (uint8_t)(input_bits & 0xFFu), &g_ev_buf, &res);
+
+    if (pre_scene != SCENE_DUNGEON && res.scene == SCENE_DUNGEON) {
+        g_defeated_count = 0u;
+    } else if (pre_scene == SCENE_DUNGEON && res.scene == SCENE_DUNGEON &&
+               g_inst.model_storage.current_floor == pre_floor &&
+               g_inst.model_storage.dungeon.active_room == pre_room &&
+               pre_mcnt > 0u) {
+        /* Record any monster defeated in the active room (for authentic Q1 Trophy Parade) */
+        uint8_t had_kill = 0u;
+        uint8_t i, j;
+        for (i = 0u; i < g_ev_buf.count; i++) {
+            if (g_ev_buf.items[i].type == CN_EV_PLAYER_ATTACKED && g_ev_buf.items[i].b != 0u) {
+                had_kill = 1u;
+                break;
+            }
+        }
+        if (had_kill != 0u) {
+            CnMonsterView post_mv[12];
+            uint8_t post_mcnt = cn_view_monsters(&g_inst.game, pre_room, post_mv, 12u);
+            if (post_mcnt > 12u) post_mcnt = 12u;
+            for (i = 0u; i < pre_mcnt; i++) {
+                uint8_t alive = 0u;
+                for (j = 0u; j < post_mcnt; j++) {
+                    if (post_mv[j].slot == pre_slot[i]) {
+                        alive = 1u;
+                        break;
+                    }
+                }
+                if (alive == 0u && g_defeated_count < 64u) {
+                    g_defeated_mons[g_defeated_count++] = pre_cid[i];
+                }
+            }
+        }
+    }
+
     if (res.scene_changed != 0u && (res.scene == SCENE_GUILD || res.scene == SCENE_TITLE)) {
         g_ai_quest_picked = 0u;
     }

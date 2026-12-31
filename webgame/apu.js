@@ -192,6 +192,54 @@ export class GameBoyApu {
     this.lastBgmId = 0;
     this.playHistory = [];
     this.delayedSfx = [];
+    this._timerId = null;
+    this._lastClockMs = 0;
+    this._hidden = typeof document !== "undefined" ? document.hidden : false;
+
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", () => this._onVisibilityChange());
+    }
+  }
+
+  _onVisibilityChange() {
+    this._hidden = document.hidden;
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    if (this._hidden) {
+      // Smoothly silence and suspend AudioContext when backgrounded to prevent 1Hz RAF distortion!
+      this.masterGain.gain.cancelScheduledValues(now);
+      this.masterGain.gain.setTargetAtTime(0, now, 0.015);
+      setTimeout(() => {
+        if (this._hidden && this.ctx && this.ctx.state === "running") {
+          this.ctx.suspend().catch(() => {});
+        }
+      }, 60);
+    } else {
+      this._lastClockMs = performance.now();
+      this.tickAccum = 0;
+      if (this.ctx.state === "suspended" && this.unlocked) {
+        this.ctx.resume().catch(() => {});
+      }
+      this.masterGain.gain.cancelScheduledValues(now);
+      this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 0.22, now, 0.02);
+    }
+  }
+
+  startClock() {
+    if (this._timerId !== null) return;
+    this._lastClockMs = performance.now();
+    // Dedicated 64 Hz drift-compensated timer prevents RAF jitter/unfocused-window audio stutter!
+    this._timerId = setInterval(() => {
+      if (this._hidden || !this.wasm) {
+        this._lastClockMs = performance.now();
+        this.tickAccum = 0;
+        return;
+      }
+      const now = performance.now();
+      const dt = Math.min(0.05, Math.max(0, (now - this._lastClockMs) / 1000));
+      this._lastClockMs = now;
+      this.step(dt);
+    }, 15);
   }
 
   attachWasm(wasmExports, apuPtr) {
@@ -224,8 +272,16 @@ export class GameBoyApu {
   _buildGraph() {
     const ctx = this.ctx;
     this.masterGain = ctx.createGain();
-    this.masterGain.gain.value = this.muted ? 0 : 0.22;
-    this.masterGain.connect(ctx.destination);
+    this.masterGain.gain.value = (this.muted || this._hidden) ? 0 : 0.22;
+    // Soft limiter prevents any 4-channel sum clipping or distortion
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -10;
+    comp.knee.value = 12;
+    comp.ratio.value = 6;
+    comp.attack.value = 0.003;
+    comp.release.value = 0.08;
+    this.masterGain.connect(comp);
+    comp.connect(ctx.destination);
 
     this.pulseWaves = DUTY_RATIOS.map((d) => makePulseWave(ctx, d));
     this.noiseBuf15 = makeLfsrBuffer(ctx, false);

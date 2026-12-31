@@ -290,6 +290,59 @@ class GbVram:
                 img[r * 8 : r * 8 + 8, c * 8 : c * 8 + 8] = self.decode_tile(self.bg_tile_addr(tid), palette)
         return Image.fromarray(img, mode="RGBA")
 
+    def overlay_window(self, img: np.ndarray, wy: int, wx: int = 7, palette: int = 0xE4) -> None:
+        """Composite Game Boy Window tilemap ($9C00) onto 160x144 RGBA array starting at (wx-7, wy)."""
+        sx = wx - 7
+        if wy >= 144:
+            return
+        rows = (144 - wy + 7) // 8
+        for r in range(rows):
+            for c in range(20):
+                tid = self.vram[0x1C00 + r * 32 + c]
+                tile = self.decode_tile(self.bg_tile_addr(tid), palette)
+                yy = wy + r * 8
+                xx = sx + c * 8
+                h = min(8, 144 - yy)
+                w = min(8, 160 - xx)
+                if h > 0 and w > 0 and xx >= 0 and yy >= 0:
+                    img[yy : yy + h, xx : xx + w] = tile[:h, :w]
+
+    def composite_oam_8x16(
+        self,
+        img: np.ndarray,
+        oam_bytes: bytes,
+        obp0: int = 0xE4,
+        obp1: int = 0xD0,
+        ox: int = 0,
+        oy: int = 0,
+    ) -> None:
+        """Composite Game Boy 8x16 OAM entries (4 bytes each: y, x, tile, attr) onto RGBA canvas."""
+        n = len(oam_bytes) // 4
+        # Draw in reverse priority order so earlier OAM slots win (GB hardware priority)
+        for i in range(n - 1, -1, -1):
+            y, x, t, attr = oam_bytes[i * 4 : i * 4 + 4]
+            if y == 0 or y >= 160 or x == 0 or x >= 168:
+                continue
+            sx = x - 8 - ox
+            sy = y - 16 - oy
+            pal = obp1 if (attr & 0x10) else obp0
+            t0 = t & 0xFE
+            top = self.decode_tile(0x8000 + t0 * 16, pal, True)
+            bot = self.decode_tile(0x8000 + (t0 + 1) * 16, pal, True)
+            spr = np.vstack([top, bot])
+            if attr & 0x20:
+                spr = spr[:, ::-1, :]
+            if attr & 0x40:
+                spr = spr[::-1, :, :]
+            ih, iw = img.shape[:2]
+            for ry in range(16):
+                dy = sy + ry
+                if 0 <= dy < ih:
+                    for rx in range(8):
+                        dx = sx + rx
+                        if 0 <= dx < iw and spr[ry, rx, 3] > 0:
+                            img[dy, dx] = spr[ry, rx]
+
     def render_metatile(self, q: tuple[int, int, int, int], palette: int = 0xE4) -> np.ndarray:
         out = np.zeros((16, 16, 4), dtype=np.uint8)
         out[0:8, 0:8] = self.decode_tile(self.bg_tile_addr(q[0]), palette)
@@ -362,7 +415,31 @@ def extract_all_assets(assets_override: Path | None) -> None:
     v.write(0x9800 + 0x0221, bytes(range(0x40, 0x52)))
     v.write(0x9000 + 0x52 * 16, enh_gfx["title_enhanced"])
     v.write(0x9800 + 0x0126, bytes(range(0x52, 0x5A)))
-    save_webp(v.render_bg_screen(0xE4), ASSETS_OUT / "title_bg.webp")
+    title_im = v.render_bg_screen(0xE4)
+    save_webp(title_im, ASSETS_OUT / "title_bg.webp")
+
+    # 2b. Favicon extracted directly from the Cave Noire Title Logo (palettized in classic DMG green!)
+    # Crop the ornate 'CAVE NOIRE' banner (y=18..74, x=6..154), center on a square DMG emblem -> 64x64
+    logo_crop = np.asarray(title_im.crop((6, 18, 154, 74)).convert("RGBA"))
+    dmg_lut = {255: (224, 248, 208), 170: (136, 192, 112), 85: (52, 104, 86), 0: (8, 24, 32)}
+    logo_rgb = np.zeros((logo_crop.shape[0], logo_crop.shape[1], 4), dtype=np.uint8)
+    for g, (r, gr, b) in dmg_lut.items():
+        m = logo_crop[:, :, 0] == g
+        logo_rgb[m] = (r, gr, b, 255)
+    # Build a crisp 64x64 badge: dark DMG border, light DMG fill, 'CAVE' over 'NOIRE' stacked or full logo centered!
+    # Stacking the crisp 'CAVE' left-half and 'NOIRE' right-half fills a 64x64 square favicon super legibly!
+    # Or even cleaner: crop the full iconic CAVE NOIRE logo crest and fit cleanly at 60px wide with DMG frame!
+    fav_canvas = Image.new("RGBA", (64, 64), (8, 24, 32, 255))
+    inner = Image.new("RGBA", (60, 60), (224, 248, 208, 255))
+    fav_canvas.paste(inner, (2, 2))
+    # Split CAVE (x=22..72, y=14..42) and NOIRE (x=72..126, y=14..42) from logo_rgb so letters are big & readable in a 16x16/32x32 tab icon!
+    logo_pil = Image.fromarray(logo_rgb, mode="RGBA")
+    cave_part = logo_pil.crop((14, 14, 71, 44)).resize((56, 26), Image.NEAREST)
+    noire_part = logo_pil.crop((71, 14, 134, 44)).resize((56, 26), Image.NEAREST)
+    fav_canvas.paste(cave_part, (4, 5))
+    fav_canvas.paste(noire_part, (4, 33))
+    save_webp(fav_canvas, DIST_DIR / "favicon.webp")
+    fav_canvas.save(DIST_DIR / "favicon.ico", format="ICO", sizes=[(16, 16), (32, 32), (64, 64)])
 
     # 3. Guild Screen (160x144) with Enhanced 3-row Quest / Config / Auto layout
     v.clear()
@@ -617,13 +694,165 @@ def extract_all_assets(assets_override: Path | None) -> None:
         save_webp(Image.fromarray(hsheet, mode="RGBA"), ASSETS_OUT / f"hero_{avatar}.webp")
         save_webp(Image.fromarray(csheet, mode="RGBA"), ASSETS_OUT / f"hero_{avatar}_cloak.webp")
 
-        # Collapse death pose ($64/$66)
+        # Collapse death pose ($64/$66) & Exit Door rising pose ($60/$62)
         dsheet = np.zeros((16, 16, 4), dtype=np.uint8)
         dsheet[0:8, 0:8] = v.decode_tile(0x8000 + 0x64 * 16, 0xE4, True)
         dsheet[8:16, 0:8] = v.decode_tile(0x8000 + 0x65 * 16, 0xE4, True)
         dsheet[0:8, 8:16] = v.decode_tile(0x8000 + 0x66 * 16, 0xE4, True)
         dsheet[8:16, 8:16] = v.decode_tile(0x8000 + 0x67 * 16, 0xE4, True)
         save_webp(Image.fromarray(dsheet, mode="RGBA"), ASSETS_OUT / f"hero_{avatar}_death.webp")
+
+        rsheet = np.zeros((16, 16, 4), dtype=np.uint8)
+        rsheet[0:8, 0:8] = v.decode_tile(0x8000 + 0x60 * 16, 0xE4, True)
+        rsheet[8:16, 0:8] = v.decode_tile(0x8000 + 0x61 * 16, 0xE4, True)
+        rsheet[0:8, 8:16] = v.decode_tile(0x8000 + 0x62 * 16, 0xE4, True)
+        rsheet[8:16, 8:16] = v.decode_tile(0x8000 + 0x63 * 16, 0xE4, True)
+        save_webp(Image.fromarray(rsheet, mode="RGBA"), ASSETS_OUT / f"hero_{avatar}_rise.webp")
+
+    # 7b. Flying Out of the Dungeon Sky Cutscene (Bank 4 $4000/$592D/$402A/$4030 + Bank 3 $6D4D)
+    v.clear()
+    v.exec_cmd_stream(4, 0x4000)
+    v.decompress_rle_with_dest(4, 0x592D)
+    # Repeat $9800..$983F 15 times (Call_001_6aad_RepeatBgMapBlock)
+    row_block = bytes(v.vram[0x1800 : 0x1840])
+    for ri in range(15):
+        v.write(0x9840 + ri * 0x40, row_block)
+    save_webp(v.render_bg_screen(0xE4), ASSETS_OUT / "sky_bg.webp")
+
+    sky_oam = banks[3][0x6D4D - 0x4000 : 0x6D4D - 0x4000 + 32]
+    for av in (0, 1):
+        v.clear()
+        v.exec_cmd_stream(4, 0x402A if av == 0 else 0x4030)
+        shero = np.zeros((32, 16, 4), dtype=np.uint8)
+        v.composite_oam_8x16(shero, sky_oam, obp0=0xE4, obp1=0xD0, ox=72, oy=48)
+        save_webp(Image.fromarray(shero, mode="RGBA"), ASSETS_OUT / f"sky_hero_{av}.webp")
+
+    # 7c. Authentic 18-sprite QUEST CLEAR Banner (Bank 4 $400C + Bank 5 $7EED) + QC Hero + Props + Trophy Table
+    v.clear()
+    v.exec_cmd_stream(4, 0x400C)
+    banner_oam = banks[5][0x7EED - 0x4000 : 0x7EED - 0x4000 + 72]
+    banner_img = np.zeros((48, 48, 4), dtype=np.uint8)
+    v.composite_oam_8x16(banner_img, banner_oam, obp0=0xE4, obp1=0xE0, ox=104, oy=8)
+    save_webp(Image.fromarray(banner_img, mode="RGBA"), ASSETS_OUT / "quest_clear_banner.webp")
+
+    # Quest Clear Hero (4 poses x 16x16 = 64x16: $40 fall, $44 land, $48/$4C celebrate)
+    for av in (0, 1):
+        v.clear()
+        v.exec_cmd_stream(4, 0x4036 if av == 0 else 0x403C)
+        qch = np.zeros((16, 4 * 16, 4), dtype=np.uint8)
+        for fi, bt in enumerate((0x40, 0x44, 0x48, 0x4C)):
+            qch[0:8, fi * 16 : fi * 16 + 8] = v.decode_tile(0x8000 + (bt + 0) * 16, 0xE4, True)
+            qch[8:16, fi * 16 : fi * 16 + 8] = v.decode_tile(0x8000 + (bt + 1) * 16, 0xE4, True)
+            qch[0:8, fi * 16 + 8 : fi * 16 + 16] = v.decode_tile(0x8000 + (bt + 2) * 16, 0xE4, True)
+            qch[8:16, fi * 16 + 8 : fi * 16 + 16] = v.decode_tile(0x8000 + (bt + 3) * 16, 0xE4, True)
+        save_webp(Image.fromarray(qch, mode="RGBA"), ASSETS_OUT / f"qc_hero_{av}.webp")
+
+    # Quest Clear Props (64x16: Q2 Gold Bag, Q2 Gold Coin, Q4 Fairy flap 0, Q4 Fairy flap 1)
+    v.clear()
+    v.exec_cmd_stream(4, 0x4042)
+    v.exec_cmd_stream(5, 0x4044)
+    qc_props = np.zeros((16, 4 * 16, 4), dtype=np.uint8)
+    qc_props[:, 0:16] = v.render_metatile((0x70, 0x72, 0x71, 0x73), 0xE4)
+    qc_props[:, 16:32] = v.render_metatile((0x76, 0x78, 0x77, 0x79), 0xE4)
+    for fi, bt in enumerate((0x60, 0x64)):
+        x0 = 32 + fi * 16
+        qc_props[0:8, x0 : x0 + 8] = v.decode_tile(0x8000 + (bt + 0) * 16, 0xE0, True)
+        qc_props[8:16, x0 : x0 + 8] = v.decode_tile(0x8000 + (bt + 1) * 16, 0xE0, True)
+        qc_props[0:8, x0 + 8 : x0 + 16] = v.decode_tile(0x8000 + (bt + 2) * 16, 0xE0, True)
+        qc_props[8:16, x0 + 8 : x0 + 16] = v.decode_tile(0x8000 + (bt + 3) * 16, 0xE0, True)
+    save_webp(Image.fromarray(qc_props, mode="RGBA"), ASSETS_OUT / "qc_props.webp")
+
+    # Q1 Monster Trophy BCD weight/height tables (Bank 3 $6BC5 base3[26], $6C13 off2[32])
+    b3 = banks[3]
+    trophy_base = {}
+    for cid in range(2, 28):
+        bo = (0x6BC5 - 0x4000) + (cid - 2) * 3
+        trophy_base[str(cid)] = [b3[bo], b3[bo + 1], b3[bo + 2]]
+    trophy_off = []
+    for idx in range(32):
+        oo = (0x6C13 - 0x4000) + idx * 2
+        trophy_off.append([b3[oo], b3[oo + 1]])
+    (ASSETS_OUT / "monster_trophies.json").write_text(
+        json.dumps({"base": trophy_base, "off": trophy_off}, indent=2), encoding="utf-8"
+    )
+
+    # 7d. Authentic Result Certificate Screen WITH Girl Character Art (Bank 4 $4077 + $6BA3 + $6C6B/$6CB2 + Bank 3 $6FE5)
+    cert_oam_all = b3[0x6FE5 - 0x4000 : 0x6FE5 - 0x4000 + 0x6C]
+    cert_text_oam = cert_oam_all[4 * 4 : 19 * 4]  # Slots 4..18: "has cleared / level  !"
+    for is_ms, fname in ((False, "cert_bg.webp"), (True, "cert_bg_ms.webp")):
+        v.clear()
+        # Preserve 8x16 EN font in $8800 (carried over from Quest Clear VRAM on GB) so OAM slots 4..18 draw!
+        v.exec_cmd_stream(2, 0x44A0)
+        v.decompress_rle(6, 0x8540, 0x45C4)
+        v.exec_cmd_stream(4, 0x4077)
+        v.decompress_rle_with_dest(4, 0x6BA3)
+        v.decompress_rle_with_dest(4, 0x6CB2 if is_ms else 0x6C6B)
+        cimg = np.asarray(v.render_bg_screen(0xE4)).copy()
+        if not is_ms:
+            v.overlay_window(cimg, wy=0x70, wx=7, palette=0xE4)
+        v.composite_oam_8x16(cimg, cert_text_oam, obp0=0xE4, obp1=0xD0)
+        save_webp(Image.fromarray(cimg, mode="RGBA"), ASSETS_OUT / fname)
+        if not is_ms:
+            # 3 talking mouth/eye animation frames ($20, $22, $24 -> 24x16) at scr=(120, 72)
+            mouth = np.zeros((16, 24, 4), dtype=np.uint8)
+            for mi, mt in enumerate((0x20, 0x22, 0x24)):
+                mouth[0:8, mi * 8 : mi * 8 + 8] = v.decode_tile(0x8000 + mt * 16, 0xE4, True)
+                mouth[8:16, mi * 8 : mi * 8 + 8] = v.decode_tile(0x8000 + (mt + 1) * 16, 0xE4, True)
+            save_webp(Image.fromarray(mouth, mode="RGBA"), ASSETS_OUT / "cert_mouth.webp")
+
+    # 7e. L6 / L10 Crest Shrine + 5 Quest Crests (Bank 4 $4082/$4088 + $6CF5 + $6DE0)
+    for lvl in (6, 10):
+        v.clear()
+        v.exec_cmd_stream(4, 0x4082)
+        if lvl == 10:
+            v.exec_cmd_stream(4, 0x4088)
+        v.decompress_rle_with_dest(4, 0x6CF5)
+        v.decompress_rle_with_dest(4, 0x6DE0)
+        simg = np.asarray(v.render_bg_screen(0xE4)).copy()
+        save_webp(Image.fromarray(simg, mode="RGBA"), ASSETS_OUT / f"shrine_bg_{lvl}.webp")
+        if lvl == 10:
+            crest_quads = [
+                (0x54, 0x56, 0x55, 0x57),  # Q1 Monster
+                (0x50, 0x52, 0x51, 0x53),  # Q2 Gold
+                (0x58, 0x5A, 0x59, 0x5B),  # Q3 Orb
+                (0x5C, 0x5E, 0x5D, 0x5F),  # Q4 Fairy
+                (0x60, 0x62, 0x61, 0x63),  # L10 Master Center
+            ]
+            cs = np.zeros((16, 5 * 16, 4), dtype=np.uint8)
+            for ci, q in enumerate(crest_quads):
+                cs[:, ci * 16 : (ci + 1) * 16] = v.render_metatile(q, 0xE4)
+            save_webp(Image.fromarray(cs, mode="RGBA"), ASSETS_OUT / "shrine_crests.webp")
+
+    # 7f. 4 Attract-Mode Story Poem Slides (Bank 5 $6F98..$6FAA / $7CCE..$7DA0 + Bank 6 $4AAE + Bank 3 OAM)
+    attract_descs = [
+        (0x6F98, 0x7CCE, 0x6C69, 0x40),
+        (0x6F9E, 0x7CFF, 0x6CA9, 0x3C),
+        (0x6FA4, 0x7D43, 0x6CE5, 0x34),
+        (0x6FAA, 0x7DA0, 0x6D19, 0x34),
+    ]
+    v.clear()
+    for si, (cmd_a, rle_a, oam_a, oam_l) in enumerate(attract_descs):
+        if si == 0:
+            v.clear()
+            v.exec_cmd_stream(6, 0x4AAE)
+        else:
+            v.vram[0x1800:0x1C00] = b"\x00" * 0x400
+        v.exec_cmd_stream(5, cmd_a)
+        v.decompress_rle_with_dest(5, rle_a)
+        aim = np.asarray(v.render_bg_screen(0xA4)).copy()
+        v.composite_oam_8x16(aim, b3[oam_a - 0x4000 : oam_a - 0x4000 + oam_l], obp0=0xA4, obp1=0x00)
+        save_webp(Image.fromarray(aim, mode="RGBA"), ASSETS_OUT / f"attract_{si}.webp")
+
+    # 7g. 4-Frame Shimmering Dark Fog Metatile (Bank 7 $7F8F has 2B $D800 dest header -> payload @ $7F91!)
+    fog_raw, _ = ga.decompress_rle(banks[7], (0x7F8F + 2) - 0x4000)
+    fog_sheet = np.zeros((16, 4 * 16, 4), dtype=np.uint8)
+    for fi in range(4):
+        t = decode_2bpp_tile_bytes(fog_raw, fi, 0xE4, False)
+        fog_sheet[0:8, fi * 16 : fi * 16 + 8] = t
+        fog_sheet[0:8, fi * 16 + 8 : fi * 16 + 16] = t
+        fog_sheet[8:16, fi * 16 : fi * 16 + 8] = t
+        fog_sheet[8:16, fi * 16 + 8 : fi * 16 + 16] = t
+    save_webp(Image.fromarray(fog_sheet, mode="RGBA"), ASSETS_OUT / "anim_fog.webp")
 
     # 8. All 31 Item Icons (Bank 6 $5011) into 32x16x16 strip (slot 0 = closed chest)
     b6 = banks[6]
