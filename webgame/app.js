@@ -862,6 +862,7 @@ function dispatchStepEffects(prev, next, inputBits) {
       case EV.CHEST_OPENED:
         apu.play(SND.SFX_CHEST_OPEN);
         addVfx({ kind: "sparkle", x: ev.c * 16 + 8, y: ev.b * 16 + 8, duration: 18 });
+        logEvent("Opened treasure chest.");
         break;
       case EV.GOLD_PICKED_UP:
         apu.play(SND.SFX_GOLD);
@@ -952,8 +953,13 @@ function dispatchStepEffects(prev, next, inputBits) {
 
   // 7. Room Change / Warp / Stairs / Hole Transitions
   if (warpEv) {
+    const wx = Math.min(136, Math.max(24, warpEv.d * 16 + 8));
+    const wy = Math.max(12, warpEv.c * 16);
     apu.play(SND.SFX_WARP);
     state.transition = { kind: "room_fade", timer: 0, duration: 16, prevSnap: prev };
+    addVfx({ kind: "sparkle", x: warpEv.d * 16 + 8, y: warpEv.c * 16 + 8, duration: 20, delay: 8 });
+    addFloatText("WARP!", wx, wy, 36, 8);
+    logEvent(`Warped to Room ${warpEv.b} via Warp Pad.`);
   } else if (roomEv && !floorEv && !holeEv) {
     state.transition = { kind: "room_fade", timer: 0, duration: 10, prevSnap: prev };
   }
@@ -2609,10 +2615,15 @@ const KEY_MAP = {
   ShiftLeft: INPUT.SELECT, ShiftRight: INPUT.SELECT, Tab: INPUT.SELECT,
 };
 
+const DIR_BITS = INPUT.UP | INPUT.DOWN | INPUT.LEFT | INPUT.RIGHT;
+
 window.addEventListener("keydown", (e) => {
   const bits = KEY_MAP[e.code];
   if (bits !== undefined) {
     e.preventDefault();
+    // Never let OS key-repeat double-fire A/B/START/SELECT (prevents accidentally
+    // activating a Warp Pad or menu right after opening a chest or confirming!).
+    if (e.repeat && !(bits & DIR_BITS)) return;
     state.heldKeys.add(bits);
     // Authentic GB Guild Stats secret combo: START + LEFT + B
     if (
