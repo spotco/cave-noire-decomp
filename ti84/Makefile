@@ -1,9 +1,11 @@
 # Cave Noire — TI-84 Plus / SE C99 & Z80 Build Makefile
 #
-# Mirrors c_src/Makefile conventions:
+# Targets:
+#   make port         - compile full TI-84 Plus / SE port (CAVENOIR.8xp + CNDATA.8xv) via SDCC -mz80
+#   make test-emu     - run all 3 cycle-accurate Z80 emulator test suites (CP1, CP2, CP3)
 #   make assets       - compile ti84/assets/ 1bpp PNGs -> ti84/gen/*.inc + ti84/gen/cn_assets_ti84.c
 #   make test-native  - compile & run native desktop C99 unit tests (ti84_lcd.c + cn_assets_ti84.c)
-#   make preview      - assemble & emulate CAVEN84.8xp via local spotco/ti84asm (spasm.exe + emu_run.py)
+#   make preview      - assemble & emulate static scene viewer CAVEN84.8xp
 #   make clean        - remove build/ and gen/ outputs
 
 PYTHON  ?= python
@@ -24,23 +26,19 @@ HOST_CFLAGS := -std=c99 -Wall -Wextra -Werror -O2 -Iinclude -I$(C_SRC)
 GEN_C_ASSETS := $(GEN)/cn_assets_ti84.c
 NATIVE_LCD_TEST := $(BUILD)/test_ti84_lcd$(EXE)
 
-# Portable core engine sources from ../c_src/ (ready to link as the TI-84 C port grows)
-PORTABLE_CORE_SRCS := \
-	$(C_SRC)/cn_data.c \
-	$(C_SRC)/cn_core.c \
-	$(C_SRC)/cn_native_backend.c \
-	$(C_SRC)/menu_logic.c \
-	$(C_SRC)/dungeon_engine.c \
-	$(C_SRC)/player_world.c \
-	$(C_SRC)/combat_monsters.c \
-	$(C_SRC)/items_sram.c \
-	$(C_SRC)/game_turn.c
-
 TI84_HAL_SRCS := src/ti84_lcd.c
 
-.PHONY: all assets test-native preview clean
+.PHONY: all port test-emu assets test-native preview clean
 
-all: assets test-native
+all: port test-native
+
+port:
+	$(PYTHON) tools/build_port.py
+
+test-emu: port
+	$(PYTHON) tools/test_cp1_menus.py
+	$(PYTHON) tools/test_cp2_dungeon.py
+	$(PYTHON) tools/test_cp3_full.py
 
 assets: $(GEN_C_ASSETS)
 

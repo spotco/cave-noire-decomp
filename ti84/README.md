@@ -1,50 +1,59 @@
 # Cave Noire — TI-84 Plus / TI-84 Plus SE Port
 
-Target hardware: **TI-84 Plus / TI-84 Plus Silver Edition** (Z80 @ 15 MHz, 96×64 1-bit monochrome T6A04 LCD).
+Target hardware: **Real TI-84 Plus / TI-84 Plus Silver Edition** (Z80 @ 15 MHz, 96×64 1-bit monochrome T6A04 LCD, stock TI-OS — no shell or Flash-App signing required).
 
-## Directory Layout (Ready for C Port from `../c_src/`)
+## Architecture (Real TI-84 Plus / SE Hardware Compliant)
+
+- **`CAVENOIR.8xp`** (`4,587 B`, strictly `<= 8,192 B` stock TI-OS `Asm()` limit):
+  - **Resident Kernel** (`$9D95..$AF7F`): Z80 startup & hardware HAL (`src/crt0_ti84.s` — 15 MHz mode, dynamic `$AF80..$BFFF` `4,224 B` overlay window allocation via `_EnoughMem`/`_InsertMem` and cleanup via `_DelMem`, 15 MHz-safe T6A04 LCD fastCopy, Port `$01` keypad, carry-safe multi-page `_FlashToRam` AppVar reader, `CNSAVE` persistence, Port `$00` 1-bit SFX, calibrated 1 ms delay, clean `CLEAR` exit restoring 6 MHz + `apdAble` + `IY=$89F0` + `EI`) + direct-linked kernel (`src/cn_kernel.c`).
+  - **Swappable Overlay Window** (`$AF80..$BFFF`, `4,224 B` max per overlay, strictly `< $C000` Port `$25` RAM execution limit): 9 focused C99 overlays (`ov0_menus_a` … `ov8_auto`) loaded on demand from Flash-archived `CNDATA.8xv` (< 1.5 ms per swap), including 15-second inactivity **Auto Mode** (`ov8_auto.c`).
+  - **Zero extra `userMem` spent on game state**: uses standard TI-83+/84+ safe RAM (`plotSScreen $9340` framebuffer, `appBackUpScreen $9872` `CnState`, `saveSScreen $86EC` nibble-packed 12-room `CnFloor` + cached theme tiles, `statVars $8A3A` scratch & kernel `_DATA`/`_BSS`).
+- **`CNDATA.8xv`** (`~35.5 KB`, archived in Flash → **0 B user RAM**): packs all 4 dungeon themes, Pentaro & Hinako M/F sprites & portraits, all 26 monsters at true cell footprints (`1×1`, `2×1`, `1×2`, `2×2`) × 2 idle frames, all 27 item icons, UI/HUD icons, 4×5 & 3×5 fonts, 8 screen illustrations, authentic Konami Bank 2 monster stats & 7×16 combat tables, strings, and all 9 compiled Z80 overlays.
+- **`CNSAVE`** (`64 B` RAM AppVar, created automatically): persists hero gender, custom name, SFX preference, Auto Mode preference, and per-quest/per-level clear counts & unlocks across sessions.
+
+## Controls (TI-84 Plus / SE Keypad)
+
+| TI-84 Key | Action |
+|---|---|
+| `▲ ▼ ◄ ►` | Move / Melee Attack / Navigate Menus & Aim Cursor |
+| `2ND` (`A`) | Confirm / Interact (Stairs, Exit, Warp, Chest, Fairy Cage, Pickup) |
+| `ALPHA` (`B`) | Open Item Menu / Cancel / Backspace |
+| `ENTER` (`START`) | Pause Menu (Floor Minimap, Character Sheet, SFX Toggle, Auto Toggle, Quit to Guild) |
+| `MODE` (`SELECT`) | Wait 1 Turn / Toggle Hero Gender (M/F) / Toggle Enhanced Title / Cycle Item Action |
+| `CLEAR` | Clean Exit to TI-OS (restores 6 MHz, APD, `IY`, and interrupts) |
+
+## Directory Layout
 
 - [`design/`](./design/README.md) — Council-approved visual design packet (`01_start_and_guild.png` … `07_atlas_all_26_enemies.png`).
-- `assets/` — Hand-crafted editable 1-bit PNG source art (4 dungeon themes × 16 tiles, Pentaro & Hinako M/F sprites & portraits, all 26 enemies at true footprints, all 27 item icons, UI icons, and screen art).
-- `include/` — Portable C99 headers for the TI-84 port (`ti84_lcd.h`, `ti84_input.h`, `ti84_assets.h`).
-- `src/` — Portable C99 TI-84 port implementation (`ti84_lcd.c` 96×64 1bpp framebuffer HAL, ready for game frontends linking against `../c_src/`) + runnable Z80 scene previewer (`preview.asm`).
-- `tests/` — Native desktop C99 unit tests (`test_ti84_lcd.c`) matching `c_src/Makefile` conventions.
-- `tools/` — Local `spotco/ti84asm` path resolver (`ti84_paths.py`), `osphoto` art/packet scripts (`author_pixel_art.mjs`, `render_packet.mjs`), dual Z80/C99 asset compiler (`build_assets.py`), and hardware emulator verifier (`verify_ti84.py`).
+- `assets/` — Editable 1-bit PNG source art + `catalog.json`.
+- `include/` — Portable C99 headers (`cn_ti84.h`, `ti84_lcd.h`, `ti84_input.h`, `ti84_assets.h`).
+- `src/` — Complete TI-84 C99 + Z80 ASM port (`crt0_ti84.s`, `ov_entry.s`, `cn_kernel.c`, `ov0_menus_a.c` … `ov8_auto.c`, `ti84_lcd.c`).
+- `tests/` — Native desktop C99 unit tests (`test_ti84_lcd.c`).
+- `tools/` — Local `spotco/ti84asm` path resolver (`ti84_paths.py`), asset packer (`pack_cndata.py`), TI-83F `.8xp`/`.8xv` builder (`ti8x_pack.py`), full Z80 build pipeline (`build_port.py`), cycle-accurate Z80 + T6A04 + TI-OS bcall emulator harness (`emu_ti84.py`), interactive live desktop emulator (`play_ti84.py`), and automated QA suites (`test_cp1_menus.py`, `test_cp2_dungeon.py`, `test_cp3_full.py`, `test_auto_mode.py`).
 
-## Screen Scale & Memory Budget
+## Build, Test & Install on a Real TI-84 Plus / SE
 
-- **Dungeon Gameplay**: `10×8` room grid at `8×8` px/cell (`80×64` px) + `16×64` px right-hand HUD = **`96×64` exact**.
-- **True Multi-Cell Monster Footprints**: `1×1` → `8×8` (15 classes), `2×1` → `16×8` (3 classes), `1×2` → `8×16` (2 classes), `2×2` → `16×16` (6 bosses).
-- **Core 1-Bit Asset Budget**: `1,964 B` total across all 4 dungeon themes, both heroes, all 26 monsters (2 frames each), and all 27 item icons.
-
-## Toolchain Setup (No Checked-In Binaries)
-
-This folder does **not** commit `spasm.exe`, `.8xp` binaries, calculator ROM dumps, or Wabbitemu. Instead it links locally to a checkout of [`spotco/ti84asm`](https://github.com/spotco/ti84asm):
-
-1. Clone and set up `spotco/ti84asm` locally (see its README for `tools/spasm.exe` and `.venv`).
-2. Configure the local path using either:
-   - Copy `ti84/config.example.json` → `ti84/config.local.json` (gitignored) and set `"ti84asm_dir"`, **or**
-   - Set environment variable `TI84ASM_DIR=E:\dev\ti84asm`.
-3. Verify toolchain resolution:
-   ```powershell
-   python ti84/tools/ti84_paths.py
-   ```
-
-## Build, Test & Emulate
+No downloadable binaries (`spasm.exe`, `.8xp`, `.8xv`, ROMs) are checked in. Point `ti84/config.local.json` (or `TI84ASM_DIR`) at your local [`spotco/ti84asm`](https://github.com/spotco/ti84asm) checkout, and ensure SDCC (`-mz80`) is on `PATH` (via `. E:\decomp\env.ps1`).
 
 ```powershell
-# 1. Generate both Z80 .inc and C99 gen/cn_assets_ti84.c asset tables
-python ti84/tools/build_assets.py
+# 1. Build CAVENOIR.8xp (<= 8,192 B) + archived CNDATA.8xv
+. E:\decomp\env.ps1
+E:\dev\ti84asm\.venv\Scripts\python.exe ti84\tools\build_port.py
 
-# 2. Run native desktop C99 unit tests (96x64 1bpp HAL + generated C asset tables)
+# 2. Run all 4 cycle-accurate Z80 emulator test suites (Menus, Dungeons/Combat, Items/Endings/Flash, Auto Mode)
+E:\dev\ti84asm\.venv\Scripts\python.exe ti84\tools\test_cp1_menus.py
+E:\dev\ti84asm\.venv\Scripts\python.exe ti84\tools\test_cp2_dungeon.py
+E:\dev\ti84asm\.venv\Scripts\python.exe ti84\tools\test_cp3_full.py
+E:\dev\ti84asm\.venv\Scripts\python.exe ti84\tools\test_auto_mode.py
+
+# 3. Play interactively on desktop (Tkinter live Z80 emulator)
+E:\dev\ti84asm\.venv\Scripts\python.exe ti84\tools\play_ti84.py
+
+# 4. Run native desktop C99 unit tests
 cd ti84 && make test-native
 
-# 3. Assemble & verify runnable CAVEN84.8xp bit-exact on ti84asm's Z80 + T6A04 emulator
-E:\dev\ti84asm\.venv\Scripts\python.exe ti84\tools\verify_ti84.py
-
-# 4. Regenerate editable PNGs & ti84/design/ packet sheets via osphoto
-osphoto session start --name ti84 --hidden --json
-osphoto run ti84/tools/author_pixel_art.mjs --session ti84 --json
-osphoto run ti84/tools/render_packet.mjs --session ti84 --json
-osphoto session stop ti84 --json
+# 5. Transfer & run on a real TI-84 Plus / SE over USB (using spotco/ti84asm's ti84usb.py)
+E:\dev\ti84asm\.venv\Scripts\python.exe E:\dev\ti84asm\tools\ti84usb.py send ti84\build\CNDATA.8xv --archive
+E:\dev\ti84asm\.venv\Scripts\python.exe E:\dev\ti84asm\tools\ti84usb.py send ti84\build\CAVENOIR.8xp --ram
+E:\dev\ti84asm\.venv\Scripts\python.exe E:\dev\ti84asm\tools\ti84usb.py run CAVENOIR --asm
 ```

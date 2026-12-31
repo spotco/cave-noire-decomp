@@ -660,8 +660,11 @@ def extract_all_assets(assets_override: Path | None) -> None:
             sheet[:, m_idx * 16 : (m_idx + 1) * 16] = v.render_metatile(q, 0xE4)
         save_webp(Image.fromarray(sheet, mode="RGBA"), ASSETS_OUT / f"theme_{tid}.webp")
 
-        if tid == 0:
-            # 9 floor item/chest metatile groups ($6688)
+        if tid == 3:
+            # 9 floor item/chest metatile groups ($6688).
+            # Must be baked under Theme 3 (Fairy, Bank 5 $4012): groups 0..6 & 8 live in
+            # shared VRAM $9600-$97FF (Bank 6 $4AB5), while group 7 (ITEM_KEY, tiles $4C-$4F)
+            # lives in Theme 3 VRAM $94C0-$94FF (in Theme 0 that range holds Boulder/Warp halves).
             ov_sheet = np.zeros((16, 9 * 16, 4), dtype=np.uint8)
             for grp in range(9):
                 qoff = (0x6688 - 0x4000) + grp * 4
