@@ -316,8 +316,16 @@ def decode_2bpp_tile_bytes(data: bytes, tile_idx: int, palette: int = 0xE4, tran
     return out
 
 
+def save_webp(img: Image.Image, path: Path) -> None:
+    """Save bit-exact lossless WebP (compact for GitHub Pages, zero repo .png files)."""
+    img.save(path, format="WEBP", lossless=True, quality=100, method=6)
+
+
 def extract_all_assets(assets_override: Path | None) -> None:
     ASSETS_OUT.mkdir(parents=True, exist_ok=True)
+    # Remove any legacy .png files so webgame/dist/assets stays purely lossless .webp
+    for stale in ASSETS_OUT.glob("*.png"):
+        stale.unlink()
     gfx_dir = (assets_override / "gfx") if assets_override and (assets_override / "gfx").is_dir() else None
     text_dir = (assets_override / "text") if assets_override and (assets_override / "text").is_dir() else None
     audio_dir = (assets_override / "audio") if assets_override and (assets_override / "audio").is_dir() else None
@@ -354,7 +362,7 @@ def extract_all_assets(assets_override: Path | None) -> None:
     v.write(0x9800 + 0x0221, bytes(range(0x40, 0x52)))
     v.write(0x9000 + 0x52 * 16, enh_gfx["title_enhanced"])
     v.write(0x9800 + 0x0126, bytes(range(0x52, 0x5A)))
-    v.render_bg_screen(0xE4).save(ASSETS_OUT / "title_bg.png")
+    save_webp(v.render_bg_screen(0xE4), ASSETS_OUT / "title_bg.webp")
 
     # 3. Guild Screen (160x144) with Enhanced 3-row Quest / Config / Auto layout
     v.clear()
@@ -368,13 +376,13 @@ def extract_all_assets(assets_override: Path | None) -> None:
     v.write(0x98A5, bytes([0x64, 0x65, 0x66, 0x67]))
     v.write(0x98C5, bytes([0xA0, 0xA1, 0xA2, 0x00]))
     v.write(0x98E5, bytes([0xA3, 0xA4, 0xA5, 0x00]))
-    v.render_bg_screen(0xE4).save(ASSETS_OUT / "guild_bg.png")
+    save_webp(v.render_bg_screen(0xE4), ASSETS_OUT / "guild_bg.webp")
 
     # 4. Quest Select Overworld Map (160x144)
     v.clear()
     v.exec_cmd_stream(6, 0x67DD)
     v.decompress_rle_with_dest(6, 0x6E93)
-    v.render_bg_screen(0xE4).save(ASSETS_OUT / "quest_map_bg.png")
+    save_webp(v.render_bg_screen(0xE4), ASSETS_OUT / "quest_map_bg.webp")
 
     # 5. Pause Menu Background (160x144) with MAP / STATS / BGM / AUTO / QUIT
     v.clear()
@@ -388,7 +396,7 @@ def extract_all_assets(assets_override: Path | None) -> None:
     v.write(0x99C8, bytes([0x00, 0x00, 0x00, 0x00]))
     v.write(0x99E8, bytes([0x12, 0x13, 0x14, 0x11]))
     v.write(0x9A08, bytes([0x17, 0x18, 0x19, 0x16]))
-    v.render_bg_screen(0xE4).save(ASSETS_OUT / "pause_bg.png")
+    save_webp(v.render_bg_screen(0xE4), ASSETS_OUT / "pause_bg.webp")
 
     # Also export the pointing hand sprite (16x16) and Guild/Pause ON/OFF sprites
     hand_img = np.zeros((16, 16, 4), dtype=np.uint8)
@@ -396,7 +404,7 @@ def extract_all_assets(assets_override: Path | None) -> None:
     hand_img[8:16, 0:8] = v.decode_tile(0x8010, 0xE4, True)
     hand_img[0:8, 8:16] = v.decode_tile(0x8020, 0xE4, True)
     hand_img[8:16, 8:16] = v.decode_tile(0x8030, 0xE4, True)
-    Image.fromarray(hand_img, mode="RGBA").save(ASSETS_OUT / "hand_cursor.png")
+    save_webp(Image.fromarray(hand_img, mode="RGBA"), ASSETS_OUT / "hand_cursor.webp")
 
     # 5b. Additional Authentic GB Screens (Konami logo, Config, Quest Confirm x4, Char Sheet x2,
     #     Blessing Tree Loadout, Item Menu, Pickups, Floor Map, Quest Clear x4, Game Over x2, Guild Stats)
@@ -405,7 +413,7 @@ def extract_all_assets(assets_override: Path | None) -> None:
     v.exec_cmd_stream(6, 0x4000)
     v.exec_cmd_stream(6, 0x42B3)
     v.decompress_rle_with_dest(6, 0x4463)
-    v.render_bg_screen(0xE4).save(ASSETS_OUT / "konami_bg.png")
+    save_webp(v.render_bg_screen(0xE4), ASSETS_OUT / "konami_bg.webp")
 
     # Config Menu
     v.clear()
@@ -413,7 +421,7 @@ def extract_all_assets(assets_override: Path | None) -> None:
     v.exec_cmd_stream(6, 0x4AAE)
     v.exec_cmd_stream(4, 0x77E3)
     v.decompress_rle_with_dest(4, 0x78B6)
-    v.render_bg_screen(0xE4).save(ASSETS_OUT / "config_bg.png")
+    save_webp(v.render_bg_screen(0xE4), ASSETS_OUT / "config_bg.webp")
 
     # Quest Confirm Scrolls x4 (Bank 6 $7005 + $7B4C + $7C43 EN sentences)
     for qt in range(1, 5):
@@ -430,7 +438,7 @@ def extract_all_assets(assets_override: Path | None) -> None:
             v.write(vdst, banks[6][soff : soff + 13])
             soff += 13
             vdst += 0x20
-        v.render_bg_screen(0xE4).save(ASSETS_OUT / f"quest_confirm_bg_{qt}.png")
+        save_webp(v.render_bg_screen(0xE4), ASSETS_OUT / f"quest_confirm_bg_{qt}.webp")
 
     # Character Sheet x2 (Pentaro=0, Hinako=1) + 4-frame blinking portrait OAM (64x16)
     for av in (0, 1):
@@ -440,7 +448,7 @@ def extract_all_assets(assets_override: Path | None) -> None:
         v.exec_cmd_stream(6, 0x5D91)
         v.exec_cmd_stream(6, 0x5DA6 if av == 0 else 0x5DAC)
         v.decompress_rle_with_dest(6, 0x668C)
-        v.render_bg_screen(0xE4).save(ASSETS_OUT / f"char_sheet_bg_{av}.png")
+        save_webp(v.render_bg_screen(0xE4), ASSETS_OUT / f"char_sheet_bg_{av}.webp")
 
         # 4 blinking portrait frames ($70, $78, $74, $7C) — 16x16 each (8x16 OBJ pairs)
         eye_sheet = np.zeros((16, 4 * 16, 4), dtype=np.uint8)
@@ -449,7 +457,7 @@ def extract_all_assets(assets_override: Path | None) -> None:
             eye_sheet[8:16, fi * 16 : fi * 16 + 8] = v.decode_tile(0x8000 + (base_t + 1) * 16, 0xE4, True)
             eye_sheet[0:8, fi * 16 + 8 : fi * 16 + 16] = v.decode_tile(0x8000 + (base_t + 2) * 16, 0xE4, True)
             eye_sheet[8:16, fi * 16 + 8 : fi * 16 + 16] = v.decode_tile(0x8000 + (base_t + 3) * 16, 0xE4, True)
-        Image.fromarray(eye_sheet, mode="RGBA").save(ASSETS_OUT / f"char_eyes_{av}.png")
+        save_webp(Image.fromarray(eye_sheet, mode="RGBA"), ASSETS_OUT / f"char_eyes_{av}.webp")
 
     # Name Entry Screen BG (Bank 2 $4491 + $4933)
     v.clear()
@@ -457,13 +465,13 @@ def extract_all_assets(assets_override: Path | None) -> None:
     v.copy_raw(5, 0x8700, 0x5F70, 0x100)
     v.exec_cmd_stream(2, 0x4491)
     v.decompress_rle_with_dest(2, 0x4933)
-    v.render_bg_screen(0xE4).save(ASSETS_OUT / "name_entry_bg.png")
+    save_webp(v.render_bg_screen(0xE4), ASSETS_OUT / "name_entry_bg.webp")
 
     # Blessing Tree Item Loadout + standing hero sprites ($80..$8F, 16x32 each)
     v.clear()
     v.exec_cmd_stream(5, 0x6673)
     v.decompress_rle_with_dest(5, 0x6A38)
-    v.render_bg_screen(0xE4).save(ASSETS_OUT / "item_loadout_bg.png")
+    save_webp(v.render_bg_screen(0xE4), ASSETS_OUT / "item_loadout_bg.webp")
     for av in (0, 1):
         lh = np.zeros((32, 16, 4), dtype=np.uint8)
         b_t = 0x80 if av == 0 else 0x88
@@ -476,31 +484,31 @@ def extract_all_assets(assets_override: Path | None) -> None:
         lh[8:16, 8:16]  = v.decode_tile(0x8000 + (b_t + 5) * 16, 0xE4, True)
         lh[16:24, 8:16] = v.decode_tile(0x8000 + (b_t + 6) * 16, 0xE4, True)
         lh[24:32, 8:16] = v.decode_tile(0x8000 + (b_t + 7) * 16, 0xE4, True)
-        Image.fromarray(lh, mode="RGBA").save(ASSETS_OUT / f"loadout_hero_{av}.png")
+        save_webp(Image.fromarray(lh, mode="RGBA"), ASSETS_OUT / f"loadout_hero_{av}.webp")
 
     # Dungeon Item Menu Frame
     v.clear()
     v.exec_cmd_stream(6, 0x4A94)
     v.decompress_rle_with_dest(6, 0x4D97)
-    v.render_bg_screen(0xE4).save(ASSETS_OUT / "item_menu_bg.png")
+    save_webp(v.render_bg_screen(0xE4), ASSETS_OUT / "item_menu_bg.webp")
 
     # Gold & Item Pickup Popups
     v.clear()
     v.exec_cmd_stream(6, 0x4AD7)
     v.decompress_rle_with_dest(6, 0x5B96)
-    v.render_bg_screen(0xE4).save(ASSETS_OUT / "pickup_gold_bg.png")
+    save_webp(v.render_bg_screen(0xE4), ASSETS_OUT / "pickup_gold_bg.webp")
 
     v.clear()
     v.exec_cmd_stream(6, 0x4AD7)
     v.exec_cmd_stream(6, 0x4AAE)
     v.decompress_rle_with_dest(6, 0x5CAB)
-    v.render_bg_screen(0xE4).save(ASSETS_OUT / "pickup_item_bg.png")
+    save_webp(v.render_bg_screen(0xE4), ASSETS_OUT / "pickup_item_bg.webp")
 
     # Floor Map Frame + 16 Corridor Metatiles
     v.clear()
     v.exec_cmd_stream(5, 0x6B86)
     v.decompress_rle_with_dest(5, 0x6D2F)
-    v.render_bg_screen(0xE4).save(ASSETS_OUT / "floor_map_bg.png")
+    save_webp(v.render_bg_screen(0xE4), ASSETS_OUT / "floor_map_bg.webp")
     fm_exits = [
         (0x01, 0x03, 0x02, 0x04), (0x05, 0x06, 0x02, 0x04),
         (0x01, 0x0B, 0x02, 0x0C), (0x05, 0x0F, 0x02, 0x0C),
@@ -514,7 +522,7 @@ def extract_all_assets(assets_override: Path | None) -> None:
     fm_sheet = np.zeros((16, 16 * 16, 4), dtype=np.uint8)
     for fi, q in enumerate(fm_exits):
         fm_sheet[:, fi * 16 : (fi + 1) * 16] = v.render_metatile(q, 0xE4)
-    Image.fromarray(fm_sheet, mode="RGBA").save(ASSETS_OUT / "floor_map_tiles.png")
+    save_webp(Image.fromarray(fm_sheet, mode="RGBA"), ASSETS_OUT / "floor_map_tiles.webp")
 
     # Quest Clear Screens x4 (Monster, Gold, Orb, Fairy)
     qc_cmd = (0x4012, 0x4018, 0x401E, 0x4024)
@@ -537,7 +545,7 @@ def extract_all_assets(assets_override: Path | None) -> None:
             v.exec_cmd_stream(5, 0x4044)
         v.exec_cmd_stream(2, 0x44A0)
         v.decompress_rle_with_dest(4, qc_rle[qi])
-        v.render_bg_screen(0xE4).save(ASSETS_OUT / f"quest_clear_bg_{qi}.png")
+        save_webp(v.render_bg_screen(0xE4), ASSETS_OUT / f"quest_clear_bg_{qi}.webp")
 
     # Game Over Screens x2 (Pentaro=0, Hinako=1)
     for av in (0, 1):
@@ -546,7 +554,7 @@ def extract_all_assets(assets_override: Path | None) -> None:
         v.exec_cmd_stream(6, 0x7D0F)
         if av != 0:
             v.exec_cmd_stream(6, 0x7D15)
-        v.render_bg_screen(0xE4).save(ASSETS_OUT / f"game_over_bg_{av}.png")
+        save_webp(v.render_bg_screen(0xE4), ASSETS_OUT / f"game_over_bg_{av}.webp")
 
     # Guild Stats Overlay Background
     v.clear()
@@ -554,7 +562,7 @@ def extract_all_assets(assets_override: Path | None) -> None:
     v.exec_cmd_stream(5, 0x4018)
     v.decompress_rle_with_dest(5, 0x6ED0)
     v.exec_cmd_stream(6, 0x400B)
-    v.render_bg_screen(0xE4).save(ASSETS_OUT / "guild_stats_bg.png")
+    save_webp(v.render_bg_screen(0xE4), ASSETS_OUT / "guild_stats_bg.webp")
 
     # 6. All 4 Dungeon Theme Tilesets (42 exact 16x16 metatiles each = 672x16) + 9 floor overlay groups
     theme_cmds = (0x4000, 0x4006, 0x400C, 0x4012)
@@ -573,7 +581,7 @@ def extract_all_assets(assets_override: Path | None) -> None:
             qoff = (theme_ptr - 0x4000) + m_idx * 4
             q = (b2[qoff], b2[qoff + 1], b2[qoff + 2], b2[qoff + 3])
             sheet[:, m_idx * 16 : (m_idx + 1) * 16] = v.render_metatile(q, 0xE4)
-        Image.fromarray(sheet, mode="RGBA").save(ASSETS_OUT / f"theme_{tid}.png")
+        save_webp(Image.fromarray(sheet, mode="RGBA"), ASSETS_OUT / f"theme_{tid}.webp")
 
         if tid == 0:
             # 9 floor item/chest metatile groups ($6688)
@@ -582,7 +590,7 @@ def extract_all_assets(assets_override: Path | None) -> None:
                 qoff = (0x6688 - 0x4000) + grp * 4
                 q = (b2[qoff], b2[qoff + 1], b2[qoff + 2], b2[qoff + 3])
                 ov_sheet[:, grp * 16 : (grp + 1) * 16] = v.render_metatile(q, 0xE4)
-            Image.fromarray(ov_sheet, mode="RGBA").save(ASSETS_OUT / "floor_overlays.png")
+            save_webp(Image.fromarray(ov_sheet, mode="RGBA"), ASSETS_OUT / "floor_overlays.webp")
 
     # 7. Hero Sprites (Pentaro=0, Hinako=1): 4 facings normal + 4 facings cloaked + collapse pose
     for avatar in (0, 1):
@@ -606,8 +614,8 @@ def extract_all_assets(assets_override: Path | None) -> None:
             csheet[8:16, facing * 16 : facing * 16 + 8] = v.decode_tile(0x8000 + (cbase + 1) * 16, 0xE4, True)
             csheet[0:8, facing * 16 + 8 : facing * 16 + 16] = v.decode_tile(0x8000 + (cbase + 2) * 16, 0xE4, True)
             csheet[8:16, facing * 16 + 8 : facing * 16 + 16] = v.decode_tile(0x8000 + (cbase + 3) * 16, 0xE4, True)
-        Image.fromarray(hsheet, mode="RGBA").save(ASSETS_OUT / f"hero_{avatar}.png")
-        Image.fromarray(csheet, mode="RGBA").save(ASSETS_OUT / f"hero_{avatar}_cloak.png")
+        save_webp(Image.fromarray(hsheet, mode="RGBA"), ASSETS_OUT / f"hero_{avatar}.webp")
+        save_webp(Image.fromarray(csheet, mode="RGBA"), ASSETS_OUT / f"hero_{avatar}_cloak.webp")
 
         # Collapse death pose ($64/$66)
         dsheet = np.zeros((16, 16, 4), dtype=np.uint8)
@@ -615,13 +623,13 @@ def extract_all_assets(assets_override: Path | None) -> None:
         dsheet[8:16, 0:8] = v.decode_tile(0x8000 + 0x65 * 16, 0xE4, True)
         dsheet[0:8, 8:16] = v.decode_tile(0x8000 + 0x66 * 16, 0xE4, True)
         dsheet[8:16, 8:16] = v.decode_tile(0x8000 + 0x67 * 16, 0xE4, True)
-        Image.fromarray(dsheet, mode="RGBA").save(ASSETS_OUT / f"hero_{avatar}_death.png")
+        save_webp(Image.fromarray(dsheet, mode="RGBA"), ASSETS_OUT / f"hero_{avatar}_death.webp")
 
     # 8. All 31 Item Icons (Bank 6 $5011) into 32x16x16 strip (slot 0 = closed chest)
     b6 = banks[6]
     item_strip = np.zeros((16, 32 * 16, 4), dtype=np.uint8)
     # Slot 0: reuse floor_overlays group 0 (closed chest)
-    ov_im = np.asarray(Image.open(ASSETS_OUT / "floor_overlays.png").convert("RGBA"))
+    ov_im = np.asarray(Image.open(ASSETS_OUT / "floor_overlays.webp").convert("RGBA"))
     item_strip[:, 0:16] = ov_im[:, 0:16]
     for iid in range(1, 32):
         poff = (0x5011 - 0x4000) + iid * 2
@@ -635,7 +643,7 @@ def extract_all_assets(assets_override: Path | None) -> None:
             item_strip[8:16, iid * 16 : iid * 16 + 8] = decode_2bpp_tile_bytes(tdata, 1, 0xE4, False)
             item_strip[0:8, iid * 16 + 8 : iid * 16 + 16] = decode_2bpp_tile_bytes(tdata, 2, 0xE4, False)
             item_strip[8:16, iid * 16 + 8 : iid * 16 + 16] = decode_2bpp_tile_bytes(tdata, 3, 0xE4, False)
-    Image.fromarray(item_strip, mode="RGBA").save(ASSETS_OUT / "item_icons.png")
+    save_webp(Image.fromarray(item_strip, mode="RGBA"), ASSETS_OUT / "item_icons.webp")
 
     # 9. All 26 Monster Classes (class_id 2..27) — EXACT Bank 2 $5EA2 + FP[28] + $4A2A + $5FB2!
     # Exact Bank 1 $7931 footprint table matching c_src/dungeon_common.h:
@@ -719,7 +727,7 @@ def extract_all_assets(assets_override: Path | None) -> None:
     for fx, pw, cimg in mon_frames:
         ph = cimg.shape[0]
         atlas[0:ph, fx : fx + pw] = cimg
-    Image.fromarray(atlas, mode="RGBA").save(ASSETS_OUT / "monsters.png")
+    save_webp(Image.fromarray(atlas, mode="RGBA"), ASSETS_OUT / "monsters.webp")
     (ASSETS_OUT / "monsters.json").write_text(json.dumps(mon_meta, indent=2), encoding="utf-8")
 
     # 10. English Strings from src/assets/text/en/
